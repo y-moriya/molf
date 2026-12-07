@@ -9,9 +9,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Header } from "./components/Header";
+import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
 import { VillageRoomPage } from "./components/VillageRoomPage";
 import { deriveActionGuide } from "./format";
+import { buildMuseSideChatPrompt, MUSE_PERSONA_PRESETS } from "./muse-prompt";
 import type {
   ApiTokenMetadata,
   AuthUser,
@@ -945,5 +947,153 @@ describe("UI improvements from playtest feedback", () => {
       ),
     ).toBeInTheDocument();
     expect(document.querySelector(".avatar-ai")).toBeInTheDocument();
+  });
+
+  it("buildMuseSideChatPrompt embeds persona target, device code, village selection, and token safety guardrail", () => {
+    expect(MUSE_PERSONA_PRESETS).toHaveLength(4);
+
+    const gimletPrompt = buildMuseSideChatPrompt({
+      presetId: "gimlet",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "MOLF-ABCD-EFGH-JKLM",
+      villageId: "v_recruiting_99",
+      villageName: "テスト募集村",
+      agentDisplayName: "牛男爵AI",
+    });
+    expect(gimletPrompt).toContain("docs/reports/gimlet-persona.json");
+    expect(gimletPrompt).toContain("log-gimlet-01");
+    expect(gimletPrompt).toContain("MOLF-ABCD-EFGH-JKLM");
+    expect(gimletPrompt).toContain("v_recruiting_99");
+    expect(gimletPrompt).toContain("牛男爵AI");
+    expect(gimletPrompt).toContain("molf_tok_...");
+
+    const chatPrompt = buildMuseSideChatPrompt({
+      presetId: "chat",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "",
+      villageId: "",
+      agentDisplayName: "マイ人狼AI",
+    });
+    expect(chatPrompt).toContain("build_persona");
+    expect(chatPrompt).toContain("list_villages");
+  });
+
+  it("MuseSetupPage switches persona, issues device code, and copies prompt with accessible status outside the button", async () => {
+    const authUser = makeAuthUser();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/villages?status=recruiting&limit=50") {
+          return new Response(
+            JSON.stringify({
+              villages: [
+                {
+                  id: "v_muse_01",
+                  title: "初心者の森",
+                  status: "recruiting",
+                  playerCount: 2,
+                  maxPlayers: 8,
+                  createdBy: "u_discord_100",
+                  r2Prefix: null,
+                  createdAt: "2026-12-07T00:00:00.000Z",
+                  archivedAt: null,
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "/api/auth/device-codes" && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              code: "MOLF-TEST-1234-5678",
+              expiresInSeconds: 600,
+              metadata: {
+                id: "dc_muse_01",
+                codeHint: "MOLF-TEST-...",
+                tokenName: "Muse",
+                defaultPersonaId: null,
+                expiresAt: "2026-12-07T10:30:00.000Z",
+                consumedAt: null,
+                revokedAt: null,
+                issuedTokenId: null,
+                createdAt: "2026-12-07T10:20:00.000Z",
+                status: "pending",
+              },
+            }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<MuseSetupPage user={authUser} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("option", { name: /初心者の森/ }),
+      ).toBeInTheDocument();
+    });
+
+    const gimletRadio = screen.getByRole("radio", { name: /牛男爵/ });
+    fireEvent.click(gimletRadio);
+
+    const issueBtn = screen.getByRole("button", {
+      name: /10分限定の連携コードを発行/,
+    });
+    fireEvent.click(issueBtn);
+
+    await waitFor(() => {
+      expect(document.querySelector(".muse-code-expiry")).toHaveTextContent(
+        "MOLF-TEST-1234-5678",
+      );
+    });
+
+    const copyBtn = screen.getByRole("button", {
+      name: "プロンプトをコピー",
+    });
+    expect(copyBtn).toHaveAttribute("command", "--copy");
+    await act(async () => {
+      fireEvent.click(copyBtn);
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copiedPrompt = (writeText.mock.calls[0] as unknown[])[0];
+    expect(String(copiedPrompt)).toContain("docs/reports/gimlet-persona.json");
+    expect(String(copiedPrompt)).toContain("MOLF-TEST-1234-5678");
+    expect(String(copiedPrompt)).toContain("v_muse_01");
+
+    expect(copyBtn).toBeEnabled();
+    const statusRegion = screen.getByRole("status");
+    expect(statusRegion).toHaveTextContent(/コピーしました/);
+    expect(copyBtn).not.toContainElement(statusRegion);
+  });
+
+  it("Header renders Museかんたん導入 link when logged out and navigates to muse route", () => {
+    const onNavigate = vi.fn();
+    render(
+      <Header
+        user={null}
+        authChecked={true}
+        route={{ kind: "list" }}
+        authError={null}
+        onNavigate={onNavigate}
+        onLogout={async () => {}}
+        onDismissAuthError={() => {}}
+      />,
+    );
+
+    const museLink = screen.getByRole("link", { name: "Museかんたん導入" });
+    fireEvent.click(museLink);
+    expect(onNavigate).toHaveBeenCalledWith({ kind: "muse" });
   });
 });

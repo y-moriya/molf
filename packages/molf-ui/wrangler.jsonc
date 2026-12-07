@@ -2,5 +2,8 @@
   "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
   "name": "molf-ui",
   "compatibility_date": "2026-03-01",
-  "pages_build_output_dir": "dist"
+  "pages_build_output_dir": "dist",
+  "vars": {
+    "API_BASE_URL": "https://molf-api.euros21st.workers.dev"
+  }
 }

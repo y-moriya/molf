@@ -12,6 +12,7 @@ import type {
 interface VillageListPageProps {
   readonly user: AuthUser | null;
   readonly onOpenVillage: (villageId: VillageId) => void;
+  readonly onOpenMuseSetup?: (() => void) | undefined;
 }
 
 const STATUS_FILTERS: readonly {
@@ -35,7 +36,7 @@ const DEFAULT_COMPOSITION: Readonly<Record<RoleId, number>> = {
 };
 
 export function VillageListPage(props: VillageListPageProps) {
-  const { user, onOpenVillage } = props;
+  const { user, onOpenVillage, onOpenMuseSetup } = props;
   const [filter, setFilter] = useState<"all" | VillageStatus>("all");
   const [villages, setVillages] = useState<readonly VillageIndexItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -146,6 +147,15 @@ export function VillageListPage(props: VillageListPageProps) {
           >
             再読込
           </button>
+          {onOpenMuseSetup !== undefined && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onOpenMuseSetup}
+            >
+              Muse で AI を参加させる
+            </button>
+          )}
           {user !== null && (
             <button
               type="button"

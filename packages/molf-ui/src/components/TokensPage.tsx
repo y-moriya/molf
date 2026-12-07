@@ -7,6 +7,7 @@ import {
   revokeApiToken,
   revokeDeviceAuthCode,
 } from "../api";
+import { resolveDefaultMuseMcpUrl } from "../muse-prompt";
 import type {
   ApiTokenMetadata,
   AuthUser,
@@ -31,21 +32,6 @@ const DEVICE_CODE_STATUS_DISPLAY: Readonly<
   expired: { label: "期限切れ", className: "status-badge status-abandoned" },
   revoked: { label: "取消済み", className: "status-badge status-abandoned" },
 };
-
-function resolveDefaultMcpUrl(): string {
-  const configured: unknown = import.meta.env.VITE_MCP_URL;
-  if (typeof configured === "string" && configured.trim().length > 0) {
-    return configured.trim();
-  }
-  if (
-    typeof window !== "undefined" &&
-    (window.location.hostname === "127.0.0.1" ||
-      window.location.hostname === "localhost")
-  ) {
-    return "http://127.0.0.1:8788/mcp";
-  }
-  return "<MOLF_MCP_URL>";
-}
 
 export function TokensPage(props: TokensPageProps) {
   const { user } = props;
@@ -272,7 +258,7 @@ export function TokensPage(props: TokensPageProps) {
     }
   };
 
-  const mcpUrl = resolveDefaultMcpUrl();
+  const mcpUrl = resolveDefaultMuseMcpUrl();
   const initCommand =
     createdDeviceCode !== null
       ? `pnpm --filter @molf/runner init --mcp-url ${mcpUrl} --code ${createdDeviceCode.code}`

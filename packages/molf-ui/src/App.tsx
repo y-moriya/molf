@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchMe, logout } from "./api";
 import { type AppRoute, Header } from "./components/Header";
+import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
 import { VillageListPage } from "./components/VillageListPage";
 import { VillageRoomPage } from "./components/VillageRoomPage";
@@ -10,6 +11,9 @@ function parseRouteFromLocation(): AppRoute {
   const pathname = window.location.pathname;
   if (pathname === "/tokens") {
     return { kind: "tokens" };
+  }
+  if (pathname === "/muse") {
+    return { kind: "muse" };
   }
   const match = pathname.match(/^\/villages\/([^/]+)$/);
   if (match !== null && match[1] !== undefined) {
@@ -24,6 +28,9 @@ function parseRouteFromLocation(): AppRoute {
 function routeToPath(route: AppRoute): string {
   if (route.kind === "tokens") {
     return "/tokens";
+  }
+  if (route.kind === "muse") {
+    return "/muse";
   }
   if (route.kind === "village") {
     return `/villages/${encodeURIComponent(route.villageId)}`;
@@ -117,6 +124,7 @@ export function App() {
         <VillageListPage
           user={user}
           onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
+          onOpenMuseSetup={() => navigate({ kind: "muse" })}
         />
       )}
 
@@ -129,6 +137,8 @@ export function App() {
       )}
 
       {route.kind === "tokens" && <TokensPage user={user} />}
+
+      {route.kind === "muse" && <MuseSetupPage user={user} />}
     </div>
   );
 }

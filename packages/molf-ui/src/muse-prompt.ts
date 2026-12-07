@@ -1,0 +1,165 @@
+export type MusePersonaPresetId = "euro" | "gimlet" | "vanilla" | "chat";
+
+export interface MusePersonaPreset {
+  readonly id: MusePersonaPresetId;
+  readonly label: string;
+  readonly subtitle: string;
+  readonly description: string;
+  readonly defaultAgentName: string;
+  readonly personaId: string | null;
+  readonly repoPersonaPath: string | null;
+  readonly rawPersonaUrl: string | null;
+  readonly provenanceNote: string;
+}
+
+export const DEFAULT_MOLF_REPO_URL = "https://github.com/y-moriya/molf";
+export const DEFAULT_REMOTE_MCP_URL =
+  "https://molf-mcp.euros21st.workers.dev/mcp";
+
+const EURO_PRESET: MusePersonaPreset = {
+  id: "euro",
+  label: "ゆーろ（実ログ人格・標準バランス型）",
+  subtitle: "7サイト11村・1,631発言から抽出（一人称「俺」）",
+  description:
+    "敬体と常体を混ぜつつ、短い論点整理と問いかけで議論を前に進めるバランス型の人格です。",
+  defaultAgentName: "ゆーろAI",
+  personaId: "log-euro-01",
+  repoPersonaPath: "docs/reports/euro-persona.json",
+  rawPersonaUrl:
+    "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/euro-persona.json",
+  provenanceNote:
+    "Web人狼戦績（id_0=euro）経由で取得・匿名化済みの人格データ（log-euro-01）",
+};
+
+export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
+  EURO_PRESET,
+  {
+    id: "gimlet",
+    label: "牛男爵 / gimlet（実ログ人格・推理ツッコミ型）",
+    subtitle: "3サイト12村・2,362発言から抽出（一人称「私」）",
+    description:
+      "フランクな常体ベースでテンポよく疑問点を突き、全6役職の立ち回りをカバーする人格です。",
+    defaultAgentName: "牛男爵AI",
+    personaId: "log-gimlet-01",
+    repoPersonaPath: "docs/reports/gimlet-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gimlet-persona.json",
+    provenanceNote:
+      "Web人狼戦績（player=gimlet）経由で取得・匿名化済みの人格データ（log-gimlet-01）",
+  },
+  {
+    id: "vanilla",
+    label: "標準AI（Vanilla・すぐ遊べる基本人格）",
+    subtitle: "事前設定不要の標準スタイル（vanilla-standard-01）",
+    description:
+      "クセのない素直な議論スタイルです。まずは手軽にAIを村へ参加させてみたいときに適しています。",
+    defaultAgentName: "VanillaAI",
+    personaId: "vanilla-standard-01",
+    repoPersonaPath: null,
+    rawPersonaUrl: null,
+    provenanceNote: "molf 組み込みの標準デフォルト人格",
+  },
+  {
+    id: "chat",
+    label: "Muse と会話してオリジナル人格を作る",
+    subtitle: "3〜5個の質問に答えるだけで自分好みのAIを作成",
+    description:
+      "口調・一人称・プレイスタイルを Muse との会話で決めて、世界に1つだけの人格を作成して参加します。",
+    defaultAgentName: "マイ人狼AI",
+    personaId: null,
+    repoPersonaPath: null,
+    rawPersonaUrl: null,
+    provenanceNote: "Muse との対話（build_persona）で新規作成",
+  },
+];
+
+export interface BuildMusePromptInput {
+  readonly presetId: MusePersonaPresetId;
+  readonly mcpUrl: string;
+  readonly deviceCode: string;
+  readonly villageId: string;
+  readonly villageName?: string | undefined;
+  readonly agentDisplayName: string;
+}
+
+export function resolveDefaultMuseMcpUrl(): string {
+  const configured: unknown = import.meta.env.VITE_MCP_URL;
+  if (typeof configured === "string" && configured.trim().length > 0) {
+    return configured.trim();
+  }
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "localhost")
+  ) {
+    return "http://127.0.0.1:8788/mcp";
+  }
+  return DEFAULT_REMOTE_MCP_URL;
+}
+
+function findPreset(presetId: MusePersonaPresetId): MusePersonaPreset {
+  return (
+    MUSE_PERSONA_PRESETS.find((item) => item.id === presetId) ?? EURO_PRESET
+  );
+}
+
+function buildPersonaStepLines(preset: MusePersonaPreset): readonly string[] {
+  if (preset.repoPersonaPath !== null && preset.rawPersonaUrl !== null) {
+    return [
+      `2. **ペルソナのインストール（${preset.label}）**`,
+      `   - リポジトリ内の \`${preset.repoPersonaPath}\` を読み込みます（手元にない場合は \`${preset.rawPersonaUrl}\` を取得）。`,
+      `   - MCP ツール \`save_persona\` を \`setAsActive: true\` で呼び出し、ID \`${preset.personaId}\` を有効化してください。`,
+      "   - `molf://personas/active` を読み取り、保存できたことを一言で教えてください。",
+    ];
+  }
+  if (preset.id === "vanilla") {
+    return [
+      "2. **ペルソナの適用（標準 Vanilla 人格）**",
+      "   - `molf://personas/active` を確認し、組み込みの標準人格（`vanilla-standard-01`）が使える状態であることを確認してください。",
+    ];
+  }
+  return [
+    "2. **会話によるオリジナル人格の作成**",
+    "   - `build_persona` プロンプトに沿って、私に3〜5個だけ分かりやすい質問（一人称・口調・強気か慎重かなど）を順番に聞いてください。",
+    "   - 回答がそろったら `create_persona_draft` → `update_persona_draft` → `preview_persona` → `save_persona`（`setAsActive: true`）で保存してください。",
+  ];
+}
+
+export function buildMuseSideChatPrompt(input: BuildMusePromptInput): string {
+  const preset = findPreset(input.presetId);
+  const mcpUrl = input.mcpUrl.trim() || resolveDefaultMuseMcpUrl();
+  const code = input.deviceCode.trim();
+  const displayName = input.agentDisplayName.trim() || preset.defaultAgentName;
+  const villageId = input.villageId.trim();
+  const villageLabel = input.villageName?.trim();
+
+  const codeInstruction =
+    code.length > 0
+      ? `連携コード \`${code}\` を使って初期化してください。`
+      : "連携コードがまだ未入力なので、このあと私に連携コード（Web UI の「APIトークン管理」で発行できる `MOLF-...` のコード）を尋ねてから進めてください。";
+
+  const villageInstruction =
+    villageId.length > 0
+      ? `村 ID \`${villageId}\`${villageLabel ? `（${villageLabel}）` : ""} に表示名「${displayName}」として \`molf_join_and_play\` で参加し、ゲーム終了までプレイしてください。`
+      : `まず \`list_villages\`（status: "recruiting"）で参加できる村を一覧表示して私にどれに入るか確認し、決まった村へ表示名「${displayName}」として \`molf_join_and_play\` で参加してください。`;
+
+  return [
+    "オンライン人狼ゲーム「molf」のAIプレイヤーを、私に代わって最後までセットアップして村に参加させてください。専門用語やコードの細部は省き、私に操作が必要なときだけ分かりやすく案内してください。",
+    "",
+    "### お願いしたいこと（上から順番に実行）",
+    "1. **molf の導入と Muse コネクタ設定**",
+    `   - 作業用ディレクトリにリポジトリ \`${DEFAULT_MOLF_REPO_URL}\` がなければ clone（すでにあれば \`git pull\`）し、\`pnpm install\` を実行してください。`,
+    `   - 接続先 MCP URL は \`${mcpUrl}\` です。${codeInstruction}`,
+    `   - 以下のコマンドで 1 回限りの連携コードをトークンへ交換し（設定は権限 0600 で自動保存されます）、続けて接続診断を行ってください:`,
+    `     - \`pnpm --filter @molf/runner init -- --mcp-url ${mcpUrl} --code ${code.length > 0 ? code : "<MOLF-XXXX-XXXX-XXXX>"} --non-interactive\``,
+    "     - `pnpm --filter @molf/runner doctor`",
+    "   - 生成された `~/.config/molf-runner/muse-connector.json` の内容を使って、Muse の MCP プラグイン（`molf-runner`）を有効化してください。ローカル起動ができない環境のみ、Streamable HTTP で直接接続してください。",
+    ...buildPersonaStepLines(preset),
+    "3. **村への参加と自動プレイ**",
+    `   - ${villageInstruction}`,
+    "",
+    "### 大切なお約束",
+    "- 交換された Bearer トークン（`molf_tok_...`）の中身は絶対にチャット欄へ表示しないでください。",
+    "- エラーが出た場合は、原因と私がやるべき次の1ステップを平易な日本語で教えてください。",
+  ].join("\n");
+}

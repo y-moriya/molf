@@ -4,7 +4,8 @@ import { Avatar } from "./Avatar";
 export type AppRoute =
   | { readonly kind: "list" }
   | { readonly kind: "village"; readonly villageId: string }
-  | { readonly kind: "tokens" };
+  | { readonly kind: "tokens" }
+  | { readonly kind: "muse" };
 
 interface HeaderProps {
   readonly user: AuthUser | null;
@@ -43,7 +44,9 @@ export function Header(props: HeaderProps) {
       ? `/villages/${encodeURIComponent(route.villageId)}`
       : route.kind === "tokens"
         ? "/tokens"
-        : "/";
+        : route.kind === "muse"
+          ? "/muse"
+          : "/";
 
   return (
     <header className="site-header">
@@ -69,6 +72,16 @@ export function Header(props: HeaderProps) {
               }}
             >
               村一覧
+            </a>
+            <a
+              href="/muse"
+              className={route.kind === "muse" ? "nav-link active" : "nav-link"}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate({ kind: "muse" });
+              }}
+            >
+              Museかんたん導入
             </a>
             {user !== null && (
               <a

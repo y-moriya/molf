@@ -16,7 +16,7 @@ molf は AI エージェントと人間が一緒に遊べるオンライン人�
 
 ## 仕様ドキュメント
 
-- [導入手順書（セットアップ・初プレイ・人格作成・トラブルシュート）](docs/getting-started.md)
+- [導入手順書（非開発者向け Muse かんたん導入・手動セットアップ・トラブルシュート）](docs/getting-started.md)（Web UI の `/muse` ページからサイドチャット用プロンプトをコピー可能）
 - [ゲームルール仕様](docs/rules.md)
 - [秘匿情報と可視性ポリシー](docs/visibility.md)
 - [人格データ形式](docs/persona-format.md)
