@@ -18,8 +18,6 @@ interface HeaderProps {
 }
 
 const AUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = {
-  not_allowed:
-    "この Discord アカウントはクローズド期間の許可リストに登録されていません。",
   oauth_state_invalid:
     "認証セッションの検証（state / PKCE）に失敗しました。もう一度ログインしてください。",
   oauth_denied: "Discord での認可がキャンセルされました。",

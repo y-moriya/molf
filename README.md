@@ -225,14 +225,13 @@ pnpm --filter @molf/runner benchmark:8p
 
 ## `@molf/ui` の起動・E2E・Cloudflare Pages デプロイ手順（フェーズ 4）
 
-### 1. API 側の Discord OAuth2 と許可リスト設定
+### 1. API 側の Discord OAuth2 設定
 
-`@molf/api` の環境変数または Wrangler Secret に以下を設定します（`ALLOWED_DISCORD_IDS` が未設定または空文字の場合、Discord ログインは全拒否されます）。
+`@molf/api` の環境変数または Wrangler Secret に以下を設定します（許可リストは設けず、任意の Discord アカウントでログインできます）。
 
 - `DISCORD_CLIENT_ID`: Discord アプリケーションの Client ID
 - `DISCORD_CLIENT_SECRET`: Discord アプリケーションの Client Secret
 - `DISCORD_REDIRECT_URI`: コールバック URL（例: `https://<pages-domain>/api/auth/discord/callback`）
-- `ALLOWED_DISCORD_IDS`: ログインを許可する Discord ユーザー ID のカンマ区切り一覧
 - `UI_ORIGIN` / `CORS_ORIGIN`: UI の正規オリジン（例: `https://<pages-domain>`）
 
 ### 2. ローカル開発起動と検証
@@ -249,7 +248,7 @@ pnpm --filter @molf/ui test
 pnpm --filter @molf/ui build
 ```
 
-実ブラウザ（Chrome）での混成 E2E テスト（Discord OAuth2 state/PKCE、許可リスト拒否、API トークン発行・失効、人間1名＋AI 6名の8人村完走、観戦者リアルタイム秘匿確認、終局後全ログ再生を検証）:
+実ブラウザ（Chrome）での混成 E2E テスト（Discord OAuth2 state/PKCE、API トークン発行・失効、人間1名＋AI 6名の8人村完走、観戦者リアルタイム秘匿確認、終局後全ログ再生を検証）:
 
 ```bash
 pnpm --filter @molf/ui test:e2e

@@ -203,22 +203,6 @@ export function buildClearOAuthTxCookieHeader(useHostPrefix = true): string {
   return `${resolveOAuthTxCookieName(useHostPrefix)}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
 }
 
-export function parseAllowedDiscordIds(
-  raw: string | undefined,
-): ReadonlySet<string> {
-  if (raw === undefined || raw.trim().length === 0) {
-    return new Set();
-  }
-  const set = new Set<string>();
-  for (const entry of raw.split(",")) {
-    const trimmed = entry.trim();
-    if (trimmed.length > 0) {
-      set.add(trimmed);
-    }
-  }
-  return set;
-}
-
 export function isAllowedOrigin(
   origin: string,
   corsOriginEnv: string | undefined,

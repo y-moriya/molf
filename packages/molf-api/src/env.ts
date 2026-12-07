@@ -22,7 +22,6 @@ export interface Env {
   readonly DISCORD_CLIENT_ID?: string | undefined;
   readonly DISCORD_CLIENT_SECRET?: string | undefined;
   readonly DISCORD_REDIRECT_URI?: string | undefined;
-  readonly ALLOWED_DISCORD_IDS?: string | undefined;
   readonly DISCORD_API_BASE_URL?: string | undefined;
   readonly DISCORD_AUTHORIZE_URL?: string | undefined;
   readonly API_VERSION_OVERRIDE?: string | undefined;

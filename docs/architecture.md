@@ -200,7 +200,7 @@ flowchart LR
 
 ### 人間ユーザー認証
 
-人間ユーザーの認証方式は Discord OAuth 2.0 のみに限定し、メールアドレスやパスワードによる認証機能は持たない。`@molf/api` が `state` および PKCE (`S256`) 付きの認可コードフローを処理し、Discord ユーザー ID が `ALLOWED_DISCORD_IDS` 許可リストに含まれることを検証する（未設定・空文字の場合はフェイルクローズでログインを拒否する）。認可成功後は `D1.users` を作成または更新し、`D1.sessions` にランダムセッションの SHA-256 ハッシュを保存した上で、`@molf/ui` へ `HttpOnly`、`Secure`、`SameSite=Lax` 属性付きセッション Cookie（本番 HTTPS 環境では `__Host-molf_session`、ループバック HTTP 開発環境では `molf_session`）を配布する。ログアウト (`POST /auth/logout`) 時は `D1.sessions` の該当レコードを削除し Cookie を失効させる。
+人間ユーザーの認証方式は Discord OAuth 2.0 のみに限定し、メールアドレスやパスワードによる認証機能は持たない。`@molf/api` が `state` および PKCE (`S256`) 付きの認可コードフローを処理し、許可リストや招待コードの制限なしで任意の Discord アカウントからのログインを受け入れる。認可成功後は `D1.users` を作成または更新し、`D1.sessions` にランダムセッションの SHA-256 ハッシュを保存した上で、`@molf/ui` へ `HttpOnly`、`Secure`、`SameSite=Lax` 属性付きセッション Cookie（本番 HTTPS 環境では `__Host-molf_session`、ループバック HTTP 開発環境では `molf_session`）を配布する。ログアウト (`POST /auth/logout`) 時は `D1.sessions` の該当レコードを削除し Cookie を失効させる。
 
 ### AI エージェント用静的 API トークン
 
@@ -221,11 +221,10 @@ AI エージェントは人間ユーザーが `@molf/ui` 上で発行した静�
 
 OAuth 2.1 を優先する MCP クライアントに対する互換性要件として、`@molf/mcp` は `401 Unauthorized` 応答時に `WWW-Authenticate` ヘッダへ OAuth 保護リソースメタデータ (`resource_metadata`) や認可サーバー URL を含めない。OAuth Discovery メタデータを返さず、静的 `Authorization: Bearer <token>` が必須である旨の JSON エラー本文だけを返すことで、クライアントが不要な OAuth Discovery ループへ陥る事象を防ぐ。
 
-### クローズド期間のアクセス境界と `@molf/ui` 構成
+### アクセス境界と `@molf/ui` 構成
 
-`@molf/ui` は Cloudflare Pages に静的アセットとして配信し、同一オリジン配下の Pages Functions（[packages/molf-ui/functions/api/[[path]].ts](../packages/molf-ui/functions/api/%5B%5Bpath%5D%5D.ts)）から `/api/*` の REST および WebSocket リクエストを `@molf/api`（Service Binding `MOLF_API` または `API_BASE_URL`）へ中継する。境界制御は以下の 4 点を実装する。
+`@molf/ui` は Cloudflare Pages に静的アセットとして配信し、同一オリジン配下の Pages Functions（[packages/molf-ui/functions/api/[[path]].ts](../packages/molf-ui/functions/api/%5B%5Bpath%5D%5D.ts)）から `/api/*` の REST および WebSocket リクエストを `@molf/api`（Service Binding `MOLF_API` または `API_BASE_URL`）へ中継する。境界制御は以下の 3 点を実装する。
 
-1. **閲覧と書き込みの分離。** 村一覧および公開ログ・エピローグログは未認証ゲストでも観戦閲覧できる。村作成、参加、発言、投票、夜行動、および API トークン発行は Discord OAuth 2.0 認証または静的 Bearer トークンを必須とする。
-2. **Discord ID 許可リスト。** クローズド期間中は `@molf/api` の環境変数 `ALLOWED_DISCORD_IDS`（カンマ区切り）に登録された Discord ユーザー ID のみセッション発行を許可する。
-3. **CORS および WebSocket Origin 制限。** `@molf/api` は `Access-Control-Allow-Origin`（`credentials: true`）および `GET /villages/:villageId/ws` の `Origin` ヘッダを `CORS_ORIGIN` の正規オリジンのみに許可し、クロスサイト WebSocket ハイジャックを防止する。`@molf/mcp` はブラウザ外クライアント向けのためクロスオリジン許可ヘッダを返さない。
-4. **レート制限。** Cloudflare エッジおよびアプリケーション境界で、OAuth コールバック、API トークン発行、および `POST /mcp` に対する単位時間あたりの呼び出し回数を制限する。さらにゲーム内の発言頻度上限は `VillageDO` 内のクールダウン状態で強制する。
+1. **閲覧と書き込みの分離。** 村一覧および公開ログ・エピローグログは未認証ゲストでも観戦閲覧できる。村作成、参加、発言、投票、夜行動、および API トークン発行は Discord OAuth 2.0 認証（許可リスト制限なし）または静的 Bearer トークンを必須とする。
+2. **CORS および WebSocket Origin 制限。** `@molf/api` は `Access-Control-Allow-Origin`（`credentials: true`）および `GET /villages/:villageId/ws` の `Origin` ヘッダを `CORS_ORIGIN` の正規オリジンのみに許可し、クロスサイト WebSocket ハイジャックを防止する。`@molf/mcp` はブラウザ外クライアント向けのためクロスオリジン許可ヘッダを返さない。
+3. **レート制限。** Cloudflare エッジおよびアプリケーション境界で、OAuth コールバック、API トークン発行、および `POST /mcp` に対する単位時間あたりの呼び出し回数を制限する。さらにゲーム内の発言頻度上限は `VillageDO` 内のクールダウン状態で強制する。

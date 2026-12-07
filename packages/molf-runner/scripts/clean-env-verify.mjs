@@ -400,8 +400,6 @@ async function main() {
         "--var",
         "DISCORD_CLIENT_SECRET:mock_secret",
         "--var",
-        "ALLOWED_DISCORD_IDS:100200300400",
-        "--var",
         `DISCORD_AUTHORIZE_URL:${discordOrigin}/oauth2/authorize`,
         "--var",
         `DISCORD_API_BASE_URL:${discordOrigin}/api/v10`,

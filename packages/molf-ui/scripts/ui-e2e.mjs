@@ -332,8 +332,6 @@ async function main() {
         "--var",
         `DISCORD_REDIRECT_URI:${apiBaseUrl}/auth/discord/callback`,
         "--var",
-        "ALLOWED_DISCORD_IDS:100200300400",
-        "--var",
         `UI_ORIGIN:${uiBaseUrl}`,
         "--var",
         `CORS_ORIGIN:${uiBaseUrl}`,
@@ -384,7 +382,7 @@ async function main() {
     await waitForHttpReady(uiBaseUrl, "@molf/ui", uiProc.child, uiProc.logs);
 
     console.log(
-      "[3/6] Verifying Discord OAuth2 allowlist, PKCE, and session cookie in Chrome...",
+      "[3/6] Verifying Discord OAuth2 PKCE and session cookie in Chrome...",
     );
     browser = await chromium.launch({
       executablePath: CHROME_PATH,
@@ -397,26 +395,7 @@ async function main() {
 
     await humanPage.goto(uiBaseUrl, { waitUntil: "networkidle" });
 
-    // Step 3a: Non-allowlisted Discord user must be rejected without session cookie
-    mockDiscord.state.currentDiscordUserId = "999999999999";
-    await humanPage.getByRole("link", { name: "Discordでログイン" }).click();
-    await humanPage.locator(".auth-alert").waitFor({ timeout: 10_000 });
-    const alertText =
-      (await humanPage.locator(".auth-alert").textContent()) ?? "";
-    assert.ok(
-      alertText.includes("許可リストに登録されていません"),
-      `Expected allowlist denial message, got URL=${humanPage.url()} alert="${alertText}"`,
-    );
-    const rejectedCookies = await humanCtx.cookies(uiBaseUrl);
-    assert.equal(
-      rejectedCookies.some(
-        (c) => c.name === "molf_session" || c.name === "__Host-molf_session",
-      ),
-      false,
-      "Rejected Discord user must not receive session cookie",
-    );
-
-    // Step 3b: Allowlisted Discord user logs in and receives HttpOnly+Secure+SameSite=Lax cookie
+    // Any authenticated Discord user logs in and receives HttpOnly+Secure+SameSite=Lax cookie
     mockDiscord.state.currentDiscordUserId = "100200300400";
     await humanPage.getByRole("link", { name: "Discordでログイン" }).click();
     await humanPage.getByText("人間アリス").waitFor({ timeout: 10_000 });

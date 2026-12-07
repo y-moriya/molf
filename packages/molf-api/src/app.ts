@@ -39,7 +39,6 @@ import {
   isHttpsRequest,
   normalizeDeviceAuthCode,
   OAUTH_TX_TTL_SECONDS,
-  parseAllowedDiscordIds,
   parseCookies,
   REQUIRED_TOKEN_SCOPE,
   resolveOAuthTxCookieName,
@@ -873,27 +872,6 @@ app.get("/auth/discord/callback", async (c) => {
   }
 
   const discordId = discordProfile.id;
-  const allowlist = parseAllowedDiscordIds(c.env.ALLOWED_DISCORD_IDS);
-  if (!allowlist.has(discordId)) {
-    const accept = c.req.header("Accept") ?? "";
-    if (accept.includes("application/json")) {
-      return new Response(
-        JSON.stringify({
-          code: "FORBIDDEN_ROLE",
-          message: "This Discord account is not in the closed beta allowlist",
-          retryable: false,
-        }),
-        {
-          status: 403,
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Set-Cookie": buildClearOAuthTxCookieHeader(useHostPrefix),
-          },
-        },
-      );
-    }
-    return buildAuthErrorRedirect(c, "not_allowed", true);
-  }
 
   const userId = parseUserId(`u_discord_${discordId}`);
   if (userId === null) {

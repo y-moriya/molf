@@ -1954,13 +1954,12 @@ describe("app.ts", () => {
     expect(updateExistingRes.status).toBe(200);
   });
 
-  it("handles Discord OAuth2 state+PKCE, allowlist enforcement, hashed D1 session cookie, logout revocation, and token CRUD", async () => {
+  it("handles Discord OAuth2 state+PKCE without allowlist, hashed D1 session cookie, logout revocation, and token CRUD", async () => {
     const { env: baseEnv, db } = createTestEnv();
     const env: Env = {
       ...baseEnv,
       DISCORD_CLIENT_ID: "disc_client_123",
       DISCORD_CLIENT_SECRET: "disc_secret_abc",
-      ALLOWED_DISCORD_IDS: "100200300400",
       CORS_ORIGIN: "https://molf-ui.example",
       UI_ORIGIN: "https://molf-ui.example",
       DISCORD_AUTHORIZE_URL: "https://discord.example/oauth2/authorize",
@@ -2040,22 +2039,8 @@ describe("app.ts", () => {
       );
       expect(db.sessions).toHaveLength(0);
 
-      // Non-allowlisted Discord ID is blocked
-      const deniedRes = await app.fetch(
-        new Request(
-          `https://molf-api.example/auth/discord/callback?code=code_1&state=${encodeURIComponent(state)}`,
-          { headers: { Cookie: txPair, Accept: "application/json" } },
-        ),
-        env,
-      );
-      expect(deniedRes.status).toBe(403);
-      expect(db.sessions).toHaveLength(0);
-      expect(await computePkceChallengeS256(capturedVerifier)).toBe(
-        codeChallenge,
-      );
-
-      // Allowlisted Discord ID succeeds and issues hashed D1 session + HttpOnly/Secure/SameSite=Lax cookie
-      mockDiscordUserId = "100200300400";
+      // Any authenticated Discord account succeeds without allowlist restrictions and issues hashed D1 session + cookie
+      mockDiscordUserId = "999999999999";
       const okRes = await app.fetch(
         new Request(
           `https://molf-api.example/auth/discord/callback?code=code_2&state=${encodeURIComponent(state)}`,
@@ -2081,6 +2066,9 @@ describe("app.ts", () => {
       expect(db.sessions).toHaveLength(1);
       expect(db.sessions[0]?.token_hash).toBe(await hashToken(rawSession));
       expect(db.sessions[0]?.token_hash).not.toBe(rawSession);
+      expect(await computePkceChallengeS256(capturedVerifier)).toBe(
+        codeChallenge,
+      );
 
       // Authenticated /me works with session cookie
       const meRes = await app.fetch(
@@ -2093,9 +2081,9 @@ describe("app.ts", () => {
       const meJson = (await meRes.json()) as {
         user: { userId: string; displayName: string; discordUserId: string };
       };
-      expect(meJson.user.userId).toBe("u_discord_100200300400");
+      expect(meJson.user.userId).toBe("u_discord_999999999999");
       expect(meJson.user.displayName).toBe("アリス");
-      expect(meJson.user.discordUserId).toBe("100200300400");
+      expect(meJson.user.discordUserId).toBe("999999999999");
 
       // Issue, list, use, and revoke API token via REST endpoints
       const createTokRes = await app.fetch(
