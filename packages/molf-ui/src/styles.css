@@ -1179,9 +1179,9 @@ dialog::backdrop {
 .muse-flow-list {
   margin: 0.25rem 0 0;
   padding-inline-start: 1.35rem;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 0.5rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
 }
 
 .choice-fieldset {
