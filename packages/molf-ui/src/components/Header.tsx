@@ -1,0 +1,145 @@
+import type { AuthUser } from "../types";
+import { Avatar } from "./Avatar";
+
+export type AppRoute =
+  | { readonly kind: "list" }
+  | { readonly kind: "village"; readonly villageId: string }
+  | { readonly kind: "tokens" };
+
+interface HeaderProps {
+  readonly user: AuthUser | null;
+  readonly authChecked: boolean;
+  readonly route: AppRoute;
+  readonly authError: string | null;
+  readonly onNavigate: (route: AppRoute) => void;
+  readonly onLogout: () => Promise<void>;
+  readonly onDismissAuthError: () => void;
+}
+
+const AUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  not_allowed:
+    "この Discord アカウントはクローズド期間の許可リストに登録されていません。",
+  oauth_state_invalid:
+    "認証セッションの検証（state / PKCE）に失敗しました。もう一度ログインしてください。",
+  oauth_denied: "Discord での認可がキャンセルされました。",
+  oauth_token_exchange_failed:
+    "Discord とのトークン交換に失敗しました。時間をおいて再試行してください。",
+  oauth_profile_failed: "Discord プロフィールの取得に失敗しました。",
+};
+
+export function Header(props: HeaderProps) {
+  const {
+    user,
+    authChecked,
+    route,
+    authError,
+    onNavigate,
+    onLogout,
+    onDismissAuthError,
+  } = props;
+
+  const returnToPath =
+    route.kind === "village"
+      ? `/villages/${encodeURIComponent(route.villageId)}`
+      : route.kind === "tokens"
+        ? "/tokens"
+        : "/";
+
+  return (
+    <header className="site-header">
+      <div className="header-inner">
+        <div className="header-brand">
+          <a
+            href="/"
+            className="brand-link"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate({ kind: "list" });
+            }}
+          >
+            molf
+          </a>
+          <nav aria-label="メインナビゲーション" className="header-nav">
+            <a
+              href="/"
+              className={route.kind === "list" ? "nav-link active" : "nav-link"}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate({ kind: "list" });
+              }}
+            >
+              村一覧
+            </a>
+            {user !== null && (
+              <a
+                href="/tokens"
+                className={
+                  route.kind === "tokens" ? "nav-link active" : "nav-link"
+                }
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate({ kind: "tokens" });
+                }}
+              >
+                APIトークン管理
+              </a>
+            )}
+          </nav>
+        </div>
+
+        <div className="header-auth">
+          {!authChecked ? (
+            <span className="muted-text">認証確認中...</span>
+          ) : user !== null ? (
+            <div className="user-pill">
+              <Avatar
+                displayName={user.displayName}
+                avatarUrl={user.avatarUrl}
+                seedKey={user.userId}
+                size="sm"
+              />
+              <span className="user-name">{user.displayName}</span>
+              <span className="user-id-tag">
+                {user.discordUserId
+                  ? `Discord #${user.discordUserId}`
+                  : user.userId}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  void onLogout();
+                }}
+              >
+                ログアウト
+              </button>
+            </div>
+          ) : (
+            <a
+              href={`/api/auth/discord?returnTo=${encodeURIComponent(returnToPath)}`}
+              className="btn btn-primary"
+            >
+              Discordでログイン
+            </a>
+          )}
+        </div>
+      </div>
+
+      {authError !== null && (
+        <div className="auth-alert" role="alert">
+          <span>
+            {AUTH_ERROR_MESSAGES[authError] ??
+              `ログインエラーが発生しました (${authError})。`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onDismissAuthError}
+          >
+            閉じる
+          </button>
+        </div>
+      )}
+    </header>
+  );
+}

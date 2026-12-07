@@ -1,0 +1,6 @@
+{
+  "name": "molf-play",
+  "version": "0.1.0",
+  "description": "Play online Werewolf on molf via a token-efficient deterministic local driver (Claude Code & Muse).",
+  "skills": "./skills/"
+}

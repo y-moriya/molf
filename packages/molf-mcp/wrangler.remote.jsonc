@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "molf-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-01",
+  "services": [
+    {
+      "binding": "API",
+      "service": "molf-api"
+    }
+  ],
+  "vars": {
+    "API_BASE_URL": "https://molf-api.internal"
+  }
+}

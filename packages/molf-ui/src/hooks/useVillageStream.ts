@@ -1,0 +1,246 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  buildVillageWsUrl,
+  fetchAllVillageEvents,
+  fetchVillageArchive,
+  fetchVillageSnapshot,
+} from "../api";
+import type {
+  TrustedSystemState,
+  VillageId,
+  VisibleEvent,
+  WsServerMessage,
+} from "../types";
+
+export interface UseVillageStreamResult {
+  readonly state: TrustedSystemState | null;
+  readonly events: readonly VisibleEvent[];
+  readonly userAvatars: Readonly<Record<string, string>>;
+  readonly latestSeq: number;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly wsStatus: "connecting" | "connected" | "reconnecting" | "closed";
+  readonly refreshNow: () => Promise<void>;
+}
+
+function mergeEventsBySeq(
+  existing: readonly VisibleEvent[],
+  incoming: readonly VisibleEvent[],
+): readonly VisibleEvent[] {
+  if (incoming.length === 0) {
+    return existing;
+  }
+  const map = new Map<number, VisibleEvent>();
+  for (const ev of existing) {
+    map.set(ev.seq, ev);
+  }
+  for (const ev of incoming) {
+    map.set(ev.seq, ev);
+  }
+  return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
+}
+
+export function useVillageStream(
+  villageId: VillageId,
+  authIdentityKey: string,
+): UseVillageStreamResult {
+  const [state, setState] = useState<TrustedSystemState | null>(null);
+  const [events, setEvents] = useState<readonly VisibleEvent[]>([]);
+  const [userAvatars, setUserAvatars] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [latestSeq, setLatestSeq] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [wsStatus, setWsStatus] = useState<
+    "connecting" | "connected" | "reconnecting" | "closed"
+  >("connecting");
+
+  const latestSeqRef = useRef(0);
+  const archivedDoneRef = useRef(false);
+  const epilogueFetchedRef = useRef(false);
+  latestSeqRef.current = latestSeq;
+
+  const refreshNow = useCallback(async () => {
+    try {
+      const snap = await fetchAllVillageEvents(villageId);
+      setState(snap.trustedSystemState);
+      setEvents((prev) => mergeEventsBySeq(prev, snap.events));
+      if (snap.userAvatars !== undefined) {
+        setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
+      }
+      setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
+      latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
+      setError(null);
+
+      if (snap.trustedSystemState.status === "epilogue") {
+        epilogueFetchedRef.current = true;
+      }
+      if (snap.trustedSystemState.status === "archived") {
+        epilogueFetchedRef.current = true;
+        archivedDoneRef.current = true;
+        try {
+          const archive = await fetchVillageArchive(villageId);
+          setEvents(archive.events);
+        } catch {
+          // fallback to already fetched snapshot events
+        }
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "村情報の取得に失敗しました",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [villageId]);
+
+  useEffect(() => {
+    if (authIdentityKey.length === 0) {
+      return;
+    }
+    let disposed = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    archivedDoneRef.current = false;
+    epilogueFetchedRef.current = false;
+    setLoading(true);
+    setError(null);
+    setEvents([]);
+    setUserAvatars({});
+    setState(null);
+    setLatestSeq(0);
+    latestSeqRef.current = 0;
+
+    const connectWs = () => {
+      if (disposed || archivedDoneRef.current) {
+        setWsStatus("closed");
+        return;
+      }
+      setWsStatus((prev) =>
+        prev === "connected" || prev === "reconnecting"
+          ? "reconnecting"
+          : "connecting",
+      );
+      const url = buildVillageWsUrl(villageId, latestSeqRef.current);
+      const ws = new WebSocket(url);
+      socket = ws;
+
+      ws.onopen = () => {
+        if (disposed) {
+          ws.close();
+          return;
+        }
+        setWsStatus("connected");
+      };
+
+      ws.onmessage = async (msgEvent) => {
+        if (disposed) {
+          return;
+        }
+        let parsed: WsServerMessage;
+        try {
+          parsed = JSON.parse(String(msgEvent.data)) as WsServerMessage;
+        } catch {
+          return;
+        }
+
+        if (parsed.type === "archived") {
+          archivedDoneRef.current = true;
+          setWsStatus("closed");
+          await refreshNow();
+          return;
+        }
+
+        if (parsed.type === "events") {
+          const incoming = Array.isArray(parsed.events) ? parsed.events : [];
+          if (incoming.length > 0) {
+            setEvents((prev) => mergeEventsBySeq(prev, incoming));
+          }
+          if (typeof parsed.latestSeq === "number") {
+            const nextSeq = parsed.latestSeq;
+            setLatestSeq((prev) => Math.max(prev, nextSeq));
+            latestSeqRef.current = Math.max(latestSeqRef.current, nextSeq);
+          }
+          if (parsed.trustedSystemState !== undefined) {
+            setState(parsed.trustedSystemState);
+            if (parsed.trustedSystemState.status === "archived") {
+              archivedDoneRef.current = true;
+              await refreshNow();
+            } else if (
+              parsed.trustedSystemState.status === "epilogue" &&
+              !epilogueFetchedRef.current
+            ) {
+              epilogueFetchedRef.current = true;
+              await refreshNow();
+            }
+          } else if (incoming.length > 0) {
+            try {
+              const snap = await fetchVillageSnapshot(
+                villageId,
+                latestSeqRef.current,
+                50,
+              );
+              setState(snap.trustedSystemState);
+              if (snap.userAvatars !== undefined) {
+                setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
+              }
+              if (snap.events.length > 0) {
+                setEvents((prev) => mergeEventsBySeq(prev, snap.events));
+              }
+              setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
+            } catch {
+              // ignore transient snapshot error
+            }
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        if (disposed || archivedDoneRef.current) {
+          setWsStatus("closed");
+          return;
+        }
+        setWsStatus("reconnecting");
+        reconnectTimer = window.setTimeout(() => {
+          void refreshNow().then(() => {
+            connectWs();
+          });
+        }, 1_500);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    };
+
+    void refreshNow().then(() => {
+      if (!disposed && !archivedDoneRef.current) {
+        connectWs();
+      } else {
+        setWsStatus("closed");
+      }
+    });
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      if (socket !== null && socket.readyState <= WebSocket.OPEN) {
+        socket.close();
+      }
+    };
+  }, [villageId, authIdentityKey, refreshNow]);
+
+  return {
+    state,
+    events,
+    userAvatars,
+    latestSeq,
+    loading,
+    error,
+    wsStatus,
+    refreshNow,
+  };
+}

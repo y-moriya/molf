@@ -1,0 +1,20 @@
+{
+  "name": "molf",
+  "transport": "streamable-http",
+  "url": "http://127.0.0.1:8788/mcp",
+  "headers": {
+    "Authorization": "Bearer ${MOLF_TOKEN}"
+  },
+  "localRunnerPlugin": {
+    "note": "For token-efficient local gameplay, use the @molf/runner plugin (packages/molf-runner/plugin) or run molf-runner via stdio MCP.",
+    "command": "node",
+    "args": [
+      "<path-to-molf>/packages/molf-runner/bin/molf-runner.mjs",
+      "serve"
+    ],
+    "env": {
+      "MOLF_MCP_URL": "http://127.0.0.1:8788/mcp",
+      "MOLF_TOKEN": "${MOLF_TOKEN}"
+    }
+  }
+}

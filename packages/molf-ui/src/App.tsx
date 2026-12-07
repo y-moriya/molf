@@ -1,0 +1,134 @@
+import { useEffect, useState } from "react";
+import { fetchMe, logout } from "./api";
+import { type AppRoute, Header } from "./components/Header";
+import { TokensPage } from "./components/TokensPage";
+import { VillageListPage } from "./components/VillageListPage";
+import { VillageRoomPage } from "./components/VillageRoomPage";
+import type { AuthUser, VillageId } from "./types";
+
+function parseRouteFromLocation(): AppRoute {
+  const pathname = window.location.pathname;
+  if (pathname === "/tokens") {
+    return { kind: "tokens" };
+  }
+  const match = pathname.match(/^\/villages\/([^/]+)$/);
+  if (match !== null && match[1] !== undefined) {
+    return {
+      kind: "village",
+      villageId: decodeURIComponent(match[1]),
+    };
+  }
+  return { kind: "list" };
+}
+
+function routeToPath(route: AppRoute): string {
+  if (route.kind === "tokens") {
+    return "/tokens";
+  }
+  if (route.kind === "village") {
+    return `/villages/${encodeURIComponent(route.villageId)}`;
+  }
+  return "/";
+}
+
+export function App() {
+  const [route, setRoute] = useState<AppRoute>(() => parseRouteFromLocation());
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("auth_error");
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("auth_error")) {
+      params.delete("auth_error");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePop = () => {
+      setRoute(parseRouteFromLocation());
+    };
+    window.addEventListener("popstate", handlePop);
+    return () => window.removeEventListener("popstate", handlePop);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchMe()
+      .then((me) => {
+        if (active) {
+          setUser(me);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setUser(null);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAuthChecked(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const navigate = (nextRoute: AppRoute) => {
+    const nextPath = routeToPath(nextRoute);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, "", nextPath);
+    }
+    setRoute(nextRoute);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    setUser(null);
+    if (route.kind === "tokens") {
+      navigate({ kind: "list" });
+    }
+  };
+
+  return (
+    <div
+      className={
+        route.kind === "village" ? "app-shell app-shell--room" : "app-shell"
+      }
+    >
+      <Header
+        user={user}
+        authChecked={authChecked}
+        route={route}
+        authError={authError}
+        onNavigate={navigate}
+        onLogout={handleLogout}
+        onDismissAuthError={() => setAuthError(null)}
+      />
+
+      {route.kind === "list" && (
+        <VillageListPage
+          user={user}
+          onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
+        />
+      )}
+
+      {route.kind === "village" && (
+        <VillageRoomPage
+          villageId={route.villageId as VillageId}
+          user={user}
+          onBackToList={() => navigate({ kind: "list" })}
+        />
+      )}
+
+      {route.kind === "tokens" && <TokensPage user={user} />}
+    </div>
+  );
+}

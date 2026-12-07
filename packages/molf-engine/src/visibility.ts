@@ -1,0 +1,364 @@
+import type {
+  EventSeq,
+  GameEvent,
+  GameEventEnvelope,
+  PlayerId,
+  PlayerState,
+  PrivateAbilityHistoryEntry,
+  SpeechChannel,
+  TrustedSystemState,
+  Viewer,
+  VillageState,
+  VisibleEvent,
+  VisibleGameEvent,
+} from "./types";
+
+function findViewerPlayer(
+  state: VillageState,
+  viewer: Viewer,
+): PlayerState | null {
+  if (viewer.kind === "unauthenticated") {
+    return null;
+  }
+  for (const player of state.players) {
+    if (player.userId === viewer.userId) {
+      return player;
+    }
+  }
+  return null;
+}
+
+function isEpilogueOrArchived(state: VillageState): boolean {
+  return state.status === "epilogue" || state.status === "archived";
+}
+
+function maskPayloadForPlaying(
+  payload: GameEvent,
+  state: VillageState,
+): VisibleGameEvent {
+  if (payload.kind === "player_joined") {
+    return {
+      kind: "player_joined",
+      playerId: payload.playerId,
+      userId: null,
+      displayName: payload.displayName,
+      participantKind: null,
+    };
+  }
+  if (payload.kind === "vote_tallied" && !state.config.openVote) {
+    return {
+      kind: "vote_tallied",
+      counts: payload.counts,
+      ballots: [],
+    };
+  }
+  if (payload.kind === "day_digest" && !state.config.openVote) {
+    return {
+      ...payload,
+      voteBallots: [],
+    };
+  }
+  return payload;
+}
+
+export function projectEventForViewer(
+  envelope: GameEventEnvelope,
+  viewer: Viewer,
+  state: VillageState,
+): VisibleEvent | null {
+  if (envelope.payload.kind === "speech_wolf_howl") {
+    return null;
+  }
+
+  if (isEpilogueOrArchived(state)) {
+    return {
+      seq: envelope.seq,
+      villageId: envelope.villageId,
+      occurredAt: envelope.occurredAt,
+      phase: envelope.phase,
+      dayNumber: envelope.dayNumber,
+      payload: envelope.payload,
+    };
+  }
+
+  const viewerPlayer = findViewerPlayer(state, viewer);
+  const visibility = envelope.visibility;
+
+  switch (visibility.kind) {
+    case "public": {
+      return {
+        seq: envelope.seq,
+        villageId: envelope.villageId,
+        occurredAt: envelope.occurredAt,
+        phase: envelope.phase,
+        dayNumber: envelope.dayNumber,
+        payload: maskPayloadForPlaying(envelope.payload, state),
+      };
+    }
+    case "player": {
+      if (
+        viewerPlayer === null ||
+        viewerPlayer.playerId !== visibility.playerId
+      ) {
+        return null;
+      }
+      return {
+        seq: envelope.seq,
+        villageId: envelope.villageId,
+        occurredAt: envelope.occurredAt,
+        phase: envelope.phase,
+        dayNumber: envelope.dayNumber,
+        payload: envelope.payload,
+      };
+    }
+    case "wolves": {
+      if (
+        viewerPlayer === null ||
+        !viewerPlayer.alive ||
+        viewerPlayer.role !== "werewolf"
+      ) {
+        return null;
+      }
+      return {
+        seq: envelope.seq,
+        villageId: envelope.villageId,
+        occurredAt: envelope.occurredAt,
+        phase: envelope.phase,
+        dayNumber: envelope.dayNumber,
+        payload: envelope.payload,
+      };
+    }
+    case "medium": {
+      if (
+        envelope.payload.kind !== "medium_result" ||
+        viewerPlayer === null ||
+        viewerPlayer.playerId !== envelope.payload.mediumPlayerId
+      ) {
+        return null;
+      }
+      return {
+        seq: envelope.seq,
+        villageId: envelope.villageId,
+        occurredAt: envelope.occurredAt,
+        phase: envelope.phase,
+        dayNumber: envelope.dayNumber,
+        payload: envelope.payload,
+      };
+    }
+    case "dead": {
+      if (viewerPlayer === null || viewerPlayer.alive) {
+        return null;
+      }
+      return {
+        seq: envelope.seq,
+        villageId: envelope.villageId,
+        occurredAt: envelope.occurredAt,
+        phase: envelope.phase,
+        dayNumber: envelope.dayNumber,
+        payload: envelope.payload,
+      };
+    }
+    case "epilogue_only": {
+      return null;
+    }
+    default: {
+      const _exhaustive: never = visibility;
+      return _exhaustive;
+    }
+  }
+}
+
+export function projectEventsForViewer(
+  envelopes: readonly GameEventEnvelope[],
+  viewer: Viewer,
+  state: VillageState,
+): readonly VisibleEvent[] {
+  const result: VisibleEvent[] = [];
+  for (const envelope of envelopes) {
+    const projected = projectEventForViewer(envelope, viewer, state);
+    if (projected !== null) {
+      result.push(projected);
+    }
+  }
+  return result;
+}
+
+export function canReferenceSeq(
+  replyToSeq: EventSeq,
+  channel: SpeechChannel,
+  viewer: Viewer,
+  state: VillageState,
+): boolean {
+  let targetEnvelope: GameEventEnvelope | null = null;
+  for (const envelope of state.events) {
+    if (envelope.seq === replyToSeq) {
+      targetEnvelope = envelope;
+      break;
+    }
+  }
+  if (targetEnvelope === null) {
+    return false;
+  }
+
+  const visible = projectEventForViewer(targetEnvelope, viewer, state);
+  if (visible === null) {
+    return false;
+  }
+
+  if (isEpilogueOrArchived(state)) {
+    return true;
+  }
+
+  const targetScope = targetEnvelope.visibility.kind;
+  switch (channel) {
+    case "public":
+      return targetScope === "public";
+    case "wolf":
+      return targetScope === "public" || targetScope === "wolves";
+    case "grave":
+      return targetScope === "public" || targetScope === "dead";
+    case "monologue":
+      return true;
+    default: {
+      const _exhaustive: never = channel;
+      return _exhaustive;
+    }
+  }
+}
+
+function canViewerActAtNight(
+  player: PlayerState,
+  state: VillageState,
+): boolean {
+  if (!player.alive || player.role === null) {
+    return false;
+  }
+  switch (player.role) {
+    case "seer":
+      return true;
+    case "werewolf":
+    case "bodyguard":
+      return state.dayNumber >= 2;
+    case "villager":
+    case "madman":
+    case "medium":
+      return false;
+    default: {
+      const _exhaustive: never = player.role;
+      return _exhaustive;
+    }
+  }
+}
+
+export function projectStateForViewer(
+  state: VillageState,
+  viewer: Viewer,
+): TrustedSystemState {
+  const viewerPlayer = findViewerPlayer(state, viewer);
+  const fullReveal = isEpilogueOrArchived(state);
+  const viewerIsAliveWolf =
+    viewerPlayer?.alive === true && viewerPlayer.role === "werewolf";
+
+  const wolfMateIds: PlayerId[] = [];
+  if (
+    viewerPlayer !== null &&
+    viewerPlayer.role === "werewolf" &&
+    (viewerPlayer.alive || fullReveal)
+  ) {
+    for (const player of state.players) {
+      if (
+        player.role === "werewolf" &&
+        player.playerId !== viewerPlayer.playerId
+      ) {
+        wolfMateIds.push(player.playerId);
+      }
+    }
+  }
+
+  const projectedPlayers = state.players.map((player) => {
+    const isSelf =
+      viewerPlayer !== null && player.playerId === viewerPlayer.playerId;
+    const isVisibleWolfMate = viewerIsAliveWolf && player.role === "werewolf";
+    const canSeeRole = fullReveal || isSelf || isVisibleWolfMate;
+
+    const voted =
+      state.status === "playing" && state.phase === "vote" && player.alive
+        ? state.votes[player.playerId] !== undefined
+        : null;
+
+    const acted =
+      state.status === "playing" &&
+      state.phase === "night" &&
+      isSelf &&
+      canViewerActAtNight(player, state)
+        ? state.nightActions[player.playerId] !== undefined
+        : null;
+
+    return {
+      playerId: player.playerId,
+      displayName: player.displayName,
+      alive: player.alive,
+      role: canSeeRole ? player.role : null,
+      voted,
+      acted,
+      userId: fullReveal ? player.userId : null,
+      participantKind: fullReveal ? player.participantKind : null,
+    };
+  });
+
+  const privateAbilityHistory: PrivateAbilityHistoryEntry[] = [];
+  for (const envelope of state.events) {
+    const visible = projectEventForViewer(envelope, viewer, state);
+    if (visible === null) {
+      continue;
+    }
+    const payload = visible.payload;
+    switch (payload.kind) {
+      case "fortune_result":
+        privateAbilityHistory.push({
+          dayNumber: visible.dayNumber,
+          kind: "fortune",
+          targetPlayerId: payload.targetPlayerId,
+          result: payload.result,
+        });
+        break;
+      case "medium_result":
+        privateAbilityHistory.push({
+          dayNumber: visible.dayNumber,
+          kind: "medium",
+          targetPlayerId: payload.executedPlayerId,
+          result: payload.result,
+        });
+        break;
+      case "guard_submitted":
+        privateAbilityHistory.push({
+          dayNumber: visible.dayNumber,
+          kind: "guard",
+          targetPlayerId: payload.targetPlayerId,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  return {
+    villageId: state.villageId,
+    status: state.status,
+    phase: state.phase,
+    dayNumber: state.dayNumber,
+    phaseEndsAt:
+      state.phaseEndsAtMs !== null
+        ? new Date(state.phaseEndsAtMs).toISOString()
+        : null,
+    you: {
+      playerId: viewerPlayer !== null ? viewerPlayer.playerId : null,
+      alive: viewerPlayer !== null ? viewerPlayer.alive : null,
+      role: viewerPlayer !== null ? viewerPlayer.role : null,
+      wolfMateIds,
+    },
+    players: projectedPlayers,
+    dailyHistory: state.dailyHistory,
+    privateAbilityHistory,
+  };
+}

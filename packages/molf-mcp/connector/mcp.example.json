@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "molf-runner": {
+      "command": "node",
+      "args": [
+        "<path-to-molf>/packages/molf-runner/bin/molf-runner.mjs",
+        "serve"
+      ],
+      "env": {
+        "MOLF_MCP_URL": "http://127.0.0.1:8788/mcp"
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@molf/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "wrangler dev --port 8788",
+    "dev:node": "node scripts/node-server.mjs",
+    "deploy": "wrangler deploy --config wrangler.remote.jsonc",
+    "runner": "node scripts/runner.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "node scripts/mcp-e2e.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@molf/engine": "workspace:*",
+    "@molf/persona": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "wrangler": "^4.171.0"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "molf-runner": {
+      "command": "npx",
+      "args": ["-y", "@molf/runner", "serve"],
+      "env": {
+        "MOLF_MCP_URL": "${MOLF_MCP_URL:-http://127.0.0.1:8788/mcp}"
+      }
+    }
+  }
+}

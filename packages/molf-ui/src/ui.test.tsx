@@ -1,0 +1,949 @@
+import "@testing-library/jest-dom/vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Header } from "./components/Header";
+import { TokensPage } from "./components/TokensPage";
+import { VillageRoomPage } from "./components/VillageRoomPage";
+import { deriveActionGuide } from "./format";
+import type {
+  ApiTokenMetadata,
+  AuthUser,
+  DeviceAuthCodeMetadata,
+  EventSeq,
+  PlayerId,
+  TrustedSystemState,
+  UserId,
+  VillageId,
+  VisibleEvent,
+} from "./types";
+
+const V_ID = "v_test_ui_01" as VillageId;
+const P1 = "p_01" as PlayerId;
+const P2 = "p_02" as PlayerId;
+const P3 = "p_03" as PlayerId;
+
+function makeAuthUser(): AuthUser {
+  return {
+    userId: "u_discord_100",
+    discordUserId: "100",
+    displayName: "アリス",
+    avatarUrl: null,
+    role: "player",
+    authMethod: "discord_oauth",
+  };
+}
+
+function makePlayingState(
+  overrides: Partial<TrustedSystemState> = {},
+): TrustedSystemState {
+  return {
+    villageId: V_ID,
+    status: "playing",
+    phase: "day",
+    dayNumber: 2,
+    phaseEndsAt: "2026-12-06T12:00:00.000Z",
+    you: {
+      playerId: P1,
+      alive: true,
+      role: "seer",
+      wolfMateIds: [],
+    },
+    players: [
+      {
+        playerId: P1,
+        displayName: "アリス",
+        alive: true,
+        role: "seer",
+        voted: null,
+        acted: null,
+        userId: null,
+        participantKind: null,
+      },
+      {
+        playerId: P2,
+        displayName: "ボブ",
+        alive: true,
+        role: null,
+        voted: null,
+        acted: null,
+        userId: null,
+        participantKind: null,
+      },
+      {
+        playerId: P3,
+        displayName: "キャロル",
+        alive: true,
+        role: null,
+        voted: null,
+        acted: null,
+        userId: null,
+        participantKind: null,
+      },
+    ],
+    dailyHistory: [
+      { dayNumber: 1, executedPlayerId: null, victimPlayerIds: [] },
+    ],
+    privateAbilityHistory: [
+      {
+        dayNumber: 1,
+        kind: "fortune",
+        targetPlayerId: P2,
+        result: "human",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+class MockWebSocket {
+  static OPEN = 1;
+  static latest: MockWebSocket | null = null;
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(_url: string) {
+    MockWebSocket.latest = this;
+    queueMicrotask(() => {
+      this.onopen?.();
+    });
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+}
+
+beforeEach(() => {
+  MockWebSocket.latest = null;
+  if (typeof HTMLDialogElement !== "undefined") {
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.setAttribute("open", "");
+    };
+    HTMLDialogElement.prototype.close = function close() {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    };
+  }
+  vi.stubGlobal("WebSocket", MockWebSocket);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("deriveActionGuide", () => {
+  it("guides seer on day 2 day phase, vote phase, and night phase", () => {
+    const dayGuide = deriveActionGuide(
+      makePlayingState({ phase: "day" }),
+      true,
+    );
+    expect(dayGuide.allowedChannels).toEqual(["public", "monologue"]);
+    expect(dayGuide.canVote).toBe(false);
+    expect(dayGuide.nightActionKind).toBeNull();
+
+    const voteGuide = deriveActionGuide(
+      makePlayingState({ phase: "vote" }),
+      true,
+    );
+    expect(voteGuide.canVote).toBe(true);
+    expect(voteGuide.urgency).toBe("action");
+
+    const nightGuide = deriveActionGuide(
+      makePlayingState({ phase: "night" }),
+      true,
+    );
+    expect(nightGuide.nightActionKind).toBe("fortune");
+  });
+
+  it("restricts spectator to read-only public view and dead players to grave channel", () => {
+    const spectatorState = makePlayingState({
+      you: { playerId: null, alive: null, role: null, wolfMateIds: [] },
+      privateAbilityHistory: [],
+    });
+    const specGuide = deriveActionGuide(spectatorState, false);
+    expect(specGuide.urgency).toBe("spectator");
+    expect(specGuide.allowedChannels).toEqual([]);
+    expect(specGuide.canVote).toBe(false);
+    expect(specGuide.nightActionKind).toBeNull();
+
+    const deadState = makePlayingState({
+      you: { playerId: P1, alive: false, role: "seer", wolfMateIds: [] },
+      players: [
+        {
+          playerId: P1,
+          displayName: "アリス",
+          alive: false,
+          role: "seer",
+          voted: null,
+          acted: null,
+          userId: null,
+          participantKind: null,
+        },
+      ],
+    });
+    const deadGuide = deriveActionGuide(deadState, true);
+    expect(deadGuide.allowedChannels).toEqual(["grave"]);
+    expect(deadGuide.canVote).toBe(false);
+    expect(deadGuide.nightActionKind).toBeNull();
+  });
+});
+
+describe("VillageRoomPage", () => {
+  it("hides secret cards/roles in ongoing spectator view and avoids role speculation", async () => {
+    const spectatorState = makePlayingState({
+      you: { playerId: null, alive: null, role: null, wolfMateIds: [] },
+      players: [
+        {
+          playerId: P1,
+          displayName: "アリス",
+          alive: true,
+          role: null,
+          voted: null,
+          acted: null,
+          userId: null,
+          participantKind: null,
+        },
+        {
+          playerId: P2,
+          displayName: "ボブ",
+          alive: true,
+          role: null,
+          voted: null,
+          acted: null,
+          userId: null,
+          participantKind: null,
+        },
+      ],
+      privateAbilityHistory: [],
+    });
+    const publicEvents: VisibleEvent[] = [
+      {
+        seq: 1 as EventSeq,
+        villageId: V_ID,
+        occurredAt: "2026-12-06T10:00:00.000Z",
+        phase: "day",
+        dayNumber: 2,
+        payload: {
+          kind: "speech_public",
+          speakerId: P1,
+          content: "公開ログの挨拶です。",
+        },
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: spectatorState,
+            events: publicEvents,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage villageId={V_ID} user={null} onBackToList={() => {}} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("公開ログの挨拶です。")).toBeInTheDocument();
+    });
+    expect(screen.getByText("観戦中")).toBeInTheDocument();
+    expect(screen.queryByLabelText("あなたの情報")).not.toBeInTheDocument();
+    expect(screen.queryByText("占い師")).not.toBeInTheDocument();
+    expect(screen.queryByText("人狼")).not.toBeInTheDocument();
+  });
+
+  it("displays participant role/ability history and prevents IME-confirming Enter from submitting speech", async () => {
+    const state = makePlayingState({ phase: "day" });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/speeches")) {
+        return new Response(JSON.stringify({ seq: 2 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          latestSeq: 1,
+          hasMoreEvents: false,
+          trustedSystemState: state,
+          events: [],
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("あなたの情報")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText("ボブ (p_02) → 人間（白）", { exact: false }),
+    ).toBeInTheDocument();
+
+    const textarea = screen.getByLabelText(
+      "発言内容（Enterで送信・Shift+Enterで改行）",
+    );
+    fireEvent.change(textarea, { target: { value: "おはようございます" } });
+
+    // IME composition Enter (isComposing: true / keyCode: 229) must NOT submit
+    fireEvent.keyDown(textarea, {
+      key: "Enter",
+      keyCode: 229,
+      isComposing: true,
+    });
+    expect(
+      fetchMock.mock.calls.some(([u]) => String(u).includes("/speeches")),
+    ).toBe(false);
+
+    // Real Enter submits
+    fireEvent.keyDown(textarea, {
+      key: "Enter",
+      keyCode: 13,
+      isComposing: false,
+    });
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes("/speeches")),
+      ).toBe(true);
+    });
+  });
+
+  it("renders full replay controls after epilogue", async () => {
+    const endedState = makePlayingState({
+      status: "epilogue",
+      phase: "epilogue",
+      you: { playerId: null, alive: null, role: null, wolfMateIds: [] },
+      players: [
+        {
+          playerId: P1,
+          displayName: "アリス",
+          alive: true,
+          role: "seer",
+          voted: null,
+          acted: null,
+          userId: null,
+          participantKind: "human",
+        },
+        {
+          playerId: P2,
+          displayName: "ボブ",
+          alive: false,
+          role: "werewolf",
+          voted: null,
+          acted: null,
+          userId: null,
+          participantKind: "ai_agent",
+        },
+      ],
+    });
+
+    const epilogueEvents: VisibleEvent[] = [
+      {
+        seq: 1 as EventSeq,
+        villageId: V_ID,
+        occurredAt: "2026-12-06T10:00:00.000Z",
+        phase: "night",
+        dayNumber: 1,
+        payload: {
+          kind: "speech_wolf",
+          speakerId: P2,
+          content: "人狼同士の秘密会話",
+        },
+      },
+      {
+        seq: 2 as EventSeq,
+        villageId: V_ID,
+        occurredAt: "2026-12-06T10:02:00.000Z",
+        phase: "epilogue",
+        dayNumber: 2,
+        payload: {
+          kind: "game_ended",
+          winner: "villager",
+          reason: "人狼全滅",
+          revealedRoles: [
+            { playerId: P1, role: "seer", alive: true },
+            { playerId: P2, role: "werewolf", alive: false },
+          ],
+        },
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 2,
+            hasMoreEvents: false,
+            trustedSystemState: endedState,
+            events: epilogueEvents,
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage villageId={V_ID} user={null} onBackToList={() => {}} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("人狼同士の秘密会話")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("全ログ再生（リプレイ）"));
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("1件進む"));
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+  });
+});
+
+describe("TokensPage", () => {
+  it("creates and revokes API tokens via native dialog confirmation", async () => {
+    let tokensList: ApiTokenMetadata[] = [
+      {
+        id: "tok_existing",
+        tokenPrefix: "molf_tok_old000",
+        name: "Old Agent",
+        scope: "village:participate",
+        defaultPersonaId: null,
+        lastUsedAt: null,
+        revokedAt: null,
+        createdAt: "2026-12-06T00:00:00.000Z",
+      },
+    ];
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (
+          url === "/api/auth/device-codes" &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return new Response(JSON.stringify({ codes: [] }), {
+            status: 200,
+          });
+        }
+        if (url === "/api/tokens" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ tokens: tokensList }), {
+            status: 200,
+          });
+        }
+        if (url === "/api/tokens" && init?.method === "POST") {
+          tokensList = [
+            {
+              id: "tok_new",
+              tokenPrefix: "molf_tok_new111",
+              name: "Claude Code",
+              scope: "village:participate",
+              defaultPersonaId: null,
+              lastUsedAt: null,
+              revokedAt: null,
+              createdAt: "2026-12-06T01:00:00.000Z",
+            },
+            ...tokensList,
+          ];
+          return new Response(
+            JSON.stringify({
+              token: "molf_tok_new111222333444",
+              metadata: tokensList[0],
+            }),
+            { status: 201 },
+          );
+        }
+        if (
+          url.includes("/api/tokens/tok_existing") &&
+          init?.method === "DELETE"
+        ) {
+          tokensList = tokensList.map((t) =>
+            t.id === "tok_existing"
+              ? { ...t, revokedAt: "2026-12-06T02:00:00.000Z" }
+              : t,
+          );
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              tokenId: "tok_existing",
+              revokedAt: "2026-12-06T02:00:00.000Z",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TokensPage user={makeAuthUser()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Old Agent")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("トークン名 *"), {
+      target: { value: "Claude Code" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "トークンを発行" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("molf_tok_new111222333444")).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "控え終わったので閉じる" }),
+    );
+
+    const revokeButtons = screen.getAllByRole("button", { name: "失効する" });
+    const oldRevokeBtn = revokeButtons[1];
+    expect(oldRevokeBtn).toBeDefined();
+    if (oldRevokeBtn !== undefined) {
+      fireEvent.click(oldRevokeBtn);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "失効を確定" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("失効済み")).toBeInTheDocument();
+    });
+  });
+
+  it("issues, displays command, and revokes device authorization codes", async () => {
+    let deviceCodesList: DeviceAuthCodeMetadata[] = [];
+
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/tokens" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ tokens: [] }), { status: 200 });
+        }
+        if (
+          url === "/api/auth/device-codes" &&
+          (!init?.method || init.method === "GET")
+        ) {
+          return new Response(JSON.stringify({ codes: deviceCodesList }), {
+            status: 200,
+          });
+        }
+        if (url === "/api/auth/device-codes" && init?.method === "POST") {
+          const created: DeviceAuthCodeMetadata = {
+            id: "dac_01",
+            codeHint: "MOLF-ABCD-****-WXYZ",
+            tokenName: "My Runner",
+            defaultPersonaId: null,
+            expiresAt: "2026-12-06T12:10:00.000Z",
+            consumedAt: null,
+            revokedAt: null,
+            issuedTokenId: null,
+            createdAt: "2026-12-06T12:00:00.000Z",
+            status: "pending",
+          };
+          deviceCodesList = [created, ...deviceCodesList];
+          return new Response(
+            JSON.stringify({
+              code: "MOLF-ABCD-1234-WXYZ",
+              expiresInSeconds: 600,
+              metadata: created,
+            }),
+            { status: 201 },
+          );
+        }
+        if (
+          url === "/api/auth/device-codes/dac_01" &&
+          init?.method === "DELETE"
+        ) {
+          const revokedAt = "2026-12-06T12:02:00.000Z";
+          deviceCodesList = deviceCodesList.map((c) =>
+            c.id === "dac_01"
+              ? { ...c, revokedAt, status: "revoked" as const }
+              : c,
+          );
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              codeId: "dac_01",
+              revokedAt,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<TokensPage user={makeAuthUser()} />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("発行済みの連携コードはまだありません。"),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("連携名（エージェント名） *"), {
+      target: { value: "My Runner" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "連携コードを発行" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("MOLF-ABCD-1234-WXYZ")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(
+        /pnpm --filter @molf\/runner init --mcp-url .+ --code MOLF-ABCD-1234-WXYZ/,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "控え終わったので閉じる" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("My Runner")).toBeInTheDocument();
+      expect(screen.getByText("MOLF-ABCD-****-WXYZ")).toBeInTheDocument();
+      expect(screen.getByText("待機中")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            String(u) === "/api/auth/device-codes/dac_01" &&
+            init?.method === "DELETE",
+        ),
+      ).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("取消済み")).toBeInTheDocument();
+    });
+  });
+});
+
+describe("UI improvements from playtest feedback", () => {
+  it("resets speech channel from monologue back to public when transitioning to day phase", async () => {
+    const nightState = makePlayingState({
+      phase: "night",
+      dayNumber: 1,
+    });
+    const day2State = makePlayingState({
+      phase: "day",
+      dayNumber: 2,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: nightState,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("チャンネル")).toHaveValue("monologue");
+    });
+
+    await act(async () => {
+      MockWebSocket.latest?.onmessage?.(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            type: "events",
+            events: [],
+            latestSeq: 2,
+            trustedSystemState: day2State,
+          }),
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("チャンネル")).toHaveValue("public");
+    });
+  });
+
+  it("renders vote_tallied events as an accessible table and formats dailyHistory with displayName + PlayerId", async () => {
+    const state = makePlayingState({
+      dayNumber: 2,
+      dailyHistory: [
+        {
+          dayNumber: 1,
+          executedPlayerId: P2,
+          victimPlayerIds: [P3],
+        },
+      ],
+    });
+    const events: VisibleEvent[] = [
+      {
+        seq: 1 as EventSeq,
+        villageId: V_ID,
+        occurredAt: "2026-12-06T11:00:00.000Z",
+        phase: "vote",
+        dayNumber: 1,
+        payload: {
+          kind: "vote_tallied",
+          ballots: [
+            { voterPlayerId: P1, targetPlayerId: P2 },
+            { voterPlayerId: P3, targetPlayerId: P2 },
+          ],
+          counts: [
+            { targetPlayerId: P2, count: 2 },
+            { targetPlayerId: P3, count: 0 },
+          ],
+        },
+      },
+    ];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    const table = await screen.findByRole("table");
+    expect(table).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "対象" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "得票数" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "投票者" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("rowheader", { name: "ボブ (p_02)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("2票")).toBeInTheDocument();
+    expect(
+      screen.getByText("アリス (p_01)、キャロル (p_03)"),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByText("Day 1: 処刑 ボブ (p_02) / 犠牲 キャロル (p_03)"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders Discord and AI avatars cleanly and hides other players' avatars during playing", async () => {
+    const authUser: AuthUser = {
+      ...makeAuthUser(),
+      avatarUrl: "https://cdn.discordapp.com/avatars/100/av.png",
+    };
+
+    render(
+      <Header
+        user={authUser}
+        authChecked={true}
+        route={{ kind: "list" }}
+        authError={null}
+        onNavigate={() => {}}
+        onLogout={async () => {}}
+        onDismissAuthError={() => {}}
+      />,
+    );
+    const headerImg = document.querySelector("header img.avatar-img");
+    expect(headerImg).toHaveAttribute(
+      "src",
+      "https://cdn.discordapp.com/avatars/100/av.png",
+    );
+
+    cleanup();
+
+    const playingState = makePlayingState({
+      status: "playing",
+      phase: "day",
+      dayNumber: 2,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: playingState,
+            userAvatars: {},
+            events: [
+              {
+                seq: 1 as EventSeq,
+                villageId: V_ID,
+                occurredAt: "2026-12-06T10:00:00.000Z",
+                phase: "day",
+                dayNumber: 2,
+                payload: {
+                  kind: "speech_public",
+                  speakerId: P2,
+                  content: "進行中のテスト発言です。",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={authUser}
+        onBackToList={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("進行中のテスト発言です。")).toBeInTheDocument();
+    });
+    expect(
+      document.querySelector(
+        'img[src="https://cdn.discordapp.com/avatars/200/bob.png"]',
+      ),
+    ).toBeNull();
+    expect(document.querySelector(".avatar-ai")).toBeNull();
+
+    cleanup();
+
+    const epilogueState = makePlayingState({
+      status: "epilogue",
+      phase: "epilogue",
+      dayNumber: 2,
+      players: [
+        {
+          playerId: P1,
+          displayName: "アリス",
+          alive: true,
+          role: "seer",
+          voted: null,
+          acted: null,
+          userId: "u_discord_100" as UserId,
+          participantKind: "human",
+        },
+        {
+          playerId: P2,
+          displayName: "ボブ",
+          alive: false,
+          role: "villager",
+          voted: null,
+          acted: null,
+          userId: "u_discord_200" as UserId,
+          participantKind: "human",
+        },
+        {
+          playerId: P3,
+          displayName: "キャロル",
+          alive: true,
+          role: "werewolf",
+          voted: null,
+          acted: null,
+          userId: "u_bot_300" as UserId,
+          participantKind: "ai_agent",
+        },
+      ],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 2,
+            hasMoreEvents: false,
+            trustedSystemState: epilogueState,
+            userAvatars: {
+              u_discord_100: "https://cdn.discordapp.com/avatars/100/av.png",
+              u_discord_200: "https://cdn.discordapp.com/avatars/200/bob.png",
+            },
+            events: [
+              {
+                seq: 2 as EventSeq,
+                villageId: V_ID,
+                occurredAt: "2026-12-06T12:00:00.000Z",
+                phase: "epilogue",
+                dayNumber: 2,
+                payload: {
+                  kind: "speech_public",
+                  speakerId: P3,
+                  content: "エピローグの感想戦です。",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={authUser}
+        onBackToList={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("エピローグの感想戦です。")).toBeInTheDocument();
+    });
+    expect(
+      document.querySelector(
+        'img[src="https://cdn.discordapp.com/avatars/200/bob.png"]',
+      ),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".avatar-ai")).toBeInTheDocument();
+  });
+});

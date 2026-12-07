@@ -1,0 +1,32 @@
+{
+  "name": "@molf/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "wrangler deploy",
+    "deploy:no-r2": "wrangler deploy --config wrangler.remote.jsonc",
+    "token:create": "node scripts/tokens.mjs create",
+    "token:list": "node scripts/tokens.mjs list",
+    "token:revoke": "node scripts/tokens.mjs revoke",
+    "test:e2e": "node scripts/bot-e2e.mjs"
+  },
+  "dependencies": {
+    "@molf/engine": "workspace:*",
+    "@molf/persona": "workspace:*",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "wrangler": "^4.171.0",
+    "ws": "^8.18.0"
+  }
+}
