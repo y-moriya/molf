@@ -683,4 +683,330 @@ describe("@molf/persona log-extract", () => {
       "https://www.waoon.net/record/result.php?player=gimlet",
     );
   });
+
+  it("produces distinct roleTendencies and roleProfiles for contrasting player logs", () => {
+    const makeVillage = (
+      idx: number,
+      role: ExtractedVillageLog["role"],
+      speeches: {
+        dayNumber: number;
+        channel: "public" | "monologue" | "wolf" | "grave";
+        content: string;
+      }[],
+    ): ExtractedVillageLog => ({
+      siteId: "giji-assets",
+      siteHost: "example.test",
+      villageUrl: `https://example.test/village-${idx}`,
+      villageTitle: `テスト村${idx}`,
+      targetCharacterName: "テストキャラ",
+      targetPlayerId: "test-player",
+      role,
+      otherParticipantNames: ["太郎", "花子"],
+      fetchedAt: "2026-12-07T00:00:00.000Z",
+      speeches: speeches.map((s) => ({
+        villageUrl: `https://example.test/village-${idx}`,
+        siteId: "giji-assets",
+        dayNumber: s.dayNumber,
+        isPrologue: s.dayNumber === 0,
+        isEpilogue: false,
+        channel: s.channel,
+        speakerName: "テストキャラ",
+        content: s.content,
+        roleHint: role,
+      })),
+    });
+
+    const politeAnalyticalLogs: ExtractedVillageLog[] = [
+      makeVillage(1, "villager", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content:
+            ">>1 ■太郎さんのラインと身内切りを整理します。進行と吊り余裕を見ますと、投票先の根拠が少し弱く感じますね。",
+        },
+        {
+          dayNumber: 2,
+          channel: "public",
+          content:
+            "●花子さんの真偽対抗比較を続けます。確定白位置とのつながりが薄いので、ここはラインを丁寧に追いたいです。",
+        },
+      ]),
+      makeVillage(2, "werewolf", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content:
+            "素村進行で潜伏しつつ、寡黙位置の見覚えがないか盤面を確認しますね。",
+        },
+        {
+          dayNumber: 2,
+          channel: "wolf",
+          content:
+            "相方とは別ラインでステルスします。今夜は真役職や確定白候補の噛み筋を見ましょう。",
+        },
+      ]),
+      makeVillage(3, "madman", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content:
+            "■対抗の出方を様子見して状況次第でCOします。■占い師の真偽比較とライン整理を進めますね。",
+        },
+      ]),
+      makeVillage(4, "seer", [
+        {
+          dayNumber: 1,
+          channel: "monologue",
+          content: "対抗待ちで様子見してから結果を出しますね。",
+        },
+        {
+          dayNumber: 2,
+          channel: "public",
+          content: "状況次第ですが占い師COです。寡黙位置を占いました。",
+        },
+      ]),
+      makeVillage(5, "medium", [
+        {
+          dayNumber: 2,
+          channel: "public",
+          content: "対抗待ちで様子見してから霊能COしますね。確定黒が出ました。",
+        },
+        {
+          dayNumber: 3,
+          channel: "monologue",
+          content: "ギロ進行の状況次第で処刑結果の整合性を確認します。",
+        },
+      ]),
+      makeVillage(6, "bodyguard", [
+        {
+          dayNumber: 2,
+          channel: "public",
+          content:
+            "完全潜伏の素村として護衛先が透けないよう投票理由を比較します。",
+        },
+      ]),
+    ];
+
+    const casualAggressiveLogs: ExtractedVillageLog[] = [
+      makeVillage(11, "villager", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content: "寡黙な太郎を吊りじゃない？理由ある？",
+        },
+        {
+          dayNumber: 2,
+          channel: "public",
+          content: "低浮上を処刑でよくないか？投票先どこ？",
+        },
+      ]),
+      makeVillage(12, "werewolf", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content: "占いCO！太郎●！対抗で偽物潰すぞ！",
+        },
+        {
+          dayNumber: 1,
+          channel: "wolf",
+          content: "初日騙りで相方と合わせる！噛み筋は護衛外してGJ回避だな！",
+        },
+        {
+          dayNumber: 2,
+          channel: "wolf",
+          content: "仲間へのライン切って真目取るぞ、次の襲撃どこ行く？",
+        },
+      ]),
+      makeVillage(13, "madman", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content: "占いCO！初日黒打ちで主導権取るだろ！偽なんかじゃないぞ！",
+        },
+      ]),
+      makeVillage(14, "seer", [
+        {
+          dayNumber: 1,
+          channel: "public",
+          content: "占いCO！太郎○だ！なんで対抗出たの？",
+        },
+      ]),
+      makeVillage(15, "medium", [
+        {
+          dayNumber: 2,
+          channel: "public",
+          content: "霊能CO！昨日の処刑は●だよ！破綻してるだろ？",
+        },
+      ]),
+      makeVillage(16, "bodyguard", [
+        {
+          dayNumber: 3,
+          channel: "public",
+          content: "吊られそうなら防衛COするかも？GJ出したいし守る先迷うな。",
+        },
+        {
+          dayNumber: 4,
+          channel: "public",
+          content: "必要なら対抗COで回避する！護衛先は噛み筋次第だな。",
+        },
+      ]),
+    ];
+
+    const analyticId = parsePersonaId("analytic-01");
+    const aggressiveId = parsePersonaId("aggressive-01");
+    if (analyticId === null || aggressiveId === null) {
+      throw new Error("Invalid test personaId");
+    }
+
+    const analytic = buildPersonaFromExtractedLogs({
+      id: analyticId,
+      name: "Analytic",
+      targetPlayerId: "analytic",
+      targetCharacterName: "テストキャラ",
+      logs: politeAnalyticalLogs,
+      fetchedAt: "2026-12-07T00:00:00.000Z",
+    });
+    const aggressive = buildPersonaFromExtractedLogs({
+      id: aggressiveId,
+      name: "Aggressive",
+      targetPlayerId: "aggressive",
+      targetCharacterName: "テストキャラ",
+      logs: casualAggressiveLogs,
+      fetchedAt: "2026-12-07T00:00:00.000Z",
+    });
+
+    expect(parsePersonaDocument(analytic.persona).ok).toBe(true);
+    expect(parsePersonaDocument(aggressive.persona).ok).toBe(true);
+
+    for (const role of ROLE_IDS) {
+      expect(analytic.persona.roleTendencies[role].playStyle).not.toBe(
+        aggressive.persona.roleTendencies[role].playStyle,
+      );
+      expect(analytic.persona.roleTendencies[role].speechGuidance).not.toBe(
+        aggressive.persona.roleTendencies[role].speechGuidance,
+      );
+    }
+
+    expect(analytic.roleProfiles.werewolf.coTimingStyle).toBe("stealth");
+    expect(aggressive.roleProfiles.werewolf.coTimingStyle).toBe("immediate");
+    expect(analytic.persona.roleTendencies.werewolf.coTiming).not.toBe(
+      aggressive.persona.roleTendencies.werewolf.coTiming,
+    );
+    expect(analytic.roleProfiles.seer.coTimingStyle).toBe("conditional");
+    expect(aggressive.roleProfiles.seer.coTimingStyle).toBe("immediate");
+    expect(analytic.persona.roleTendencies.seer.coTiming).not.toBe(
+      aggressive.persona.roleTendencies.seer.coTiming,
+    );
+    expect(analytic.roleProfiles.bodyguard.coTimingStyle).toBe("stealth");
+    expect(aggressive.roleProfiles.bodyguard.coTimingStyle).toBe("conditional");
+    expect(analytic.persona.roleTendencies.villager.targetPolicy).not.toBe(
+      aggressive.persona.roleTendencies.villager.targetPolicy,
+    );
+
+    const villageRoles = ["villager", "seer", "medium", "bodyguard"] as const;
+    for (const role of villageRoles) {
+      expect(analytic.roleProfiles[role].topFocusAxes).not.toContain(
+        "wolfCoordination",
+      );
+      expect(aggressive.roleProfiles[role].topFocusAxes).not.toContain(
+        "wolfCoordination",
+      );
+      expect(analytic.persona.roleTendencies[role].targetPolicy).not.toContain(
+        "仲間のライン・騙り計画",
+      );
+      expect(
+        aggressive.persona.roleTendencies[role].targetPolicy,
+      ).not.toContain("仲間のライン・騙り計画");
+    }
+  });
+
+  it("prefers domain-relevant utterances across multiple villages for fewShotExamples", () => {
+    const logs: ExtractedVillageLog[] = [
+      {
+        siteId: "giji-assets",
+        siteHost: "example.test",
+        villageUrl: "https://example.test/v1",
+        villageTitle: "雑談多め村",
+        targetCharacterName: "テストキャラ",
+        targetPlayerId: "p1",
+        role: "villager",
+        otherParticipantNames: ["太郎"],
+        fetchedAt: "2026-12-07T00:00:00.000Z",
+        speeches: [
+          {
+            villageUrl: "https://example.test/v1",
+            siteId: "giji-assets",
+            dayNumber: 1,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "テストキャラ",
+            content: "おはようございます！今日も元気に雑談しましょうｗｗｗ",
+          },
+          {
+            villageUrl: "https://example.test/v1",
+            siteId: "giji-assets",
+            dayNumber: 1,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "テストキャラ",
+            content:
+              "占いCOの真偽対抗比較や寡黙位置の確認を進めて、盤面を整理したいかな。",
+          },
+        ],
+      },
+      {
+        siteId: "giji-assets",
+        siteHost: "example.test",
+        villageUrl: "https://example.test/v2",
+        villageTitle: "考察村",
+        targetCharacterName: "テストキャラ",
+        targetPlayerId: "p1",
+        role: "seer",
+        otherParticipantNames: ["花子"],
+        fetchedAt: "2026-12-07T00:00:00.000Z",
+        speeches: [
+          {
+            villageUrl: "https://example.test/v2",
+            siteId: "giji-assets",
+            dayNumber: 3,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "テストキャラ",
+            content:
+              "花子の投票理由とラインを見る限り黒要素が濃いので、今日は吊り候補に入れよう。",
+          },
+        ],
+      },
+    ];
+
+    const sampleId = parsePersonaId("sample-rank-01");
+    if (sampleId === null) {
+      throw new Error("Invalid test personaId");
+    }
+
+    const result = buildPersonaFromExtractedLogs({
+      id: sampleId,
+      name: "SampleRank",
+      targetPlayerId: "p1",
+      targetCharacterName: "テストキャラ",
+      logs,
+      fetchedAt: "2026-12-07T00:00:00.000Z",
+    });
+
+    const earlySample = result.anonymizedSamplesBySituation.earlyDay[0];
+    expect(earlySample).toContain("占いCOの真偽対抗比較");
+    expect(
+      result.persona.fewShotExamples.some((ex) =>
+        ex.utterance.includes("投票理由とライン"),
+      ),
+    ).toBe(true);
+    expect(
+      result.persona.fewShotExamples.some((ex) =>
+        ex.utterance.includes("ｗｗｗ"),
+      ),
+    ).toBe(false);
+  });
 });

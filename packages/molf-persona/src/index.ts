@@ -86,8 +86,11 @@ export {
   type BuildPersonaFromLogsInput,
   type BuildPersonaFromLogsResult,
   buildPersonaFromExtractedLogs,
+  type CoTimingStyle,
   classifySpeechSituation,
   type ExtractedStyleStats,
+  type RoleFocusAxis,
+  type RoleSpeechProfile,
 } from "./log-extract/persona-builder";
 export {
   type ExtractedChannel,
