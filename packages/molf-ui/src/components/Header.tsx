@@ -1,3 +1,4 @@
+import { buildDiscordLoginUrl } from "../api";
 import type { AuthUser } from "../types";
 import { Avatar } from "./Avatar";
 
@@ -127,8 +128,23 @@ export function Header(props: HeaderProps) {
             </div>
           ) : (
             <a
-              href={`/api/auth/discord?returnTo=${encodeURIComponent(returnToPath)}`}
+              href={buildDiscordLoginUrl(returnToPath)}
               className="btn btn-primary"
+              onClick={(e) => {
+                if (
+                  !e.defaultPrevented &&
+                  e.button === 0 &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey &&
+                  !e.altKey
+                ) {
+                  e.preventDefault();
+                  window.location.assign(
+                    buildDiscordLoginUrl(returnToPath, Date.now()),
+                  );
+                }
+              }}
             >
               Discordでログイン
             </a>

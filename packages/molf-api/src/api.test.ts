@@ -1973,6 +1973,7 @@ describe("app.ts", () => {
       env,
     );
     expect(startAuthRes.status).toBe(302);
+    expect(startAuthRes.headers.get("Cache-Control")).toBe("no-store");
     const location = startAuthRes.headers.get("Location") ?? "";
     const authUrl = new URL(location);
     expect(authUrl.origin).toBe("https://discord.example");

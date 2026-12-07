@@ -580,6 +580,7 @@ function buildAuthErrorRedirect(
   dest.searchParams.set("auth_error", errorCode);
   const headers = new Headers({
     Location: dest.toString(),
+    "Cache-Control": "no-store",
   });
   if (clearTxCookie) {
     const useHostPrefix = isHttpsRequest(c.req.raw, c.env.UI_ORIGIN);
@@ -762,6 +763,7 @@ app.get("/auth/discord", async (c) => {
   const useHostPrefix = isHttpsRequest(c.req.raw, c.env.UI_ORIGIN);
   const headers = new Headers({
     Location: authUrl.toString(),
+    "Cache-Control": "no-store",
   });
   headers.append(
     "Set-Cookie",
@@ -920,6 +922,7 @@ app.get("/auth/discord/callback", async (c) => {
   const dest = new URL(tx.returnTo, resolveUiBaseOrigin(c));
   const headers = new Headers({
     Location: dest.toString(),
+    "Cache-Control": "no-store",
   });
   headers.append("Set-Cookie", buildClearOAuthTxCookieHeader(useHostPrefix));
   headers.append(
@@ -941,6 +944,7 @@ app.post("/auth/logout", async (c) => {
   }
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
     "Clear-Site-Data": '"cookies", "storage", "cache"',
   });
   headers.append("Set-Cookie", buildClearSessionCookieHeader(useHostPrefix));

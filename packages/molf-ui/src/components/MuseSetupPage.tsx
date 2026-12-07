@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { createDeviceAuthCode, fetchVillages } from "../api";
+import {
+  buildDiscordLoginUrl,
+  createDeviceAuthCode,
+  fetchVillages,
+} from "../api";
 import {
   buildMuseSideChatPrompt,
   MUSE_PERSONA_PRESETS,
@@ -342,8 +346,23 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
                 </p>
               </div>
               <a
-                href="/api/auth/discord?returnTo=%2Fmuse"
+                href={buildDiscordLoginUrl("/muse")}
                 className="btn btn-primary"
+                onClick={(e) => {
+                  if (
+                    !e.defaultPrevented &&
+                    e.button === 0 &&
+                    !e.metaKey &&
+                    !e.ctrlKey &&
+                    !e.shiftKey &&
+                    !e.altKey
+                  ) {
+                    e.preventDefault();
+                    window.location.assign(
+                      buildDiscordLoginUrl("/muse", Date.now()),
+                    );
+                  }
+                }}
               >
                 Discordでログインして連携コードを発行する
               </a>

@@ -34,6 +34,13 @@ export class ApiClientError extends Error {
   }
 }
 
+export function buildDiscordLoginUrl(
+  returnToPath: string,
+  cacheBust: string | number = "2",
+): string {
+  return `/api/auth/discord?returnTo=${encodeURIComponent(returnToPath)}&v=${encodeURIComponent(String(cacheBust))}`;
+}
+
 export function createClientActionId(prefix = "ui"): string {
   if (
     typeof crypto !== "undefined" &&
