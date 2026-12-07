@@ -1043,8 +1043,20 @@ describe("UI improvements from playtest feedback", () => {
       ).toBeInTheDocument();
     });
 
+    const vanillaRadio = screen.getByRole("radio", { name: /Vanilla/ });
+    expect(vanillaRadio).toBeChecked();
+    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
+      "VanillaAI",
+    );
+    const villageSelect = screen.getByLabelText("参加させたい村（募集中）");
+    expect(villageSelect).toHaveValue("");
+    const promptEl = document.querySelector(".muse-prompt-pre code");
+    expect(promptEl).toHaveTextContent("vanilla-standard-01");
+    expect(promptEl).toHaveTextContent("list_villages");
+
     const gimletRadio = screen.getByRole("radio", { name: /牛男爵/ });
     fireEvent.click(gimletRadio);
+    fireEvent.change(villageSelect, { target: { value: "v_muse_01" } });
 
     const issueBtn = screen.getByRole("button", {
       name: /10分限定の連携コードを発行/,

@@ -17,8 +17,8 @@ const COPY_FEEDBACK_MS = 2500;
 export function MuseSetupPage(props: MuseSetupPageProps) {
   const { user } = props;
 
-  const [presetId, setPresetId] = useState<MusePersonaPresetId>("euro");
-  const [agentDisplayName, setAgentDisplayName] = useState("ゆーろAI");
+  const [presetId, setPresetId] = useState<MusePersonaPresetId>("vanilla");
+  const [agentDisplayName, setAgentDisplayName] = useState("VanillaAI");
   const [nameEditedManually, setNameEditedManually] = useState(false);
 
   const [deviceCode, setDeviceCode] = useState("");
@@ -57,7 +57,7 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
         if (prev.length > 0 && list.some((v) => v.id === prev)) {
           return prev;
         }
-        return list[0]?.id ?? "";
+        return "";
       });
     } catch {
       setVillages([]);

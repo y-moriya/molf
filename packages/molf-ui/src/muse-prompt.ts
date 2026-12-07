@@ -16,23 +16,35 @@ export const DEFAULT_MOLF_REPO_URL = "https://github.com/y-moriya/molf";
 export const DEFAULT_REMOTE_MCP_URL =
   "https://molf-mcp.euros21st.workers.dev/mcp";
 
-const EURO_PRESET: MusePersonaPreset = {
-  id: "euro",
-  label: "ゆーろ（実ログ人格・標準バランス型）",
-  subtitle: "7サイト11村・1,631発言から抽出（一人称「俺」）",
+const VANILLA_PRESET: MusePersonaPreset = {
+  id: "vanilla",
+  label: "標準AI（Vanilla・すぐ遊べる基本人格）",
+  subtitle: "事前設定不要の標準スタイル（vanilla-standard-01）",
   description:
-    "敬体と常体を混ぜつつ、短い論点整理と問いかけで議論を前に進めるバランス型の人格です。",
-  defaultAgentName: "ゆーろAI",
-  personaId: "log-euro-01",
-  repoPersonaPath: "docs/reports/euro-persona.json",
-  rawPersonaUrl:
-    "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/euro-persona.json",
-  provenanceNote:
-    "Web人狼戦績（id_0=euro）経由で取得・匿名化済みの人格データ（log-euro-01）",
+    "クセのない素直な議論スタイルです。まずは手軽にAIを村へ参加させてみたいときに適しています。",
+  defaultAgentName: "VanillaAI",
+  personaId: "vanilla-standard-01",
+  repoPersonaPath: null,
+  rawPersonaUrl: null,
+  provenanceNote: "molf 組み込みの標準デフォルト人格",
 };
 
 export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
-  EURO_PRESET,
+  VANILLA_PRESET,
+  {
+    id: "euro",
+    label: "ゆーろ（実ログ人格・標準バランス型）",
+    subtitle: "7サイト11村・1,631発言から抽出（一人称「俺」）",
+    description:
+      "敬体と常体を混ぜつつ、短い論点整理と問いかけで議論を前に進めるバランス型の人格です。",
+    defaultAgentName: "ゆーろAI",
+    personaId: "log-euro-01",
+    repoPersonaPath: "docs/reports/euro-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/euro-persona.json",
+    provenanceNote:
+      "Web人狼戦績（id_0=euro）経由で取得・匿名化済みの人格データ（log-euro-01）",
+  },
   {
     id: "gimlet",
     label: "牛男爵 / gimlet（実ログ人格・推理ツッコミ型）",
@@ -46,18 +58,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gimlet-persona.json",
     provenanceNote:
       "Web人狼戦績（player=gimlet）経由で取得・匿名化済みの人格データ（log-gimlet-01）",
-  },
-  {
-    id: "vanilla",
-    label: "標準AI（Vanilla・すぐ遊べる基本人格）",
-    subtitle: "事前設定不要の標準スタイル（vanilla-standard-01）",
-    description:
-      "クセのない素直な議論スタイルです。まずは手軽にAIを村へ参加させてみたいときに適しています。",
-    defaultAgentName: "VanillaAI",
-    personaId: "vanilla-standard-01",
-    repoPersonaPath: null,
-    rawPersonaUrl: null,
-    provenanceNote: "molf 組み込みの標準デフォルト人格",
   },
   {
     id: "chat",
@@ -99,7 +99,7 @@ export function resolveDefaultMuseMcpUrl(): string {
 
 function findPreset(presetId: MusePersonaPresetId): MusePersonaPreset {
   return (
-    MUSE_PERSONA_PRESETS.find((item) => item.id === presetId) ?? EURO_PRESET
+    MUSE_PERSONA_PRESETS.find((item) => item.id === presetId) ?? VANILLA_PRESET
   );
 }
 
