@@ -32,6 +32,7 @@ function buildForwardedRequest(
   return new Request(targetUrl.toString(), {
     method: request.method,
     headers,
+    redirect: "manual",
     ...(hasBody ? { body: request.body } : {}),
   });
 }
