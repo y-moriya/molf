@@ -475,8 +475,10 @@ describe("MobileVillage (real village)", () => {
     expect(
       container.querySelector(`img[src="${ALICE_AVATAR_URL}"]`),
     ).toBeInTheDocument();
-    // 自分の独り言はロックアイコンのまま（avatar imgにはならない）
-    expect(container.querySelector(`img[src="${SELF_AVATAR_URL}"]`)).toBeNull();
+    // 独り言でもプレイヤーのアイコンを表示する
+    expect(
+      container.querySelector(`img[src="${SELF_AVATAR_URL}"]`),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("参加者一覧を開く"));
     expect(screen.getByText("参加者一覧（生存 8/9）")).toBeInTheDocument();
@@ -578,6 +580,19 @@ describe("MobileVillage (real village)", () => {
     expect(
       screen.queryByText("発言フィルター・アンカー設定"),
     ).not.toBeInTheDocument();
+  });
+
+  it("color-codes log rows by channel like the desktop timeline", async () => {
+    stubFetch();
+    const { container } = render(
+      <MobileVillage villageId={V_ID} user={null} />,
+    );
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    expect(container.querySelector(".mv-row--tone-public")).not.toBeNull();
+    const monologueRow = container.querySelector(".mv-row--tone-monologue");
+    expect(monologueRow).not.toBeNull();
+    expect(monologueRow?.textContent).toContain("レン・独り言");
+    expect(container.querySelector(".mv-row--tone-system")).not.toBeNull();
   });
 
   it("opens the village menu and returns with back", async () => {

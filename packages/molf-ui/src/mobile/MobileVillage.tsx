@@ -207,9 +207,12 @@ export function playerLeading(props: {
   return undefined;
 }
 
+export type RowTone = "public" | "monologue" | "wolf" | "grave" | "system";
+
 export function ListRow(props: {
   readonly icon: string;
   readonly leading?: React.ReactNode;
+  readonly tone?: RowTone | undefined;
   readonly iconMuted?: boolean | undefined;
   readonly iconTertiary?: boolean | undefined;
   readonly title: string;
@@ -263,7 +266,7 @@ export function ListRow(props: {
       {trailing}
     </>
   );
-  const cls = `mv-row${props.selected ? " mv-row--selected" : ""}${props.dead ? " mv-row--dead" : ""}`;
+  const cls = `mv-row${props.selected ? " mv-row--selected" : ""}${props.dead ? " mv-row--dead" : ""}${props.tone !== undefined ? ` mv-row--tone-${props.tone}` : ""}`;
   if (props.onClick === undefined && props.trailing !== "switch") {
     return <div className={cls}>{body}</div>;
   }
@@ -687,14 +690,9 @@ export function MobileVillage(props: MobileVillageProps) {
             title: `${name}${suffix}（${time}）`,
             body: item.body,
             icon:
-              item.channel === "monologue" || item.channel === "wolf"
-                ? "lock"
-                : item.channel === "grave"
-                  ? "history"
-                  : item.speakerId !== null &&
-                      item.speakerId === state.you.playerId
-                    ? "face"
-                    : "person",
+              item.speakerId !== null && item.speakerId === state.you.playerId
+                ? "face"
+                : "person",
           } satisfies MvMessage,
         ];
       }
@@ -1297,15 +1295,12 @@ export function MobileVillage(props: MobileVillageProps) {
               <li key={msg.id}>
                 <ListRow
                   icon={msg.icon}
-                  leading={
-                    msg.kind === "public" || msg.kind === "grave"
-                      ? playerLeading({
-                          displayName: msg.speakerName ?? "",
-                          avatarUrl: msg.avatarUrl,
-                          participantKind: msg.participantKind,
-                        })
-                      : undefined
-                  }
+                  tone={msg.kind}
+                  leading={playerLeading({
+                    displayName: msg.speakerName ?? "",
+                    avatarUrl: msg.avatarUrl,
+                    participantKind: msg.participantKind,
+                  })}
                   iconTertiary={msg.kind === "system"}
                   iconMuted={msg.kind === "grave"}
                   title={msg.title}
