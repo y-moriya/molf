@@ -52,6 +52,13 @@ export {
   resolveNinjinixCharset,
 } from "./log-extract/adapters/ninjinix-bbs";
 export {
+  extractRealSowVillageTitle,
+  parseRealSowDayHtml,
+  parseRealSowTurnLinks,
+  REAL_SOW_HOST,
+  realSowAdapter,
+} from "./log-extract/adapters/real-sow";
+export {
   extractStarHunterVillageTitle,
   parseStarHunterDayHtml,
   parseStarHunterTurnLinks,

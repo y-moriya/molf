@@ -5,6 +5,7 @@ import { gijiAssetsAdapter } from "./giji-assets";
 import { marchociasSowAdapter } from "./marchocias-sow";
 import { melonCirrusAdapter } from "./melon-cirrus";
 import { ninjinixBbsAdapter } from "./ninjinix-bbs";
+import { realSowAdapter } from "./real-sow";
 import { starHunterSowAdapter } from "./star-hunter-sow";
 
 export const SITE_LOG_ADAPTERS: readonly SiteLogAdapter[] = [
@@ -15,6 +16,7 @@ export const SITE_LOG_ADAPTERS: readonly SiteLogAdapter[] = [
   marchociasSowAdapter,
   starHunterSowAdapter,
   asbntbySowAdapter,
+  realSowAdapter,
 ];
 
 export function findSiteLogAdapter(url: string): SiteLogAdapter | null {
@@ -32,4 +34,5 @@ export { gijiAssetsAdapter } from "./giji-assets";
 export { marchociasSowAdapter } from "./marchocias-sow";
 export { melonCirrusAdapter } from "./melon-cirrus";
 export { ninjinixBbsAdapter } from "./ninjinix-bbs";
+export { realSowAdapter } from "./real-sow";
 export { starHunterSowAdapter } from "./star-hunter-sow";

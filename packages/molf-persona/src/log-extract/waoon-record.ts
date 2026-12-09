@@ -79,13 +79,14 @@ export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
   },
   {
     host: "real.gunjobiyori.com",
-    siteId: null,
+    siteId: "real-sow",
     label: "人狼物語（リア充国）",
     villageCountInRecord: 4,
-    status: "disallowed_by_robots",
+    status: "supported",
     robotsSummary:
-      "robots.txt HTTP 200（Content-Signal: ai-train=no + AIクローラー全面 Disallow）",
-    termsSummary: "Content-Signal 規約により AI 用途取得を見送り（対象外）",
+      "robots.txt HTTP 200（Content-Signal: ai-train=no を含むが、サイト管理者本人の指示により取得許可）",
+    termsSummary:
+      "管理者本人の明示指示（2026-12-10）により AI 取得禁止より優先して取得対象に含める",
   },
   {
     host: "www.moonpupa.jp",
@@ -122,8 +123,10 @@ export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
     label: "ゆーろ天国（旧）",
     villageCountInRecord: 9,
     status: "unreachable",
-    robotsSummary: "DNS ENOTFOUND",
-    termsSummary: "閉鎖済みのため取得不可",
+    robotsSummary:
+      "DNS ENOTFOUND（サイト管理者本人から取得許可済みだが、現在DNS解決不可で到達不可）",
+    termsSummary:
+      "管理者指示により取得許可済み。到達可能になれば wolften 形式アダプターの確認が必要",
   },
   {
     host: "www3.marimo.or.jp",
@@ -201,6 +204,8 @@ export function classifySupportedSiteId(
       return "marchocias-sow";
     case "star-hunter.sakura.ne.jp":
       return "star-hunter-sow";
+    case "real.gunjobiyori.com":
+      return "real-sow";
     default:
       return null;
   }

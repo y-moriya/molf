@@ -80,7 +80,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   {
     id: "00doll",
     label: "00doll（実ログ人格・丁寧な整理質問型）",
-    subtitle: "3サイト9村・2,438発言から抽出（一人称「私」）",
+    subtitle: "4サイト9村・2,353発言から抽出（一人称「私」）",
     description:
       "敬体混じりの丁寧な口調で長めに整理し、問いかけを重ねて盤面をほぐす人格です。",
     defaultAgentName: "00dollAI",
@@ -93,8 +93,8 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "aice",
-    label: "AICE（実ログ人格・俺の率直ツッコミ型）",
-    subtitle: "3サイト6村・2,891発言から抽出（一人称「俺」）",
+    label: "AICE（実ログ人格・率直ツッコミ型）",
+    subtitle: "4サイト10村・4,160発言から抽出（一人称「私」）",
     description:
       "率直な常体口調で疑問点をそのまま投げ込み、人狼・村人両陣営の実戦経験を持つ人格です。",
     defaultAgentName: "AICEAI",

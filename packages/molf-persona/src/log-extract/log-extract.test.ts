@@ -9,6 +9,7 @@ import {
   marchociasSowAdapter,
   melonCirrusAdapter,
   ninjinixBbsAdapter,
+  realSowAdapter,
   SITE_LOG_ADAPTERS,
   starHunterSowAdapter,
 } from "./adapters";
@@ -95,11 +96,14 @@ describe("@molf/persona log-extract", () => {
     expect(
       classifySupportedSiteId("http://asbntby.sakura.ne.jp/sow/?vid=1"),
     ).toBe("asbntby-sow");
+    expect(
+      classifySupportedSiteId("http://real.gunjobiyori.com/sow.cgi?vid=124"),
+    ).toBe("real-sow");
     expect(SITE_COMPLIANCE_TABLE.length).toBe(17);
   });
 
-  it("extracts speeches from all 7 site-specific adapters accurately", async () => {
-    expect(SITE_LOG_ADAPTERS).toHaveLength(7);
+  it("extracts speeches from all 8 site-specific adapters accurately", async () => {
+    expect(SITE_LOG_ADAPTERS).toHaveLength(8);
 
     // 1. melon-cirrus
     const melonUrl = "http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=1772";
@@ -255,6 +259,34 @@ describe("@molf/persona log-extract", () => {
       }),
     });
     expect(azuLog.speeches[0]?.channel).toBe("grave");
+
+    const realUrl = "http://real.gunjobiyori.com/sow.cgi?vid=124";
+    expect(findSiteLogAdapter(realUrl)?.siteId).toBe("real-sow");
+    const realLog = await realSowAdapter.extractVillage({
+      villageUrl: realUrl,
+      targetCharacterName: "流れ者 ネイ",
+      targetPlayerId: "00doll",
+      roleHint: "villager",
+      fetchText: makeFixtureFetcher({
+        [realUrl]: `<h2>124 テスト村</h2><a href='/villages/124/day0'>プロローグ</a><a href='/villages/124/day1'>1日目</a><a href='/villages/124/day2'>エピローグ</a>`,
+        "http://real.gunjobiyori.com/sow.cgi?mode=all&vid=124&turn=0&rowall=on": `
+          <div class="mes_nom"><h3 class="mesname"><a name="S1">流れ者 ネイ</a> (master)</h3><p class="mes_text_loud">よろしく！</p></div>
+        `,
+        "http://real.gunjobiyori.com/sow.cgi?mode=all&vid=124&turn=1&rowall=on": `
+          <div class="mes_wolf"><h3 class="mesname"><span class="mestype">【赤】</span> <a name="W1">流れ者 ネイ</a></h3><p class="mes_text">狼です。</p></div>
+        `,
+        "http://real.gunjobiyori.com/sow.cgi?mode=all&vid=124&turn=2&rowall=on": `
+          <div class="mes_think"><h3 class="mesname"><a name="T1">流れ者 ネイ</a></h3><p class="mes_text">独り言です。</p></div>
+        `,
+      }),
+    });
+    expect(realLog.siteId).toBe("real-sow");
+    expect(realLog.speeches.map((s) => s.channel)).toEqual([
+      "public",
+      "wolf",
+      "monologue",
+    ]);
+    expect(realLog.speeches[0]?.content).toBe("よろしく！");
   });
 
   it("anonymizes participant names, URLs, emails, control chars, and forbidden prompt tags", () => {
