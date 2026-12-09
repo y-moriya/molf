@@ -418,10 +418,12 @@
   font-size: 12px;
   color: var(--mv-primary);
 }
-.mv-field__input {
+.mv-root .mv-field__input {
   flex: 1;
   min-width: 0;
   height: 100%;
+  min-height: 0;
+  padding: 0;
   border: 0;
   outline: none;
   background: transparent;
@@ -429,7 +431,7 @@
   font: inherit;
   font-size: 16px;
 }
-.mv-field__input::placeholder {
+.mv-root .mv-field__input::placeholder {
   color: transparent;
 }
 /* biome-ignore lint/style/noDescendingSpecificity: no-float overrides intentionally follow the floating-label rules */
@@ -563,7 +565,7 @@
 /* Dropdown */
 .mv-dropdown {
   position: relative;
-  margin: 8px 16px 0;
+  margin: 20px 16px 0;
 }
 .mv-dropdown .mv-field {
   width: 100%;
@@ -869,6 +871,43 @@
   from {
     opacity: 0.3;
   }
+}
+/* Colored buttons: outrank the base .mv-root button color inheritance */
+.mv-root .mv-chip {
+  color: var(--mv-on-surface-variant);
+}
+.mv-root .mv-navitem {
+  color: var(--mv-on-surface-variant);
+}
+.mv-root .mv-tab {
+  color: var(--mv-on-surface-variant);
+}
+.mv-root .mv-menu__item {
+  color: var(--mv-on-surface);
+}
+.mv-root .mv-chip--selected {
+  color: var(--mv-on-secondary-container);
+}
+.mv-root .mv-navitem--selected {
+  color: var(--mv-on-surface);
+}
+.mv-root .mv-tab--selected {
+  color: var(--mv-primary);
+}
+.mv-root .mv-menu__item--selected {
+  color: var(--mv-on-secondary-container);
+}
+.mv-root .mv-btn {
+  color: var(--mv-on-primary);
+}
+.mv-root .mv-fab {
+  color: var(--mv-on-primary);
+}
+.mv-root .mv-iconbtn--filled {
+  color: var(--mv-on-primary);
+}
+.mv-root .mv-textbtn {
+  color: var(--mv-primary);
 }
 @media (prefers-reduced-motion: reduce) {
   .mv-root .mv-screen--slide-in,

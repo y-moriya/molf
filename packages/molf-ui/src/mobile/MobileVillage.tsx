@@ -69,191 +69,21 @@ interface MvSettings {
   readonly showSystem: boolean;
   readonly highlightSelf: boolean;
 }
-interface DemoStore {
-  readonly sent: readonly MvMessage[];
-  readonly voteName: string | null;
-  readonly memos: readonly Memo[];
-  readonly phaseEnd: number;
-}
-
 export interface MobileVillageProps {
-  readonly villageId?: VillageId | null | undefined;
+  readonly villageId: VillageId;
   readonly user: AuthUser | null;
   readonly onOpenTokens?: (() => void) | undefined;
   readonly onOpenMuse?: (() => void) | undefined;
   readonly onOpenVillage?: ((villageId: VillageId) => void) | undefined;
 }
 
-const DEMO_PARTICIPANTS: readonly MvParticipant[] = [
-  {
-    id: "alice",
-    name: "アリス",
-    alive: true,
-    sub: "生存・占い師CO｜発言 14",
-    icon: "person",
-    isSelf: false,
-    co: "占い師CO",
-    speechCount: 14,
-  },
-  {
-    id: "bob",
-    name: "ボブ",
-    alive: true,
-    sub: "生存・占い白（アリス）｜発言 9",
-    icon: "person",
-    isSelf: false,
-    co: null,
-    speechCount: 9,
-  },
-  {
-    id: "kaoru",
-    name: "カオル",
-    alive: true,
-    sub: "生存・霊能者CO｜発言 11",
-    icon: "person",
-    isSelf: false,
-    co: "霊能者CO",
-    speechCount: 11,
-  },
-  {
-    id: "ren",
-    name: "レン",
-    alive: true,
-    sub: "生存・村人｜発言 6",
-    icon: "face",
-    isSelf: true,
-    co: null,
-    speechCount: 6,
-  },
-  {
-    id: "mio",
-    name: "ミオ",
-    alive: true,
-    sub: "生存・未CO｜発言 5",
-    icon: "person",
-    isSelf: false,
-    co: null,
-    speechCount: 5,
-  },
-  {
-    id: "yu",
-    name: "ユウ",
-    alive: true,
-    sub: "生存・未CO｜発言 7",
-    icon: "person",
-    isSelf: false,
-    co: null,
-    speechCount: 7,
-  },
-  {
-    id: "shirou",
-    name: "シロウ",
-    alive: false,
-    sub: "死亡（2日目襲撃）｜発言 4",
-    icon: "person_off",
-    isSelf: false,
-    co: null,
-    speechCount: 4,
-  },
-  {
-    id: "ken",
-    name: "ケン",
-    alive: true,
-    sub: "生存・未CO｜発言 3",
-    icon: "person",
-    isSelf: false,
-    co: null,
-    speechCount: 3,
-  },
-  {
-    id: "saki",
-    name: "サキ",
-    alive: true,
-    sub: "生存・未CO｜発言 2",
-    icon: "person",
-    isSelf: false,
-    co: null,
-    speechCount: 2,
-  },
-];
-const DEMO_MESSAGES: readonly MvMessage[] = [
-  {
-    id: "demo-1",
-    kind: "system",
-    speakerId: null,
-    speakerName: null,
-    title: "システム｜2日目の朝",
-    body: "昨晩の犠牲者は「シロウ」でした。残り8名。",
-    icon: "campaign",
-  },
-  {
-    id: "demo-2",
-    kind: "public",
-    speakerId: "alice",
-    speakerName: "アリス",
-    title: "アリス（12:04）",
-    body: "占い師COします。昨晩ボブさんを占って白でした。",
-    icon: "person",
-  },
-  {
-    id: "demo-3",
-    kind: "public",
-    speakerId: "bob",
-    speakerName: "ボブ",
-    title: "ボブ（12:06）",
-    body: "白結果ありがとう！対抗の占い師はいますか？",
-    icon: "person",
-  },
-  {
-    id: "demo-4",
-    kind: "public",
-    speakerId: "kaoru",
-    speakerName: "カオル",
-    title: "カオル（12:08）",
-    body: "霊能者COします。まだ処刑がないので結果なしです。",
-    icon: "person",
-  },
-  {
-    id: "demo-5",
-    kind: "monologue",
-    speakerId: "ren",
-    speakerName: "レン",
-    title: "レン・独り言（12:10）",
-    body: "アリス真っぽいな。今日はグレーから吊るか。",
-    icon: "lock",
-  },
-];
-const PINNED_MEMOS: readonly Memo[] = [
-  {
-    id: "pin-1",
-    title: "占い師CO：アリス",
-    sub: "2日目：ボブ ○（白）",
-    icon: "auto_awesome",
-    pinned: true,
-  },
-  {
-    id: "pin-2",
-    title: "霊能者CO：カオル",
-    sub: "結果待ち",
-    icon: "visibility",
-    pinned: true,
-  },
-  {
-    id: "pin-3",
-    title: "要注目：ミオ",
-    sub: "発言少なめ・投票先を精査",
-    icon: "flag",
-    pinned: true,
-  },
-];
-const DEMO_VOTE_OPTIONS = ["アリス", "ボブ", "カオル", "ミオ", "ユウ"] as const;
 const SPEECH_KIND_LABEL: Readonly<Record<SpeechKind, string>> = {
   public: "通常発言",
   monologue: "独り言",
   wolf: "囁き",
 };
 
-function loadJson<T>(key: string, fallback: T): T {
+export function loadJson<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
     if (raw === null) return fallback;
@@ -281,7 +111,7 @@ function timeLabelFromIso(iso: string): string {
 function cleanSpeakerName(stateName: string): string {
   return stateName.replace(/\s*\([^)]*\)\s*$/, "");
 }
-function Icon({
+export function Icon({
   name,
   filled,
   small,
@@ -300,7 +130,7 @@ function Icon({
   );
 }
 
-function ChipGroup<T extends string>(props: {
+export function ChipGroup<T extends string>(props: {
   readonly label: string;
   readonly options: readonly { readonly value: T; readonly label: string }[];
   readonly value: T;
@@ -336,7 +166,7 @@ function ChipGroup<T extends string>(props: {
   );
 }
 
-function ListRow(props: {
+export function ListRow(props: {
   readonly icon: string;
   readonly iconMuted?: boolean | undefined;
   readonly iconTertiary?: boolean | undefined;
@@ -490,37 +320,13 @@ const DEFAULT_SETTINGS: MvSettings = {
 };
 
 export function MobileVillage(props: MobileVillageProps) {
-  const villageId = props.villageId ?? null;
-  const isDemo = villageId === null;
-  const stream = useVillageStream(
-    (villageId ?? "demo") as VillageId,
-    props.user?.userId ?? "guest",
-    !isDemo,
-  );
-  const state = isDemo ? null : stream.state;
+  const villageId = props.villageId;
+  const stream = useVillageStream(villageId, props.user?.userId ?? "guest");
+  const state = stream.state;
   const guide = useMemo(
     () => deriveActionGuide(state, props.user !== null),
     [state, props.user],
   );
-
-  const demoKey = "molf-mobile-demo-v1";
-  const [demoStore, setDemoStore] = useState<DemoStore>(() => {
-    const loaded = loadJson<DemoStore | null>(demoKey, null);
-    if (loaded !== null && typeof loaded.phaseEnd === "number") return loaded;
-    return {
-      sent: [],
-      voteName: null,
-      memos: [],
-      phaseEnd: Date.now() + 522_000,
-    };
-  });
-  useEffect(() => {
-    if (!isDemo) return;
-    const t = window.setTimeout(() => {
-      saveJson(demoKey, demoStore);
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [demoStore, isDemo]);
 
   const [settings, setSettings] = useState<MvSettings>(() =>
     loadJson<MvSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
@@ -639,38 +445,19 @@ export function MobileVillage(props: MobileVillageProps) {
     return () => window.clearInterval(t);
   }, []);
 
-  // Demo phase loop: reset end when expired so the demo stays playable
-  useEffect(() => {
-    if (!isDemo) return;
-    if (demoStore.phaseEnd <= nowMs) {
-      setDemoStore((prev) => ({
-        ...prev,
-        phaseEnd: Date.now() + 522_000,
-      }));
-    }
-  }, [isDemo, demoStore.phaseEnd, nowMs]);
-
-  const phaseEndsAtIso = !isDemo && state !== null ? state.phaseEndsAt : null;
-  const demoRemainingSec = Math.max(
-    0,
-    Math.ceil((demoStore.phaseEnd - nowMs) / 1000),
-  );
+  const phaseEndsAtIso = state !== null ? state.phaseEndsAt : null;
   const realRemaining = formatRemainingTime(phaseEndsAtIso, nowMs);
-  const remainingSec = isDemo
-    ? demoRemainingSec
-    : phaseEndsAtIso !== null && Number.isFinite(Date.parse(phaseEndsAtIso))
+  const remainingSec =
+    phaseEndsAtIso !== null && Number.isFinite(Date.parse(phaseEndsAtIso))
       ? Math.max(0, Math.ceil((Date.parse(phaseEndsAtIso) - nowMs) / 1000))
       : null;
-  const remainingLabel = isDemo
-    ? `${String(Math.floor(demoRemainingSec / 60)).padStart(2, "0")}:${String(demoRemainingSec % 60).padStart(2, "0")}`
-    : realRemaining;
+  const remainingLabel = realRemaining;
   const isWarn = remainingSec !== null && remainingSec < 60;
   const phaseStartRef = useRef<{ key: string; start: number }>({
     key: "",
     start: 0,
   });
   const progressRatio = (() => {
-    if (isDemo) return Math.min(1, demoRemainingSec / 768);
     if (remainingSec === null || phaseEndsAtIso === null) return 0;
     if (phaseStartRef.current.key !== phaseEndsAtIso) {
       phaseStartRef.current = { key: phaseEndsAtIso, start: nowMs };
@@ -685,7 +472,7 @@ export function MobileVillage(props: MobileVillageProps) {
   const notifiedRef = useRef<string>("");
   useEffect(() => {
     if (!isWarn || !settings.notifications) return;
-    const key = phaseEndsAtIso ?? String(demoStore.phaseEnd);
+    const key = phaseEndsAtIso ?? "";
     if (notifiedRef.current === key) return;
     notifiedRef.current = key;
     try {
@@ -698,21 +485,25 @@ export function MobileVillage(props: MobileVillageProps) {
     } catch {
       // notification unavailable
     }
-  }, [isWarn, settings.notifications, phaseEndsAtIso, demoStore.phaseEnd]);
+  }, [isWarn, settings.notifications, phaseEndsAtIso]);
 
   const dayNumber = state?.dayNumber ?? 2;
-  const phaseShort = isDemo
-    ? "昼"
-    : state?.phase === "night"
+  const phaseShort =
+    state?.phase === "night"
       ? "夜"
       : state?.phase === "vote"
         ? "投票"
         : state?.status === "recruiting"
           ? "募集"
           : "昼";
-  const villageTitle = isDemo
-    ? "霧の村"
-    : (state?.villageId ?? villageId ?? "村");
+  const createdEvent = stream.events.find(
+    (e) => e.payload.kind === "village_created",
+  );
+  const villageTitle =
+    createdEvent !== undefined &&
+    createdEvent.payload.kind === "village_created"
+      ? createdEvent.payload.name
+      : (state?.villageId ?? villageId);
   const appBarTitle =
     screen === "log"
       ? `${dayNumber}日目・${phaseShort}｜${villageTitle}`
@@ -725,9 +516,8 @@ export function MobileVillage(props: MobileVillageProps) {
             : screen === "menu"
               ? "村メニュー"
               : "村一覧（ロビー）";
-  const phaseLabel = isDemo
-    ? "昼の議論"
-    : state?.phase === "night"
+  const phaseLabel =
+    state?.phase === "night"
       ? "夜の行動"
       : state?.phase === "vote"
         ? "投票受付中"
@@ -737,10 +527,10 @@ export function MobileVillage(props: MobileVillageProps) {
 
   // Messages
   const messages: readonly MvMessage[] = useMemo(() => {
-    if (isDemo) return [...DEMO_MESSAGES, ...demoStore.sent];
     if (state === null) return [];
-    return stream.events.map((ev) => {
+    return stream.events.flatMap((ev): readonly MvMessage[] => {
       const item = formatVisibleEvent(ev, state);
+      if (item.category === "secret") return [];
       const time = timeLabelFromIso(ev.occurredAt);
       if (item.category === "speech") {
         const name = cleanSpeakerName(item.speakerName ?? "");
@@ -752,55 +542,47 @@ export function MobileVillage(props: MobileVillageProps) {
               : item.channel === "grave"
                 ? "・霊界"
                 : "";
-        return {
-          id: `seq-${item.seq}`,
-          kind: (item.channel ?? "public") as MvMessage["kind"],
-          speakerId: item.speakerId ?? null,
-          speakerName: name,
-          title: `${name}${suffix}（${time}）`,
-          body: item.body,
-          icon:
-            item.channel === "monologue" || item.channel === "wolf"
-              ? "lock"
-              : item.channel === "grave"
-                ? "history"
-                : item.speakerId !== null &&
-                    item.speakerId === state.you.playerId
-                  ? "face"
-                  : "person",
-        } satisfies MvMessage;
+        return [
+          {
+            id: `seq-${item.seq}`,
+            kind: (item.channel ?? "public") as MvMessage["kind"],
+            speakerId: item.speakerId ?? null,
+            speakerName: name,
+            title: `${name}${suffix}（${time}）`,
+            body: item.body,
+            icon:
+              item.channel === "monologue" || item.channel === "wolf"
+                ? "lock"
+                : item.channel === "grave"
+                  ? "history"
+                  : item.speakerId !== null &&
+                      item.speakerId === state.you.playerId
+                    ? "face"
+                    : "person",
+          } satisfies MvMessage,
+        ];
       }
-      return {
-        id: `seq-${item.seq}`,
-        kind: "system",
-        speakerId: null,
-        speakerName: null,
-        title: time ? `${item.title}（${time}）` : item.title,
-        body: item.body,
-        icon: "campaign",
-      } satisfies MvMessage;
+      return [
+        {
+          id: `seq-${item.seq}`,
+          kind: "system" as const,
+          speakerId: null,
+          speakerName: null,
+          title: time ? `${item.title}（${time}）` : item.title,
+          body: item.body,
+          icon: "campaign",
+        } satisfies MvMessage,
+      ];
     });
-  }, [isDemo, demoStore.sent, state, stream.events]);
+  }, [state, stream.events]);
 
-  const selfName = isDemo
-    ? "レン"
-    : state !== null && state.you.playerId !== null
-      ? (state.players.find((p) => p.playerId === state.you.playerId)
-          ?.displayName ?? "あなた")
-      : "あなた";
-  const selfAlive = isDemo
-    ? true
-    : state === null
-      ? false
-      : (state.you.alive ?? false);
-  const selfRoleLabel = isDemo
-    ? "村人"
-    : state?.you.role !== null && state?.you.role !== undefined
+  const selfAlive = state === null ? false : (state.you.alive ?? false);
+  const selfRoleLabel =
+    state?.you.role !== null && state?.you.role !== undefined
       ? ROLE_LABELS[state.you.role]
       : "非公開";
 
   const participants: readonly MvParticipant[] = useMemo(() => {
-    if (isDemo) return DEMO_PARTICIPANTS;
     if (state === null) return [];
     const counts = new Map<string, number>();
     const coById = new Map<string, string>();
@@ -843,7 +625,7 @@ export function MobileVillage(props: MobileVillageProps) {
         speechCount: count,
       } satisfies MvParticipant;
     });
-  }, [isDemo, state, stream.events]);
+  }, [state, stream.events]);
 
   const aliveCount = participants.filter((p) => p.alive).length;
   const deadCount = participants.length - aliveCount;
@@ -901,14 +683,14 @@ export function MobileVillage(props: MobileVillageProps) {
 
   // Vote / night-action state
   const voteOptions: readonly { id: string; name: string }[] = useMemo(() => {
-    if (isDemo) return DEMO_VOTE_OPTIONS.map((n) => ({ id: n, name: n }));
     if (state === null) return [];
     return state.players
       .filter((p) => p.alive && p.playerId !== state.you.playerId)
       .map((p) => ({ id: p.playerId, name: p.displayName }));
-  }, [isDemo, state]);
-  const [voteTargetId, setVoteTargetId] = useState<string>(
-    () => demoStore.voteName ?? "ミオ",
+  }, [state]);
+  const voteStoreKey = `molf-mobile-vote-${villageId}`;
+  const [voteTargetId, setVoteTargetId] = useState<string>(() =>
+    loadJson<string>(voteStoreKey, ""),
   );
   const [voteMenuOpen, setVoteMenuOpen] = useState(false);
   const [nightTargetId, setNightTargetId] = useState<string>("");
@@ -917,8 +699,7 @@ export function MobileVillage(props: MobileVillageProps) {
   useEffect(() => {
     if (voteOptions.length === 0) return;
     if (!voteOptions.some((o) => o.id === voteTargetId)) {
-      const fallback =
-        voteOptions.find((o) => o.name === "ミオ") ?? voteOptions[0];
+      const fallback = voteOptions[0];
       if (fallback !== undefined) setVoteTargetId(fallback.id);
     }
   }, [voteOptions, voteTargetId]);
@@ -927,18 +708,16 @@ export function MobileVillage(props: MobileVillageProps) {
       setNightTargetId(voteOptions[0]?.id ?? "");
     }
   }, [voteOptions, nightTargetId]);
-  const nightKind = isDemo ? null : guide.nightActionKind;
-  const currentVoteName = isDemo
-    ? (demoStore.voteName ?? "ミオ")
-    : (voteOptions.find((o) => o.id === voteTargetId)?.name ?? "未選択");
+  const nightKind = guide.nightActionKind;
+  const currentVoteName =
+    voteOptions.find((o) => o.id === voteTargetId)?.name ?? "未選択";
 
   // Memo state
-  const memoStoreKey = `molf-mobile-memos-${villageId ?? "demo"}`;
+  const memoStoreKey = `molf-mobile-memos-${villageId}`;
   const [userMemos, setUserMemos] = useState<readonly Memo[]>(() =>
     loadJson<readonly Memo[]>(memoStoreKey, []),
   );
   const pinnedMemos: readonly Memo[] = useMemo(() => {
-    if (isDemo) return PINNED_MEMOS;
     const fromCo = participants
       .filter((p) => p.co !== null)
       .map((p) => ({
@@ -959,7 +738,7 @@ export function MobileVillage(props: MobileVillageProps) {
         pinned: true,
       }));
     return [...fromCo, ...flag];
-  }, [isDemo, participants]);
+  }, [participants]);
   const [memoTab, setMemoTab] = useState<"free" | "co">("free");
   const [memoText, setMemoText] = useState("");
   const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null);
@@ -1002,7 +781,7 @@ export function MobileVillage(props: MobileVillageProps) {
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [newVillageName, setNewVillageName] = useState("");
   useEffect(() => {
-    if (screen !== "lobby" || isDemo) return;
+    if (screen !== "lobby") return;
     let active = true;
     setLobbyLoading(true);
     fetchVillages()
@@ -1021,7 +800,7 @@ export function MobileVillage(props: MobileVillageProps) {
     return () => {
       active = false;
     };
-  }, [screen, isDemo]);
+  }, [screen]);
 
   // Handlers
   const handleSendSpeech = async () => {
@@ -1034,28 +813,6 @@ export function MobileVillage(props: MobileVillageProps) {
       showSnackbar("発言は200文字までです。");
       return;
     }
-    if (isDemo) {
-      const kindSuffix =
-        speechKind === "monologue"
-          ? "・独り言"
-          : speechKind === "wolf"
-            ? "・囁き"
-            : "";
-      const msg: MvMessage = {
-        id: `sent-${Date.now()}`,
-        kind: speechKind,
-        speakerId: "ren",
-        speakerName: selfName,
-        title: `${selfName}${kindSuffix}（${formatClock(new Date())}）`,
-        body: text,
-        icon: speechKind === "public" ? "face" : "lock",
-      };
-      setDemoStore((prev) => ({ ...prev, sent: [...prev.sent, msg] }));
-      setSpeechText("");
-      showSnackbar(`${SPEECH_KIND_LABEL[speechKind]}を送信しました。`);
-      return;
-    }
-    if (villageId === null) return;
     setSending(true);
     try {
       const channel: SpeechChannel =
@@ -1074,15 +831,11 @@ export function MobileVillage(props: MobileVillageProps) {
   };
 
   const handleVote = async () => {
-    if (isDemo) {
-      setDemoStore((prev) => ({ ...prev, voteName: voteTargetId }));
-      showSnackbar(`投票をセットしました：${voteTargetId}`);
-      return;
-    }
-    if (villageId === null || voteTargetId.length === 0) return;
+    if (voteTargetId.length === 0) return;
     setBusyAction(true);
     try {
       await castVote(villageId, voteTargetId as PlayerId);
+      saveJson(voteStoreKey, voteTargetId);
       await stream.refreshNow();
       showSnackbar(`投票をセットしました：${currentVoteName}`);
     } catch (e) {
@@ -1094,7 +847,7 @@ export function MobileVillage(props: MobileVillageProps) {
     }
   };
   const handleNight = async () => {
-    if (isDemo || villageId === null || nightKind === null) return;
+    if (nightKind === null) return;
     if (nightTargetId.length === 0) {
       showSnackbar("対象プレイヤーを選択してください。");
       return;
@@ -1240,7 +993,7 @@ export function MobileVillage(props: MobileVillageProps) {
             </button>
           </div>
         )}
-        {!isDemo && stream.error !== null && (
+        {stream.error !== null && (
           <div className="mv-banner">
             <span>{stream.error}</span>
             <button
@@ -1256,7 +1009,7 @@ export function MobileVillage(props: MobileVillageProps) {
         )}
       </div>
       <div className="mv-body" ref={listRef}>
-        {!isDemo && stream.loading && messages.length === 0 ? (
+        {stream.loading && messages.length === 0 ? (
           <div className="mv-empty">
             <Icon name="sync" />
             <span>村のログを読み込んでいます。</span>
@@ -1403,7 +1156,7 @@ export function MobileVillage(props: MobileVillageProps) {
         )}
       </div>
       <div className="mv-body">
-        {!isDemo && participants.length === 0 ? (
+        {participants.length === 0 ? (
           <div className="mv-empty">
             <Icon name="group" />
             <span>参加者情報を読み込んでいます。</span>
@@ -1579,7 +1332,7 @@ export function MobileVillage(props: MobileVillageProps) {
               {renderDropdown({
                 label: "処刑投票の対象",
                 icon: "how_to_vote",
-                valueName: isDemo ? voteTargetId : currentVoteName,
+                valueName: currentVoteName,
                 options: voteOptions,
                 open: voteMenuOpen,
                 onToggle: () => setVoteMenuOpen((v) => !v),
@@ -1607,7 +1360,7 @@ export function MobileVillage(props: MobileVillageProps) {
                   className="mv-helper"
                   style={{ textAlign: "center", paddingLeft: 16 }}
                 >
-                  現在の投票先：{isDemo ? voteTargetId : currentVoteName}
+                  現在の投票先：{currentVoteName}
                 </p>
               )}
             </>
@@ -1619,16 +1372,14 @@ export function MobileVillage(props: MobileVillageProps) {
                 icon="history"
                 title="過去の投票履歴"
                 sub={
-                  isDemo
-                    ? `1日目の処刑投票はありません${demoStore.voteName !== null ? `｜今回：${demoStore.voteName}` : ""}`
-                    : state !== null && state.dailyHistory.length > 0
-                      ? state.dailyHistory
-                          .map(
-                            (h) =>
-                              `${h.dayNumber}日目：${h.executedPlayerId !== null ? (participants.find((p) => p.id === h.executedPlayerId)?.name ?? "処刑") : "処刑なし"}`,
-                          )
-                          .join("｜")
-                      : "投票履歴はありません"
+                  state !== null && state.dailyHistory.length > 0
+                    ? state.dailyHistory
+                        .map(
+                          (h) =>
+                            `${h.dayNumber}日目：${h.executedPlayerId !== null ? (participants.find((p) => p.id === h.executedPlayerId)?.name ?? "処刑") : "処刑なし"}`,
+                        )
+                        .join("｜")
+                    : "投票履歴はありません"
                 }
                 onClick={() => setDialog("history")}
               />
@@ -1651,7 +1402,7 @@ export function MobileVillage(props: MobileVillageProps) {
 
   const renderMemo = () => {
     const abilityMemos: readonly Memo[] =
-      !isDemo && state !== null
+      state !== null
         ? state.privateAbilityHistory.map((h, i) => ({
             id: `ability-${i}`,
             title: `${h.kind === "medium" ? "霊能結果" : NIGHT_ACTION_LABELS[h.kind]}：${participants.find((p) => p.id === h.targetPlayerId)?.name ?? h.targetPlayerId}`,
@@ -1837,13 +1588,12 @@ export function MobileVillage(props: MobileVillageProps) {
       <div className="mv-body">
         <div className="mv-card mv-card--primary">
           <div className="mv-card__head">
-            {isDemo
-              ? "霧の村（No.1042）"
-              : `${villageTitle}（${villageId ?? ""}）`}
+            {`${villageTitle}（${villageId}）`}
           </div>
           <div className="mv-card__body">
-            {isDemo
-              ? "9人村・標準配役（狼2 占1 霊1 狩1 狂1 村3）｜更新 23:00"
+            {createdEvent !== undefined &&
+            createdEvent.payload.kind === "village_created"
+              ? `${createdEvent.payload.maxPlayers}人村・配役（狼${createdEvent.payload.roleComposition.werewolf} 占${createdEvent.payload.roleComposition.seer} 霊${createdEvent.payload.roleComposition.medium} 狩${createdEvent.payload.roleComposition.bodyguard} 狂${createdEvent.payload.roleComposition.madman} 村${createdEvent.payload.roleComposition.villager}）｜${dayNumber}日目・${phaseShort}`
               : `${participants.length}人村｜${dayNumber}日目・${phaseShort}`}
           </div>
         </div>
@@ -1936,164 +1686,111 @@ export function MobileVillage(props: MobileVillageProps) {
         onLeft={goBack}
       />
       <div className="mv-body">
-        {isDemo ? (
-          <>
-            <ul className="mv-list" style={{ marginTop: 12 }}>
-              <li>
+        {props.user !== null && (
+          <div style={{ padding: "12px 16px 0", display: "flex", gap: 8 }}>
+            <div className="mv-field mv-field--no-float" style={{ flex: 1 }}>
+              <span className="mv-field__icon">
+                <Icon name="add_home" />
+              </span>
+              <input
+                className="mv-field__input"
+                type="text"
+                value={newVillageName}
+                placeholder="新しい村の名前…"
+                aria-label="新しい村の名前"
+                onChange={(e) => setNewVillageName(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="mv-btn"
+              style={{ height: 56 }}
+              disabled={busyAction || newVillageName.trim().length === 0}
+              onClick={async () => {
+                setBusyAction(true);
+                try {
+                  const created = await createVillage({
+                    name: newVillageName.trim(),
+                    roleComposition: {
+                      villager: 3,
+                      werewolf: 2,
+                      madman: 1,
+                      seer: 1,
+                      medium: 1,
+                      bodyguard: 1,
+                    },
+                  });
+                  props.onOpenVillage?.(created.villageId);
+                } catch (e) {
+                  showSnackbar(
+                    e instanceof Error ? e.message : "村の作成に失敗しました。",
+                  );
+                } finally {
+                  setBusyAction(false);
+                }
+              }}
+            >
+              作成
+            </button>
+          </div>
+        )}
+        {lobbyLoading ? (
+          <div className="mv-empty">
+            <Icon name="sync" />
+            <span>村一覧を読み込んでいます。</span>
+          </div>
+        ) : lobbyError !== null ? (
+          <div className="mv-empty">
+            <Icon name="error" />
+            <span>{lobbyError}</span>
+          </div>
+        ) : lobbyVillages.length === 0 ? (
+          <div className="mv-empty">
+            <Icon name="campaign" />
+            <span>村がまだありません。上の欄から新しい村を作成できます。</span>
+          </div>
+        ) : (
+          <ul className="mv-list" style={{ marginTop: 12 }}>
+            {lobbyVillages.map((v) => (
+              <li key={v.id}>
                 <ListRow
                   icon="campaign"
                   iconTertiary
-                  title="霧の村（No.1042）"
-                  sub="9人村・2日目昼の議論中｜生存 8/9"
+                  title={v.title}
+                  sub={`${v.status}｜${v.playerCount}/${v.maxPlayers} 人`}
                   trailing="chevron"
-                  onClick={() => navigate("log", "slide-back")}
+                  onClick={() => props.onOpenVillage?.(v.id)}
                 />
               </li>
-            </ul>
-            <p className="mv-helper">
-              デモ村で遊んでいます。実際の村で遊ぶにはログインして村一覧から入室してください。
-            </p>
-            <ul className="mv-list">
-              {props.onOpenTokens !== undefined && (
-                <li>
-                  <ListRow
-                    icon="key"
-                    title="APIトークン管理"
-                    sub="AIエージェント用のトークンを管理する"
-                    trailing="chevron"
-                    onClick={() => props.onOpenTokens?.()}
-                  />
-                </li>
-              )}
-              {props.onOpenMuse !== undefined && (
-                <li>
-                  <ListRow
-                    icon="smart_toy"
-                    title="Museかんたん導入"
-                    sub="AIを村に参加させる手順を確認する"
-                    trailing="chevron"
-                    onClick={() => props.onOpenMuse?.()}
-                  />
-                </li>
-              )}
-            </ul>
-          </>
-        ) : (
-          <>
-            {props.user !== null && (
-              <div style={{ padding: "12px 16px 0", display: "flex", gap: 8 }}>
-                <div
-                  className="mv-field mv-field--no-float"
-                  style={{ flex: 1 }}
-                >
-                  <span className="mv-field__icon">
-                    <Icon name="add_home" />
-                  </span>
-                  <input
-                    className="mv-field__input"
-                    type="text"
-                    value={newVillageName}
-                    placeholder="新しい村の名前…"
-                    aria-label="新しい村の名前"
-                    onChange={(e) => setNewVillageName(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="mv-btn"
-                  style={{ height: 56 }}
-                  disabled={busyAction || newVillageName.trim().length === 0}
-                  onClick={async () => {
-                    setBusyAction(true);
-                    try {
-                      const created = await createVillage({
-                        name: newVillageName.trim(),
-                        roleComposition: {
-                          villager: 3,
-                          werewolf: 2,
-                          madman: 1,
-                          seer: 1,
-                          medium: 1,
-                          bodyguard: 1,
-                        },
-                      });
-                      props.onOpenVillage?.(created.villageId);
-                    } catch (e) {
-                      showSnackbar(
-                        e instanceof Error
-                          ? e.message
-                          : "村の作成に失敗しました。",
-                      );
-                    } finally {
-                      setBusyAction(false);
-                    }
-                  }}
-                >
-                  作成
-                </button>
-              </div>
+            ))}
+          </ul>
+        )}
+        {(props.onOpenTokens !== undefined ||
+          props.onOpenMuse !== undefined) && (
+          <ul className="mv-list">
+            {props.onOpenTokens !== undefined && (
+              <li>
+                <ListRow
+                  icon="key"
+                  title="APIトークン管理"
+                  sub="AIエージェント用のトークンを管理する"
+                  trailing="chevron"
+                  onClick={() => props.onOpenTokens?.()}
+                />
+              </li>
             )}
-            {lobbyLoading ? (
-              <div className="mv-empty">
-                <Icon name="sync" />
-                <span>村一覧を読み込んでいます。</span>
-              </div>
-            ) : lobbyError !== null ? (
-              <div className="mv-empty">
-                <Icon name="error" />
-                <span>{lobbyError}</span>
-              </div>
-            ) : lobbyVillages.length === 0 ? (
-              <div className="mv-empty">
-                <Icon name="campaign" />
-                <span>
-                  村がまだありません。上の欄から新しい村を作成できます。
-                </span>
-              </div>
-            ) : (
-              <ul className="mv-list" style={{ marginTop: 12 }}>
-                {lobbyVillages.map((v) => (
-                  <li key={v.id}>
-                    <ListRow
-                      icon="campaign"
-                      iconTertiary
-                      title={v.title}
-                      sub={`${v.status}｜${v.playerCount}/${v.maxPlayers} 人`}
-                      trailing="chevron"
-                      onClick={() => props.onOpenVillage?.(v.id)}
-                    />
-                  </li>
-                ))}
-              </ul>
+            {props.onOpenMuse !== undefined && (
+              <li>
+                <ListRow
+                  icon="smart_toy"
+                  title="Museかんたん導入"
+                  sub="AIを村に参加させる手順を確認する"
+                  trailing="chevron"
+                  onClick={() => props.onOpenMuse?.()}
+                />
+              </li>
             )}
-            {(props.onOpenTokens !== undefined ||
-              props.onOpenMuse !== undefined) && (
-              <ul className="mv-list">
-                {props.onOpenTokens !== undefined && (
-                  <li>
-                    <ListRow
-                      icon="key"
-                      title="APIトークン管理"
-                      sub="AIエージェント用のトークンを管理する"
-                      trailing="chevron"
-                      onClick={() => props.onOpenTokens?.()}
-                    />
-                  </li>
-                )}
-                {props.onOpenMuse !== undefined && (
-                  <li>
-                    <ListRow
-                      icon="smart_toy"
-                      title="Museかんたん導入"
-                      sub="AIを村に参加させる手順を確認する"
-                      trailing="chevron"
-                      onClick={() => props.onOpenMuse?.()}
-                    />
-                  </li>
-                )}
-              </ul>
-            )}
-          </>
+          </ul>
         )}
       </div>
     </>
@@ -2130,7 +1827,12 @@ export function MobileVillage(props: MobileVillageProps) {
       return shell(
         "村のルール・役職構成",
         <div className="mv-dialog__body">
-          <p>9人村・標準配役（狼2 占1 霊1 狩1 狂1 村3）</p>
+          <p>
+            {createdEvent !== undefined &&
+            createdEvent.payload.kind === "village_created"
+              ? `${createdEvent.payload.maxPlayers}人村・配役（狼${createdEvent.payload.roleComposition.werewolf} 占${createdEvent.payload.roleComposition.seer} 霊${createdEvent.payload.roleComposition.medium} 狩${createdEvent.payload.roleComposition.bodyguard} 狂${createdEvent.payload.roleComposition.madman} 村${createdEvent.payload.roleComposition.villager}）`
+              : `${participants.length}人村`}
+          </p>
           <p>
             昼は議論して処刑投票先をセットします。夜は占い・護衛・襲撃などの能力を行使します。
           </p>
@@ -2202,14 +1904,7 @@ export function MobileVillage(props: MobileVillageProps) {
       return shell(
         "過去の投票履歴",
         <div className="mv-dialog__body">
-          {isDemo ? (
-            <p>
-              1日目の処刑投票はありません。
-              {demoStore.voteName !== null
-                ? `今回セットした投票先：${demoStore.voteName}`
-                : "まだ投票をセットしていません。"}
-            </p>
-          ) : state !== null && state.dailyHistory.length > 0 ? (
+          {state !== null && state.dailyHistory.length > 0 ? (
             state.dailyHistory.map((h) => (
               <p key={h.dayNumber}>
                 {h.dayNumber}日目：処刑{" "}
@@ -2399,7 +2094,15 @@ export function MobileVillage(props: MobileVillageProps) {
       </div>
       {renderDialog()}
       {snackbar !== null && (
-        <div className="mv-snackbar" role="status" aria-live="polite">
+        <div
+          className="mv-snackbar"
+          role="status"
+          aria-live="polite"
+          style={{
+            bottom:
+              screen === "log" ? 196 : screen === "memo" ? 164 : undefined,
+          }}
+        >
           <span>{snackbar}</span>
           <button
             type="button"

@@ -6,6 +6,7 @@ import { TokensPage } from "./components/TokensPage";
 import { VillageListPage } from "./components/VillageListPage";
 import { VillageRoomPage } from "./components/VillageRoomPage";
 import { MobileVillage } from "./mobile/MobileVillage";
+import { MobileVillageList } from "./mobile/MobileVillageList";
 import type { AuthUser, VillageId } from "./types";
 
 function detectNarrowViewport(): boolean {
@@ -130,15 +131,21 @@ export function App() {
     }
   };
 
-  const showMobileVillage =
-    isNarrow && (route.kind === "village" || route.kind === "list");
+  if (isNarrow && route.kind === "list") {
+    return (
+      <MobileVillageList
+        user={user}
+        onOpenTokens={() => navigate({ kind: "tokens" })}
+        onOpenMuse={() => navigate({ kind: "muse" })}
+        onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
+      />
+    );
+  }
 
-  if (showMobileVillage) {
+  if (isNarrow && route.kind === "village") {
     return (
       <MobileVillage
-        villageId={
-          route.kind === "village" ? (route.villageId as VillageId) : null
-        }
+        villageId={route.villageId as VillageId}
         user={user}
         onOpenTokens={() => navigate({ kind: "tokens" })}
         onOpenMuse={() => navigate({ kind: "muse" })}
