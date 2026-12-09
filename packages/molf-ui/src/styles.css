@@ -68,8 +68,9 @@ p {
 
 .header-brand {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1.5rem;
+  gap: 0.5rem 1.5rem;
 }
 
 .brand-link {
@@ -77,10 +78,12 @@ p {
   font-weight: 700;
   color: var(--text);
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .header-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
 }
 
@@ -90,6 +93,7 @@ p {
   padding: 0.4rem 0.75rem;
   border-radius: 6px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .nav-link.active,
@@ -1294,6 +1298,15 @@ dialog::backdrop {
 
 .muse-code-issuer p {
   margin-block-end: 0;
+}
+
+.muse-code-issuer .btn {
+  white-space: normal;
+  max-width: 100%;
+}
+
+.muse-code-issuer .button-row {
+  max-width: 100%;
 }
 
 .muse-code-expiry {
