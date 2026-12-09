@@ -950,7 +950,19 @@ describe("UI improvements from playtest feedback", () => {
   });
 
   it("buildMuseSideChatPrompt embeds persona target, device code, village selection, and token safety guardrail", () => {
-    expect(MUSE_PERSONA_PRESETS).toHaveLength(4);
+    expect(MUSE_PERSONA_PRESETS).toHaveLength(5);
+
+    const dollPrompt = buildMuseSideChatPrompt({
+      presetId: "00doll",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "MOLF-ABCD-EFGH-JKLM",
+      villageId: "v_recruiting_99",
+      villageName: "テスト募集村",
+      agentDisplayName: "00dollAI",
+    });
+    expect(dollPrompt).toContain("docs/reports/00doll-persona.json");
+    expect(dollPrompt).toContain("log-00doll-01");
+    expect(dollPrompt).toContain("00dollAI");
 
     const gimletPrompt = buildMuseSideChatPrompt({
       presetId: "gimlet",

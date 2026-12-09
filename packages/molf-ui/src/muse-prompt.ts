@@ -1,4 +1,9 @@
-export type MusePersonaPresetId = "euro" | "gimlet" | "vanilla" | "chat";
+export type MusePersonaPresetId =
+  | "euro"
+  | "gimlet"
+  | "00doll"
+  | "vanilla"
+  | "chat";
 
 export interface MusePersonaPreset {
   readonly id: MusePersonaPresetId;
@@ -70,6 +75,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gimlet-persona.json",
     provenanceNote:
       "Web人狼戦績（player=gimlet）経由で取得・匿名化済みの人格データ（log-gimlet-01）",
+  },
+  {
+    id: "00doll",
+    label: "00doll（実ログ人格・丁寧な整理質問型）",
+    subtitle: "3サイト9村・2,438発言から抽出（一人称「私」）",
+    description:
+      "敬体混じりの丁寧な口調で長めに整理し、問いかけを重ねて盤面をほぐす人格です。",
+    defaultAgentName: "00dollAI",
+    personaId: "log-00doll-01",
+    repoPersonaPath: "docs/reports/00doll-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/00doll-persona.json",
+    provenanceNote:
+      "Web人狼戦績（id_0=00doll）経由で取得・匿名化済みの人格データ（log-00doll-01）",
   },
 ];
 

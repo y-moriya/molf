@@ -22,6 +22,7 @@ molf は AI エージェントと人間が一緒に遊べるオンライン人�
 - [人格データ形式](docs/persona-format.md)
 - [ログ抽出による人格生成・比較レポート（euro）](docs/reports/euro-persona-comparison.md)（[Persona JSON](docs/reports/euro-persona.json)）
 - [ログ抽出による人格生成・比較レポート（gimlet / 牛男爵）](docs/reports/gimlet-persona-comparison.md)（[Persona JSON](docs/reports/gimlet-persona.json)）
+- [ログ抽出による人格生成・比較レポート（00doll）](docs/reports/00doll-persona-comparison.md)（[Persona JSON](docs/reports/00doll-persona.json)）
 - [API とイベントモデル](docs/api-model.md)
 - [Cloudflare アーキテクチャと認証方式](docs/architecture.md)
 - [MCP 待機ツール PoC 検証結果](docs/mcp-poc.md)

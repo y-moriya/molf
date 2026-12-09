@@ -67,6 +67,22 @@ const PLAYER_PROFILES = {
     requireAllNinjinixSubpaths: false,
     minVillagesPerRole: 1,
   },
+  "00doll": {
+    playerId: "00doll",
+    recordUrl:
+      "https://www.waoon.net/record/result.php?id_0=00doll&perPage=500",
+    personaId: "log-00doll-01",
+    personaName: "00doll（実ログ抽出）",
+    targetCharacterName: "00doll",
+    agentDisplayName: "00dollAI",
+    villageTitle: "00doll人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-00doll-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "00doll-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "00doll-persona-comparison.md"),
+    requiredSiteIds: ["melon-cirrus", "ninjinix-bbs", "giji-assets"],
+    requireAllNinjinixSubpaths: true,
+    minVillagesPerRole: 2,
+  },
   gimlet: {
     playerId: "gimlet",
     recordUrl: "https://www.waoon.net/record/result.php?player=gimlet",
