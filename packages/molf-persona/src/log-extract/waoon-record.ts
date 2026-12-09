@@ -167,6 +167,15 @@ export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
     termsSummary: "管理者指示により取得対象に含める",
   },
   {
+    host: "sg-new.gunjobiyori.com",
+    siteId: "sgnew-gunjobiyori",
+    label: "牛村（sg-new）",
+    villageCountInRecord: 0,
+    status: "supported",
+    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
+    termsSummary: "管理者指示により取得対象に含める",
+  },
+  {
     host: "www3.marimo.or.jp",
     siteId: null,
     label: "ぐったり人狼",
@@ -249,6 +258,8 @@ export function classifySupportedSiteId(
     case "wolften.gunjobiyori.com":
     case "wolften2.gunjobiyori.com":
       return "wolften-gunjobiyori";
+    case "sg-new.gunjobiyori.com":
+      return "sgnew-gunjobiyori";
     case "euros.gunjobiyori.com":
     case "euro.nacht.jp":
       return "euros-gunjobiyori";
@@ -359,6 +370,51 @@ export function parseGunjobiyoriRecordHtml(
       normalizedRole: normalizeJapaneseRole(rawRole),
       outcome: clean(cell("survive")),
       result: clean(cell("win")),
+    });
+  }
+
+  return records;
+}
+
+// sg-new.gunjobiyori.com/users/{userId} の参加村一覧（牛村・短期）。
+// 表示名がログ実物と一致しないことがあるため characterName にはユーザーIDを入れる。
+export function parseSgNewUserHtml(
+  html: string,
+): readonly WaoonVillageRecord[] {
+  const records: WaoonVillageRecord[] = [];
+  const clean = (cell: string): string =>
+    htmlFragmentToText(cell).replace(/\s+/g, " ").trim();
+  const userIdMatch = html.match(/ユーザＩＤ<\/td>\s*<td[^>]*>([^<\s]+)/i);
+  const userId = userIdMatch?.[1] ?? "";
+
+  for (const trMatch of html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const trBody = trMatch[1] ?? "";
+    const linkMatch = trBody.match(/href=["']\/villages\/(\d+)\/day1["']/i);
+    if (linkMatch === null || linkMatch[1] === undefined) {
+      continue;
+    }
+    const tds = [...trBody.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(
+      (m) => m[1] ?? "",
+    );
+    if (tds.length < 3) {
+      continue;
+    }
+    const linkText = clean(tds[0] ?? "");
+    const titleMatch = linkText.match(/「([^」]+)」/);
+    const rawRole = clean(tds[2] ?? "").replace(/[\s\u3000]+/g, "");
+    const url = `https://sg-new.gunjobiyori.com/villages/${linkMatch[1]}/day1`;
+    records.push({
+      date: "",
+      country: "",
+      title: titleMatch?.[1] ?? linkText,
+      url,
+      host: "sg-new.gunjobiyori.com",
+      siteId: classifySupportedSiteId(url),
+      characterName: userId.length > 0 ? userId : clean(tds[1] ?? ""),
+      rawRole,
+      normalizedRole: normalizeJapaneseRole(rawRole),
+      outcome: clean(tds[4] ?? ""),
+      result: clean(tds[3] ?? ""),
     });
   }
 

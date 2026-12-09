@@ -110,7 +110,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   {
     id: "gemini",
     label: "gemini（実ログ人格・俺の率直ツッコミ型）",
-    subtitle: "9サイト17村・3,274発言から抽出（一人称「俺」）",
+    subtitle: "10サイト26村・2,767発言から抽出（一人称「俺」）",
     description:
       "フランクな常体口調でテンポよくツッコミや整理を入れる人格です。",
     defaultAgentName: "geminiAI",
@@ -119,7 +119,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     rawPersonaUrl:
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gemini-persona.json",
     provenanceNote:
-      "Web人狼戦績（player=gemini）経由で取得・匿名化済みの人格データ（log-gemini-01）",
+      "Web人狼戦績（player=gemini）と牛村戦績（sg-new.gunjobiyori.com/users/gemini）経由で取得・匿名化済みの人格データ（log-gemini-01）",
   },
   {
     id: "huma",

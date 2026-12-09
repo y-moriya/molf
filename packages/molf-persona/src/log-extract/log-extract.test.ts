@@ -12,6 +12,7 @@ import {
   ninjinixBbsAdapter,
   realSowAdapter,
   SITE_LOG_ADAPTERS,
+  sgnewGunjobiyoriAdapter,
   starHunterSowAdapter,
   wolftenGunjobiyoriAdapter,
 } from "./adapters";
@@ -26,6 +27,7 @@ import {
   buildComplianceTableForRecords,
   classifySupportedSiteId,
   parseGunjobiyoriRecordHtml,
+  parseSgNewUserHtml,
   parseWaoonRecordHtml,
   SITE_COMPLIANCE_TABLE,
 } from "./waoon-record";
@@ -113,7 +115,10 @@ describe("@molf/persona log-extract", () => {
     expect(
       classifySupportedSiteId("http://euros.sakura.ne.jp/sow/sow.cgi?vid=270"),
     ).toBe("euros-gunjobiyori");
-    expect(SITE_COMPLIANCE_TABLE.length).toBe(21);
+    expect(
+      classifySupportedSiteId("https://sg-new.gunjobiyori.com/villages/7/day1"),
+    ).toBe("sgnew-gunjobiyori");
+    expect(SITE_COMPLIANCE_TABLE.length).toBe(22);
   });
 
   it("parses gunjobiyori short-record HTML and classifies village links", () => {
@@ -159,8 +164,47 @@ describe("@molf/persona log-extract", () => {
     expect(rows[1]?.normalizedRole).toBeNull();
   });
 
-  it("extracts speeches from all 10 site-specific adapters accurately", async () => {
-    expect(SITE_LOG_ADAPTERS).toHaveLength(10);
+  it("parses sg-new user page villages with userId as characterName", () => {
+    const html = `
+      <table>
+        <tr><td nowrap class="LIST1" style="width:100px;">ユーザＩＤ</td><td class="LIST1">gemini<br></td></tr>
+      </table>
+      <table>
+        <tr>
+          <td nowrap class="LIST1"><a class='LOG' href='/villages/7/day1' target='_blank'>7 村 「完全燃焼する村」</a></td>
+          <td nowrap class="LIST1">プロミネンス</td>
+          <td nowrap class="LIST1" align="center">占い師</td>
+          <td nowrap class="LIST1" align="center">敗北</td>
+          <td nowrap class="LIST1">4日目 に処刑された</td>
+        </tr>
+        <tr>
+          <td nowrap class="LIST1"><a class='LOG' href='/villages/6/day1' target='_blank'>6 村 「狩人だらけの村」</a></td>
+          <td nowrap class="LIST1">守護神</td>
+          <td nowrap class="LIST1" align="center">村　人</td>
+          <td nowrap class="LIST1" align="center">勝利</td>
+          <td nowrap class="LIST1">4日目 まで生きのびた</td>
+        </tr>
+      </table>
+    `;
+    const rows = parseSgNewUserHtml(html);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      title: "完全燃焼する村",
+      url: "https://sg-new.gunjobiyori.com/villages/7/day1",
+      host: "sg-new.gunjobiyori.com",
+      siteId: "sgnew-gunjobiyori",
+      characterName: "gemini",
+      rawRole: "占い師",
+      normalizedRole: "seer",
+      outcome: "4日目 に処刑された",
+      result: "敗北",
+    });
+    expect(rows[1]?.normalizedRole).toBe("villager");
+    expect(rows[1]?.rawRole).toBe("村人");
+  });
+
+  it("extracts speeches from all 11 site-specific adapters accurately", async () => {
+    expect(SITE_LOG_ADAPTERS).toHaveLength(11);
 
     // 1. melon-cirrus
     const melonUrl = "http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=1772";
@@ -411,6 +455,45 @@ describe("@molf/persona log-extract", () => {
     });
     expect(eurosLog.speeches[1]).toMatchObject({
       channel: "monologue",
+      dayNumber: 1,
+      isEpilogue: true,
+    });
+
+    // 11. sgnew-gunjobiyori: 表示名ではなくユーザーIDで照合し、役職はログ側を正とする
+    const sgnewUrl = "https://sg-new.gunjobiyori.com/villages/7/day1";
+    expect(findSiteLogAdapter(sgnewUrl)?.siteId).toBe("sgnew-gunjobiyori");
+    const sgnewLog = await sgnewGunjobiyoriAdapter.extractVillage({
+      villageUrl: sgnewUrl,
+      targetCharacterName: "gemini",
+      targetPlayerId: "gemini",
+      roleHint: "seer",
+      fetchText: makeFixtureFetcher({
+        "https://sg-new.gunjobiyori.com/villages/7/day1": `
+          <div class="TITLE1"><br>テスト牛村<br><br></div>
+          <a href='/villages/7/day2'>2日目</a>
+          <td nowrap class="MEM_DAT"><b>隠居人</b><br>ID：<a href='/users/gemini' style='color:gold;'>gemini</a><br>[村　人]<br></td>
+          <div class="DEF"><span style="color:sienna;">◆</span>隠居人（gemini）　<span style="color:#999999;">2005/06/15 23:45:03</span></div>
+          <table border="0" cellpadding="0" cellspacing="0"><tr><td><img src="../../new/img/lface/face.png" class="big"></td><td align="right"><img src="../../new/img/say00.jpg"></td><td class="SAY_NORMAL"><div class="MSG_SAY1"><div class="MSG_SAY2">牛村の発言です。</div></div></td></tr></table>
+        `,
+        "https://sg-new.gunjobiyori.com/villages/7/day2": `
+          <div class="DEF"><span style="color:sienna;">◆</span>隠居人（gemini）　<span style="color:#999999;">2005/06/16 01:02:03</span></div>
+          <table border="0" cellpadding="0" cellspacing="0"><tr><td><img src="../../new/img/lface/face.png" class="big"></td><td align="right"><img src="../../new/img/wlf00.jpg"></td><td><div class="MSG_WLF1"><div class="MSG_WLF2">狼の囁きです。</div></div></td></tr></table>
+        `,
+      }),
+    });
+    expect(sgnewLog.siteId).toBe("sgnew-gunjobiyori");
+    expect(sgnewLog.role).toBe("villager");
+    expect(sgnewLog.speeches).toHaveLength(2);
+    expect(sgnewLog.speeches[0]).toMatchObject({
+      siteId: "sgnew-gunjobiyori",
+      channel: "public",
+      isPrologue: true,
+      speakerName: "隠居人",
+      content: "牛村の発言です。",
+      roleHint: "villager",
+    });
+    expect(sgnewLog.speeches[1]).toMatchObject({
+      channel: "wolf",
       dayNumber: 1,
       isEpilogue: true,
     });

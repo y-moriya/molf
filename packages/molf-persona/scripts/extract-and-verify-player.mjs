@@ -44,6 +44,7 @@ const {
   generatePersonaStyleSpeech,
   parseGunjobiyoriRecordHtml,
   parsePersonaDocument,
+  parseSgNewUserHtml,
   parseWaoonRecordHtml,
 } = await import("../src/index.ts");
 
@@ -125,6 +126,8 @@ const PLAYER_PROFILES = {
     playerId: "gemini",
     recordUrl:
       "https://www.waoon.net/record/result.php?player=gemini&perPage=500",
+    // 牛村（sg-new・短期）の戦績を記録源に追加する
+    extraRecordUrls: ["https://sg-new.gunjobiyori.com/users/gemini"],
     personaId: "log-gemini-01",
     personaName: "gemini（実ログ抽出）",
     targetCharacterName: "gemini",
@@ -143,7 +146,11 @@ const PLAYER_PROFILES = {
       "star-hunter-sow",
       "asbntby-junalog",
       "asbntby-sow",
+      "sgnew-gunjobiyori",
     ],
+    minVillagesPerSite: { "sgnew-gunjobiyori": 12 },
+    // 牛村は短期で1発言が短いため、文体統計から短文を除外して補正する
+    minSpeechCharsForStyle: 18,
     requireAllNinjinixSubpaths: true,
     minVillagesPerRole: 3,
   },
@@ -421,17 +428,31 @@ function selectTargetVillages(records, profile) {
     for (const [siteId, minCount] of Object.entries(
       profile.minVillagesPerSite,
     )) {
-      while (selected.filter((r) => r.siteId === siteId).length < minCount) {
-        const candidates = playerRecords.filter(
-          (r) => r.siteId === siteId && !selectedUrls.has(r.url),
-        );
-        const candidate =
-          candidates.find((r) => r.normalizedRole !== null) ?? candidates[0];
-        if (!candidate) {
-          break;
+      const alreadySelected = selected.filter(
+        (r) => r.siteId === siteId,
+      ).length;
+      const needed = minCount - alreadySelected;
+      if (needed <= 0) {
+        continue;
+      }
+      const pool = playerRecords.filter(
+        (r) => r.siteId === siteId && !selectedUrls.has(r.url),
+      );
+      if (pool.length === 0) {
+        continue;
+      }
+      // 分量の多い記録源では先頭ばかりに偏らないよう等間隔に抽出する
+      const stride = pool.length / needed;
+      const pickedIndices = new Set();
+      for (let i = 0; i < needed; i += 1) {
+        pickedIndices.add(Math.min(pool.length - 1, Math.floor(i * stride)));
+      }
+      for (const idx of [...pickedIndices].sort((a, b) => a - b)) {
+        const candidate = pool[idx];
+        if (candidate) {
+          selected.push(candidate);
+          selectedUrls.add(candidate.url);
         }
-        selected.push(candidate);
-        selectedUrls.add(candidate.url);
       }
     }
   }
@@ -861,7 +882,11 @@ export async function runPlayerExtractionAndVerification(playerKey) {
   const allRecords = [...parseWaoonRecordHtml(recordHtml)];
   for (const extraUrl of profile.extraRecordUrls ?? []) {
     const extraHtml = await fetchText(extraUrl, "utf-8");
-    const extraRecords = parseGunjobiyoriRecordHtml(extraHtml);
+    const extraHost = new URL(extraUrl).host;
+    const extraRecords =
+      extraHost === "sg-new.gunjobiyori.com"
+        ? parseSgNewUserHtml(extraHtml)
+        : parseGunjobiyoriRecordHtml(extraHtml);
     console.log(
       `[phase6:${profile.playerId}] Parsed ${extraRecords.length} additional records from ${extraUrl}.`,
     );

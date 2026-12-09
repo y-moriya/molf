@@ -64,6 +64,14 @@ export {
   realSowAdapter,
 } from "./log-extract/adapters/real-sow";
 export {
+  extractSgNewRoleForTarget,
+  extractSgNewVillageTitle,
+  parseSgNewDayHtml,
+  resolveSgNewVillageRef,
+  SGNEW_HOST,
+  sgnewGunjobiyoriAdapter,
+} from "./log-extract/adapters/sgnew-gunjobiyori";
+export {
   extractStarHunterVillageTitle,
   parseStarHunterDayHtml,
   parseStarHunterTurnLinks,
@@ -130,6 +138,7 @@ export {
   buildComplianceTableForRecords,
   classifySupportedSiteId,
   parseGunjobiyoriRecordHtml,
+  parseSgNewUserHtml,
   parseWaoonRecordHtml,
   SITE_COMPLIANCE_TABLE,
 } from "./log-extract/waoon-record";
