@@ -4,6 +4,7 @@ export type MusePersonaPresetId =
   | "00doll"
   | "aice"
   | "gemini"
+  | "huma"
   | "vanilla"
   | "chat";
 
@@ -119,6 +120,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gemini-persona.json",
     provenanceNote:
       "Web人狼戦績（player=gemini）経由で取得・匿名化済みの人格データ（log-gemini-01）",
+  },
+  {
+    id: "huma",
+    label: "huma（実ログ人格・私の整理ツッコミ型）",
+    subtitle: "4サイト21村・1,290発言から抽出（一人称「私」）",
+    description:
+      "フランクな常体ベースでテンポよくツッコミや整理を入れ、箇条書きで盤面を並べる人格です。長期・短期の両形式の経験を持ちます。",
+    defaultAgentName: "humaAI",
+    personaId: "log-huma-01",
+    repoPersonaPath: "docs/reports/huma-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/huma-persona.json",
+    provenanceNote:
+      "Web人狼戦績（id_0=huma）のBBS・審問・瓜科と短期人狼戦績（record.gunjobiyori.com/data/html/huma）経由で取得・匿名化済みの人格データ（log-huma-01）",
   },
 ];
 

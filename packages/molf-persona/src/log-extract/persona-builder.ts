@@ -81,6 +81,9 @@ export interface BuildPersonaFromLogsInput {
   readonly logs: readonly ExtractedVillageLog[];
   readonly fetchedAt: string;
   readonly sourceIdentifier?: string | undefined;
+  // 短期ログのように極端に短い発言が多い材料では、文体統計と例文が
+  // 短文に寄る。この文字数未満の発言を統計・例文選定から除外する補正用。
+  readonly minSpeechCharsForStyle?: number | undefined;
 }
 
 export interface BuildPersonaFromLogsResult {
@@ -964,7 +967,8 @@ export function buildPersonaFromExtractedLogs(
         speech.content,
         log.otherParticipantNames,
       );
-      if (anonymized.length === 0) {
+      const minSpeechChars = input.minSpeechCharsForStyle ?? 0;
+      if (anonymized.length === 0 || anonymized.length < minSpeechChars) {
         continue;
       }
       const situation = classifySpeechSituation(speech);

@@ -1005,7 +1005,8 @@ describe("UI improvements from playtest feedback", () => {
   });
 
   it("buildMuseSideChatPrompt embeds persona target, device code, village selection, and token safety guardrail", () => {
-    expect(MUSE_PERSONA_PRESETS).toHaveLength(7);
+    expect(MUSE_PERSONA_PRESETS).toHaveLength(8);
+    expect(MUSE_PERSONA_PRESETS.map((p) => p.id)).toContain("huma");
 
     const geminiPrompt = buildMuseSideChatPrompt({
       presetId: "gemini",

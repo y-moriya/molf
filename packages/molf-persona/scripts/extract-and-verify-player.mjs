@@ -42,6 +42,7 @@ const {
   createPoliteFetcher,
   findSiteLogAdapter,
   generatePersonaStyleSpeech,
+  parseGunjobiyoriRecordHtml,
   parsePersonaDocument,
   parseWaoonRecordHtml,
 } = await import("../src/index.ts");
@@ -159,6 +160,37 @@ const PLAYER_PROFILES = {
     reportOutputPath: join(REPORT_DIR, "gimlet-persona-comparison.md"),
     requiredSiteIds: ["asbntby-sow", "asbntby-junalog", "ninjinix-bbs"],
     requireAllNinjinixSubpaths: true,
+    minVillagesPerRole: 2,
+  },
+  huma: {
+    playerId: "huma",
+    recordUrl: "https://www.waoon.net/record/result.php?id_0=huma&perPage=500",
+    // 短期人狼の戦績（wolften 村へのリンク集）を追加の記録源にする
+    extraRecordUrls: ["https://record.gunjobiyori.com/data/html/huma"],
+    personaId: "log-huma-01",
+    personaName: "huma（実ログ抽出）",
+    targetCharacterName: "huma",
+    agentDisplayName: "humaAI",
+    villageTitle: "huma人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-huma-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "huma-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "huma-persona-comparison.md"),
+    // 長期は本人の BBS・審問・瓜科のみ（議事は別人の可能性があるため除外）
+    requiredSiteIds: [
+      "melon-cirrus",
+      "asbntby-junalog",
+      "ninjinix-bbs",
+      "wolften-gunjobiyori",
+    ],
+    includeAllRecordsForSiteIds: [
+      "melon-cirrus",
+      "asbntby-junalog",
+      "ninjinix-bbs",
+    ],
+    minVillagesPerSite: { "wolften-gunjobiyori": 10 },
+    // 短期ログは1発言が極端に短いため、文体統計から短文を除外して補正する
+    minSpeechCharsForStyle: 18,
+    requireAllNinjinixSubpaths: false,
     minVillagesPerRole: 2,
   },
 };
@@ -349,6 +381,18 @@ function selectTargetVillages(records, profile) {
     }
   }
 
+  if (profile.includeAllRecordsForSiteIds) {
+    for (const record of playerRecords) {
+      if (
+        profile.includeAllRecordsForSiteIds.includes(record.siteId) &&
+        !selectedUrls.has(record.url)
+      ) {
+        selected.push(record);
+        selectedUrls.add(record.url);
+      }
+    }
+  }
+
   if (profile.requireAllNinjinixSubpaths) {
     const subpaths = [
       ...new Set(
@@ -369,6 +413,25 @@ function selectTargetVillages(records, profile) {
       if (chosen) {
         selected.push(chosen);
         selectedUrls.add(chosen.url);
+      }
+    }
+  }
+
+  if (profile.minVillagesPerSite) {
+    for (const [siteId, minCount] of Object.entries(
+      profile.minVillagesPerSite,
+    )) {
+      while (selected.filter((r) => r.siteId === siteId).length < minCount) {
+        const candidates = playerRecords.filter(
+          (r) => r.siteId === siteId && !selectedUrls.has(r.url),
+        );
+        const candidate =
+          candidates.find((r) => r.normalizedRole !== null) ?? candidates[0];
+        if (!candidate) {
+          break;
+        }
+        selected.push(candidate);
+        selectedUrls.add(candidate.url);
       }
     }
   }
@@ -795,7 +858,15 @@ export async function runPlayerExtractionAndVerification(playerKey) {
     `[phase6:${profile.playerId}] Fetching waoon record list (cache=${cacheDir})...`,
   );
   const recordHtml = await fetchText(profile.recordUrl, "utf-8");
-  const allRecords = parseWaoonRecordHtml(recordHtml);
+  const allRecords = [...parseWaoonRecordHtml(recordHtml)];
+  for (const extraUrl of profile.extraRecordUrls ?? []) {
+    const extraHtml = await fetchText(extraUrl, "utf-8");
+    const extraRecords = parseGunjobiyoriRecordHtml(extraHtml);
+    console.log(
+      `[phase6:${profile.playerId}] Parsed ${extraRecords.length} additional records from ${extraUrl}.`,
+    );
+    allRecords.push(...extraRecords);
+  }
   const complianceTable = buildComplianceTableForRecords(allRecords);
   console.log(
     `[phase6:${profile.playerId}] Parsed ${allRecords.length} village records across ${complianceTable.length} site groups.`,
@@ -862,7 +933,11 @@ export async function runPlayerExtractionAndVerification(playerKey) {
     targetCharacterName: profile.targetCharacterName,
     logs: extractedLogs,
     fetchedAt,
-    sourceIdentifier: profile.recordUrl,
+    sourceIdentifier: [
+      profile.recordUrl,
+      ...(profile.extraRecordUrls ?? []),
+    ].join(", "),
+    minSpeechCharsForStyle: profile.minSpeechCharsForStyle,
   });
 
   const validated = parsePersonaDocument(built.persona);

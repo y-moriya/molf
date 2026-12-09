@@ -25,6 +25,7 @@ import type { ExtractedVillageLog, FetchTextFn } from "./types";
 import {
   buildComplianceTableForRecords,
   classifySupportedSiteId,
+  parseGunjobiyoriRecordHtml,
   parseWaoonRecordHtml,
   SITE_COMPLIANCE_TABLE,
 } from "./waoon-record";
@@ -113,6 +114,49 @@ describe("@molf/persona log-extract", () => {
       classifySupportedSiteId("http://euros.sakura.ne.jp/sow/sow.cgi?vid=270"),
     ).toBe("euros-gunjobiyori");
     expect(SITE_COMPLIANCE_TABLE.length).toBe(21);
+  });
+
+  it("parses gunjobiyori short-record HTML and classifies village links", () => {
+    const html = `
+      <table id="vils"><tbody>
+        <tr name="vil">
+          <th scope="row" class="column1"><a href="https://wolften.gunjobiyori.com/villages/1296/day0" target="_blank">1296</a></th>
+          <td name="vname"><a href="https://wolften.gunjobiyori.com/villages/1296/day1" target="_blank">品格のある村</a></td>
+          <td name="set">牛村</td>
+          <td name="cname">死霊使い テンテン</td>
+          <td name="skill">人狼</td>
+          <td name="survive"><span class="live">生存</span></td>
+          <td name="win"><span class="win">勝利</span></td>
+          <td name="pnum">8人村</td>
+        </tr>
+        <tr name="vil">
+          <th scope="row" class="column1"><a href="https://wolften.gunjobiyori.com/villages/1302/day0" target="_blank">1302</a></th>
+          <td name="vname"><a href="https://wolften.gunjobiyori.com/villages/1302/day1" target="_blank">ワイドカスタム村</a></td>
+          <td name="set">ワイドカスタム</td>
+          <td name="cname">巫女 レイ</td>
+          <td name="skill">求愛者(恋人)</td>
+          <td name="survive"><span class="exe">処刑</span></td>
+          <td name="win"><span class="lose">敗北</span></td>
+          <td name="pnum">7人村</td>
+        </tr>
+      </tbody></table>
+    `;
+    const rows = parseGunjobiyoriRecordHtml(html);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      title: "品格のある村",
+      url: "https://wolften.gunjobiyori.com/villages/1296/day1",
+      host: "wolften.gunjobiyori.com",
+      siteId: "wolften-gunjobiyori",
+      characterName: "死霊使い テンテン",
+      rawRole: "人狼",
+      normalizedRole: "werewolf",
+      outcome: "生存",
+      result: "勝利",
+    });
+    expect(rows[1]?.siteId).toBe("wolften-gunjobiyori");
+    expect(rows[1]?.characterName).toBe("巫女 レイ");
+    expect(rows[1]?.normalizedRole).toBeNull();
   });
 
   it("extracts speeches from all 10 site-specific adapters accurately", async () => {
@@ -1123,5 +1167,87 @@ describe("@molf/persona log-extract", () => {
         ex.utterance.includes("ｗｗｗ"),
       ),
     ).toBe(false);
+  });
+
+  it("excludes speeches shorter than minSpeechCharsForStyle from style stats when specified", () => {
+    const longSpeech =
+      "私の見立てでは、この投票は根拠が薄いのでもう少し議論を深めてから決めたいところです。";
+    const logs: ExtractedVillageLog[] = [
+      {
+        siteId: "wolften-gunjobiyori",
+        siteHost: "wolften.gunjobiyori.com",
+        villageUrl: "https://wolften.gunjobiyori.com/villages/1/day1",
+        villageTitle: "短期村",
+        targetCharacterName: "テストキャラ",
+        targetPlayerId: "huma",
+        role: "villager",
+        otherParticipantNames: ["太郎"],
+        fetchedAt: "2026-12-10T00:00:00.000Z",
+        speeches: [
+          {
+            villageUrl: "https://wolften.gunjobiyori.com/villages/1/day1",
+            siteId: "wolften-gunjobiyori",
+            dayNumber: 1,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "テストキャラ",
+            content: "了解",
+          },
+          {
+            villageUrl: "https://wolften.gunjobiyori.com/villages/1/day1",
+            siteId: "wolften-gunjobiyori",
+            dayNumber: 1,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "テストキャラ",
+            content: "はい",
+          },
+          {
+            villageUrl: "https://wolften.gunjobiyori.com/villages/1/day1",
+            siteId: "wolften-gunjobiyori",
+            dayNumber: 1,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "テストキャラ",
+            content: longSpeech,
+          },
+        ],
+      },
+    ];
+
+    const sampleId = parsePersonaId("sample-short-01");
+    if (sampleId === null) {
+      throw new Error("Invalid test personaId");
+    }
+
+    const withoutCorrection = buildPersonaFromExtractedLogs({
+      id: sampleId,
+      name: "ShortSample",
+      targetPlayerId: "huma",
+      targetCharacterName: "テストキャラ",
+      logs,
+      fetchedAt: "2026-12-10T00:00:00.000Z",
+    });
+    expect(withoutCorrection.stats.totalSpeeches).toBe(3);
+
+    const withCorrection = buildPersonaFromExtractedLogs({
+      id: sampleId,
+      name: "ShortSample",
+      targetPlayerId: "huma",
+      targetCharacterName: "テストキャラ",
+      logs,
+      fetchedAt: "2026-12-10T00:00:00.000Z",
+      minSpeechCharsForStyle: 18,
+    });
+    expect(withCorrection.stats.totalSpeeches).toBe(1);
+    expect(withCorrection.stats.avgChars).toBe(longSpeech.length);
+    expect(
+      withCorrection.persona.fewShotExamples.every(
+        (ex) => ex.utterance.length >= 15,
+      ),
+    ).toBe(true);
   });
 });

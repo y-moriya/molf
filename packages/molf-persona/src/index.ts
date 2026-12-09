@@ -129,6 +129,7 @@ export {
 export {
   buildComplianceTableForRecords,
   classifySupportedSiteId,
+  parseGunjobiyoriRecordHtml,
   parseWaoonRecordHtml,
   SITE_COMPLIANCE_TABLE,
 } from "./log-extract/waoon-record";

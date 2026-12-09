@@ -315,6 +315,56 @@ export function parseWaoonRecordHtml(
   return records;
 }
 
+// record.gunjobiyori.com/data/html/{player} の戦績表（短期人狼）。
+// 村リンクは実ログのホスト（wolften 等）を指すため siteId は分類器に委ねる。
+export function parseGunjobiyoriRecordHtml(
+  html: string,
+): readonly WaoonVillageRecord[] {
+  const records: WaoonVillageRecord[] = [];
+  const clean = (cell: string): string =>
+    htmlFragmentToText(cell).replace(/\s+/g, " ").trim();
+
+  for (const trMatch of html.matchAll(
+    /<tr\s+name="vil"[^>]*>([\s\S]*?)<\/tr>/gi,
+  )) {
+    const trBody = trMatch[1] ?? "";
+    const cell = (name: string): string => {
+      const m = trBody.match(
+        new RegExp(`<td\\s+name="${name}"[^>]*>([\\s\\S]*?)<\\/td>`, "i"),
+      );
+      return m?.[1] ?? "";
+    };
+    const vnameCell = cell("vname");
+    const hrefMatch = vnameCell.match(/href=["'](https?:\/\/[^"']+)["']/i);
+    if (hrefMatch === null || hrefMatch[1] === undefined) {
+      continue;
+    }
+    const url = decodeHtmlEntities(hrefMatch[1]);
+    let host: string;
+    try {
+      host = new URL(url).host;
+    } catch {
+      continue;
+    }
+    const rawRole = clean(cell("skill"));
+    records.push({
+      date: "",
+      country: clean(cell("set")),
+      title: clean(vnameCell),
+      url,
+      host,
+      siteId: classifySupportedSiteId(url),
+      characterName: clean(cell("cname")),
+      rawRole,
+      normalizedRole: normalizeJapaneseRole(rawRole),
+      outcome: clean(cell("survive")),
+      result: clean(cell("win")),
+    });
+  }
+
+  return records;
+}
+
 function resolveComplianceHostKey(record: WaoonVillageRecord): string {
   try {
     const parsed = new URL(record.url);
