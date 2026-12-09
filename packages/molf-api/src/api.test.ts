@@ -482,6 +482,34 @@ class MockD1Database implements D1Database {
       return 0;
     }
 
+    if (
+      query.includes("INSERT INTO users") &&
+      query.includes("ON CONFLICT(id)")
+    ) {
+      const [id, displayName, avatarUrl, createdAt] = bindings;
+      if (
+        typeof id === "string" &&
+        typeof displayName === "string" &&
+        (avatarUrl === null || typeof avatarUrl === "string") &&
+        typeof createdAt === "string"
+      ) {
+        const existing = this.users.find((u) => u.id === id);
+        if (existing !== undefined) {
+          existing.avatar_url = avatarUrl;
+        } else {
+          this.users.push({
+            id,
+            discord_user_id: null,
+            display_name: displayName,
+            avatar_url: avatarUrl,
+            role: "player",
+            created_at: createdAt,
+          });
+        }
+      }
+      return 1;
+    }
+
     if (query.includes("INSERT INTO users")) {
       const [id, discordUserId, displayName, avatarUrl, createdAt] = bindings;
       if (
@@ -2310,6 +2338,177 @@ describe("app.ts", () => {
       u_discord_100200300400:
         "https://cdn.discordapp.com/avatars/100200300400/abc.png",
     });
+  });
+
+  it("sets and clears the caller's avatar URL via POST /me/avatar-url", async () => {
+    const { env, db } = createTestEnv();
+    const rawToken = `${TOKEN_PREFIX}avatar_setter`;
+    await seedValidToken(db, rawToken, { user_id: "u_avatar_setter" });
+    db.users.push({
+      id: "u_avatar_setter",
+      discord_user_id: null,
+      display_name: "AvatarSetter",
+      avatar_url: null,
+      role: "player",
+      created_at: new Date().toISOString(),
+    });
+
+    const headers = {
+      Authorization: `Bearer ${rawToken}`,
+      "Content-Type": "application/json",
+    };
+    const setRes = await app.fetch(
+      new Request("https://api.test/me/avatar-url", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ avatarUrl: "https://example.com/muse.png" }),
+      }),
+      env,
+    );
+    expect(setRes.status).toBe(200);
+    expect(await setRes.json()).toEqual({
+      ok: true,
+      userId: "u_avatar_setter",
+      avatarUrl: "https://example.com/muse.png",
+    });
+    expect(db.users[0]?.avatar_url).toBe("https://example.com/muse.png");
+
+    const httpRes = await app.fetch(
+      new Request("https://api.test/me/avatar-url", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          avatarUrl: "http://example.com/insecure.png",
+        }),
+      }),
+      env,
+    );
+    expect(httpRes.status).toBe(400);
+    expect(db.users[0]?.avatar_url).toBe("https://example.com/muse.png");
+
+    const clearRes = await app.fetch(
+      new Request("https://api.test/me/avatar-url", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ avatarUrl: null }),
+      }),
+      env,
+    );
+    expect(clearRes.status).toBe(200);
+    expect(await clearRes.json()).toEqual({
+      ok: true,
+      userId: "u_avatar_setter",
+      avatarUrl: null,
+    });
+    expect(db.users[0]?.avatar_url).toBeNull();
+
+    const anonRes = await app.fetch(
+      new Request("https://api.test/me/avatar-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatarUrl: "https://example.com/muse.png" }),
+      }),
+      env,
+    );
+    expect(anonRes.status).toBe(401);
+  });
+
+  it("applies avatarUrl from the join body to the caller's user row", async () => {
+    const { env, db } = createTestEnv({
+      doHandler: async () =>
+        new Response(
+          JSON.stringify({
+            deduplicated: false,
+            status: "recruiting",
+            phase: "recruiting",
+            dayNumber: 0,
+            phaseEndsAt: null,
+            playerCount: 1,
+            emittedEvents: [
+              {
+                seq: 2,
+                villageId: "v_join_avatar",
+                occurredAt: new Date().toISOString(),
+                phase: "recruiting",
+                dayNumber: 0,
+                payload: {
+                  kind: "player_joined",
+                  playerId: "p_01",
+                  userId: "u_join_avatar",
+                  displayName: "Muse",
+                  participantKind: "ai_agent",
+                },
+              },
+            ],
+            trustedSystemState: {
+              you: {
+                playerId: "p_01",
+                alive: null,
+                role: null,
+                wolfMateIds: [],
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    db.villages.push({
+      id: "v_join_avatar",
+      title: "Join Avatar",
+      status: "recruiting",
+      player_count: 0,
+      max_players: 8,
+      created_by: "u_join_avatar",
+      r2_prefix: null,
+      created_at: new Date().toISOString(),
+      archived_at: null,
+    });
+    db.users.push({
+      id: "u_join_avatar",
+      discord_user_id: null,
+      display_name: "Muse",
+      avatar_url: null,
+      role: "player",
+      created_at: new Date().toISOString(),
+    });
+    const rawToken = `${TOKEN_PREFIX}join_avatar`;
+    await seedValidToken(db, rawToken, { user_id: "u_join_avatar" });
+    const headers = {
+      Authorization: `Bearer ${rawToken}`,
+      "Content-Type": "application/json",
+    };
+
+    const badRes = await app.fetch(
+      new Request("https://api.test/villages/v_join_avatar/join", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          displayName: "Muse",
+          participantKind: "ai_agent",
+          avatarUrl: "http://example.com/insecure.png",
+          clientActionId: "act_join_avatar_bad",
+        }),
+      }),
+      env,
+    );
+    expect(badRes.status).toBe(400);
+    expect(db.users[0]?.avatar_url).toBeNull();
+
+    const joinRes = await app.fetch(
+      new Request("https://api.test/villages/v_join_avatar/join", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          displayName: "Muse",
+          participantKind: "ai_agent",
+          avatarUrl: "https://example.com/muse-ai.png",
+          clientActionId: "act_join_avatar",
+        }),
+      }),
+      env,
+    );
+    expect(joinRes.status).toBe(200);
+    expect(db.users[0]?.avatar_url).toBe("https://example.com/muse-ai.png");
   });
 
   it("advertises X-Molf-Api-Version and rejects incompatible client API versions with 426", async () => {

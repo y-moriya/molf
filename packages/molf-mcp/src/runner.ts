@@ -33,6 +33,7 @@ export interface RunExternalAgentMatchOptions {
   readonly displayName: string;
   readonly participantKind?: "ai_agent" | "bot" | undefined;
   readonly personaId?: string | undefined;
+  readonly avatarUrl?: string | undefined;
   readonly hopeRole?: RoleId | undefined;
   readonly waitTimeoutSeconds?: number | undefined;
   readonly maxIterations?: number | undefined;
@@ -283,6 +284,9 @@ export async function runExternalAgentMatch(
           : {}),
         ...(options.hopeRole !== undefined
           ? { hopeRole: options.hopeRole }
+          : {}),
+        ...(options.avatarUrl !== undefined
+          ? { avatarUrl: options.avatarUrl }
           : {}),
       };
       const joined = await callToolRaw("join_village", joinArgs);

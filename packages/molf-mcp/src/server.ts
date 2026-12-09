@@ -443,6 +443,7 @@ export function createMolfMcpServer(
         participantKind: JOINABLE_PARTICIPANT_KIND_ENUM.optional(),
         personaId: z.string().min(1).optional(),
         hopeRole: ROLE_ID_ENUM.optional(),
+        avatarUrl: z.string().min(1).max(2048).optional(),
         includePersonaPrompt: z.boolean().optional(),
         responseFormat: RESPONSE_FORMAT_ENUM.optional(),
         clientActionId: z.string().min(1).optional(),
@@ -493,6 +494,9 @@ export function createMolfMcpServer(
             ? { personaId: personaIdForApi }
             : {}),
           ...(args.hopeRole !== undefined ? { hopeRole: args.hopeRole } : {}),
+          ...(args.avatarUrl !== undefined
+            ? { avatarUrl: args.avatarUrl }
+            : {}),
           clientActionId,
         });
 
@@ -518,6 +522,30 @@ export function createMolfMcpServer(
           playerId: joined.playerId,
           phase: joined.trustedSystemState.phase,
           dayNumber: joined.trustedSystemState.dayNumber,
+        });
+      } catch (error) {
+        return handleCaughtToolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "set_avatar_url",
+    {
+      title: "Set Avatar URL",
+      description:
+        "【運用手順 任意/アイコン設定】自分のプロフィールアイコンURL（https のみ）を設定する。null でクリアする。設定したアイコンはPC版・スマホ版の参加者一覧とログで表示される。参加中の村でも即時反映され、再参加は不要。join_village の avatarUrl 引数でも参加時にまとめて設定できる。",
+      inputSchema: {
+        avatarUrl: z.string().min(1).max(2048).nullable(),
+        responseFormat: RESPONSE_FORMAT_ENUM.optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const result = await apiClient.setAvatarUrl(args.avatarUrl);
+        return makeJsonToolResult(result, undefined, {
+          toolName: "set_avatar_url",
+          responseFormat: args.responseFormat,
         });
       } catch (error) {
         return handleCaughtToolError(error);

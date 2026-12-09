@@ -178,6 +178,7 @@ class InMemoryMolfBackend {
   readonly personasByUser = new Map<UserId, Map<PersonaId, PersonaDocument>>();
   readonly activePersonaByUser = new Map<UserId, PersonaId>();
   readonly tokenToUser = new Map<string, UserId>();
+  readonly avatarUrlByUserId = new Map<UserId, string | null>();
   nowMs = 1_700_000_000_000;
   private villageCounter = 0;
 
@@ -381,6 +382,11 @@ class InMemoryMolfBackend {
       },
 
       joinVillage: async (villageId, input) => {
+        const joinedAvatarUrl = (input as unknown as { avatarUrl?: string })
+          .avatarUrl;
+        if (typeof joinedAvatarUrl === "string") {
+          this.avatarUrlByUserId.set(userId, joinedAvatarUrl);
+        }
         const state = this.runCommand(villageId, userId, {
           kind: "join_village",
           clientActionId: input.clientActionId,
@@ -585,6 +591,11 @@ class InMemoryMolfBackend {
           this.activePersonaByUser.delete(userId);
         }
         return { deleted, personaId };
+      },
+
+      setAvatarUrl: async (avatarUrl: string | null) => {
+        this.avatarUrlByUserId.set(userId, avatarUrl);
+        return { ok: true, userId, avatarUrl };
       },
     };
   }
@@ -943,6 +954,9 @@ describe("waitForVillageEvents two-stage wakeup & progress", () => {
       deletePersona: async () => {
         throw new Error("unused");
       },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
     };
 
     const batchResult = await waitForVillageEvents({
@@ -1086,7 +1100,7 @@ describe("createMolfMcpFetchHandler & full MCP protocol integration", () => {
 
     try {
       const tools = await client.listTools();
-      expect(tools.tools.length).toBe(19);
+      expect(tools.tools.length).toBe(20);
       for (const tool of tools.tools) {
         expect(tool.description?.length).toBeGreaterThan(10);
       }
@@ -1447,6 +1461,84 @@ describe("createMolfMcpFetchHandler & full MCP protocol integration", () => {
       expect(delVanilla.isError).toBe(true);
 
       expect(observedTokens.every((t) => t === aliceToken)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("sets avatar URL via set_avatar_url and join_village avatarUrl", async () => {
+    const backend = new InMemoryMolfBackend();
+    const aliceToken = "molf_tok_avatar_alice";
+    const aliceUserId = backend.registerToken(aliceToken, "u_avatar_alice");
+    const handler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://127.0.0.1:8787",
+      apiClientFactory: (token) => backend.createClientForToken(token),
+    });
+    const client = new Client(
+      { name: "mcp-avatar-test", version: "1.0.0" },
+      { capabilities: {} },
+    );
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        requestInit: {
+          headers: { Authorization: `Bearer ${aliceToken}` },
+        },
+        fetch: (url, init) => handler(new Request(url, init)),
+      },
+    );
+    await client.connect(transport);
+    try {
+      const setRes = await client.callTool({
+        name: "set_avatar_url",
+        arguments: { avatarUrl: "https://example.com/muse.png" },
+      });
+      expect(setRes.isError).not.toBe(true);
+      expect(setRes.structuredContent).toMatchObject({
+        ok: true,
+        avatarUrl: "https://example.com/muse.png",
+      });
+      expect(backend.avatarUrlByUserId.get(aliceUserId)).toBe(
+        "https://example.com/muse.png",
+      );
+
+      const clearRes = await client.callTool({
+        name: "set_avatar_url",
+        arguments: { avatarUrl: null },
+      });
+      expect(clearRes.isError).not.toBe(true);
+      expect(backend.avatarUrlByUserId.get(aliceUserId)).toBeNull();
+
+      const createdRes = await client.callTool({
+        name: "create_village",
+        arguments: {
+          name: "Avatar村",
+          roleComposition: {
+            villager: 2,
+            werewolf: 1,
+            madman: 0,
+            seer: 1,
+            medium: 0,
+            bodyguard: 1,
+          },
+        },
+      });
+      expect(createdRes.isError).not.toBe(true);
+      const villageId = mustVillageId(
+        (createdRes.structuredContent as { villageId: string }).villageId,
+      );
+      const joinedRes = await client.callTool({
+        name: "join_village",
+        arguments: {
+          villageId,
+          displayName: "Muse",
+          avatarUrl: "https://example.com/muse-ai.png",
+        },
+      });
+      expect(joinedRes.isError).not.toBe(true);
+      expect(backend.avatarUrlByUserId.get(aliceUserId)).toBe(
+        "https://example.com/muse-ai.png",
+      );
     } finally {
       await client.close();
     }
@@ -1898,6 +1990,9 @@ describe("Wave 2 optimizations: wakeOn, turn_context, claimedResults, text_only,
         throw new Error("unused");
       },
       deletePersona: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
         throw new Error("unused");
       },
     });

@@ -64,6 +64,7 @@ import {
   parseListLimitQuery,
   parseNightActionBody,
   parseSavePersonaBody,
+  parseSetAvatarUrlBody,
   parseSpeechBody,
   parseStartBody,
   parseStoredPersonaDocument,
@@ -435,6 +436,21 @@ async function loadUserAvatarsForState(
     }
   }
   return avatars;
+}
+
+async function setUserAvatarUrl(
+  db: D1Database,
+  userId: string,
+  avatarUrl: string | null,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO users (id, discord_user_id, display_name, avatar_url, role, created_at)
+       VALUES (?, NULL, ?, ?, 'player', ?)
+       ON CONFLICT(id) DO UPDATE SET avatar_url = excluded.avatar_url`,
+    )
+    .bind(userId, userId, avatarUrl, new Date().toISOString())
+    .run();
 }
 
 async function forwardDoSnapshotWithAvatars(
@@ -980,6 +996,31 @@ app.get("/me", async (c) => {
       role: row !== null && typeof row.role === "string" ? row.role : "player",
       authMethod: auth.principal.authMethod,
     },
+  });
+});
+
+app.post("/me/avatar-url", async (c) => {
+  const auth = await requireAuthenticatedPrincipal(c);
+  if (!auth.ok) {
+    return auth.response;
+  }
+  const rawBodyResult = await readJsonBody(c.req.raw);
+  if (!rawBodyResult.ok) {
+    return errorJson(c, rawBodyResult.error);
+  }
+  const parsed = parseSetAvatarUrlBody(rawBodyResult.value);
+  if (!parsed.ok) {
+    return errorJson(c, parsed.error);
+  }
+  await setUserAvatarUrl(
+    c.env.DB,
+    auth.principal.userId,
+    parsed.value.avatarUrl,
+  );
+  return c.json({
+    ok: true,
+    userId: auth.principal.userId,
+    avatarUrl: parsed.value.avatarUrl,
   });
 });
 
@@ -2317,6 +2358,14 @@ app.post("/villages/:villageId/join", async (c) => {
   const parsed = parseJoinVillageBody(prep.body);
   if (!parsed.ok) {
     return errorJson(c, parsed.error);
+  }
+
+  if (parsed.value.avatarUrl !== undefined) {
+    await setUserAvatarUrl(
+      c.env.DB,
+      prep.principal.userId,
+      parsed.value.avatarUrl,
+    );
   }
 
   const res = await executeVillageCommand(c, prep.villageId, prep.viewer, {

@@ -339,6 +339,9 @@ class MockMolfApiBackend {
       deletePersona: async () => {
         throw new Error("unused");
       },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
     };
   }
 }

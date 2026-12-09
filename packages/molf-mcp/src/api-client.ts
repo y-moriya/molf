@@ -91,7 +91,14 @@ export interface JoinVillageInput {
   readonly participantKind?: JoinableParticipantKind | undefined;
   readonly personaId?: PersonaId | undefined;
   readonly hopeRole?: RoleId | undefined;
+  readonly avatarUrl?: string | undefined;
   readonly clientActionId: ClientActionId;
+}
+
+export interface SetAvatarUrlResult {
+  readonly ok: boolean;
+  readonly userId: UserId;
+  readonly avatarUrl: string | null;
 }
 
 export interface JoinVillageResult {
@@ -254,6 +261,7 @@ export interface MolfApiClient {
     villageId: VillageId,
     input: JoinVillageInput,
   ): Promise<JoinVillageResult>;
+  setAvatarUrl(avatarUrl: string | null): Promise<SetAvatarUrlResult>;
   startVillage(
     villageId: VillageId,
     input: StartVillageInput,
@@ -881,9 +889,18 @@ export function createHttpMolfApiClient(
             ? { personaId: input.personaId }
             : {}),
           ...(input.hopeRole !== undefined ? { hopeRole: input.hopeRole } : {}),
+          ...(input.avatarUrl !== undefined
+            ? { avatarUrl: input.avatarUrl }
+            : {}),
           clientActionId: input.clientActionId,
         },
       );
+    },
+
+    async setAvatarUrl(avatarUrl) {
+      return requestJson<SetAvatarUrlResult>("POST", "/me/avatar-url", {
+        avatarUrl,
+      });
     },
 
     async startVillage(villageId, input) {

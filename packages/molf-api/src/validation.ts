@@ -70,7 +70,12 @@ export interface JoinVillageBody {
   readonly participantKind: JoinableParticipantKind;
   readonly hopeRole?: RoleId | undefined;
   readonly personaId?: PersonaId | undefined;
+  readonly avatarUrl?: string | undefined;
   readonly clientActionId: ClientActionId;
+}
+
+export interface SetAvatarUrlBody {
+  readonly avatarUrl: string | null;
 }
 
 export interface LeaveVillageBody {
@@ -407,6 +412,54 @@ function resolvePersistedParticipantKind(
   return null;
 }
 
+// undefined は不正値を表す。有効な場合は https URL 文字列かクリア用の null を返す。
+function parseAvatarUrlValue(raw: unknown): string | null | undefined {
+  if (raw === null) {
+    return null;
+  }
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  if (raw.trim() !== raw || raw.length < 1 || raw.length > 2048) {
+    return undefined;
+  }
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return undefined;
+    }
+  }
+  try {
+    const url = new URL(raw);
+    if (
+      url.protocol !== "https:" ||
+      url.username !== "" ||
+      url.password !== ""
+    ) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return raw;
+}
+
+export function parseSetAvatarUrlBody(
+  raw: unknown,
+): ValidationResult<SetAvatarUrlBody> {
+  if (!isPlainObject(raw)) {
+    return validationError("Request body must be a JSON object");
+  }
+  if (raw.avatarUrl === undefined) {
+    return validationError("avatarUrl is required");
+  }
+  const avatarUrl = parseAvatarUrlValue(raw.avatarUrl);
+  if (avatarUrl === undefined) {
+    return validationError("avatarUrl must be a valid https URL or null");
+  }
+  return { ok: true, value: { avatarUrl } };
+}
+
 export function parseJoinVillageBody(
   raw: unknown,
 ): ValidationResult<JoinVillageBody> {
@@ -447,6 +500,15 @@ export function parseJoinVillageBody(
     hopeRole = parsedRole;
   }
 
+  let avatarUrl: string | undefined;
+  if (raw.avatarUrl !== undefined) {
+    const parsedAvatarUrl = parseAvatarUrlValue(raw.avatarUrl);
+    if (parsedAvatarUrl === undefined || parsedAvatarUrl === null) {
+      return validationError("avatarUrl must be a valid https URL");
+    }
+    avatarUrl = parsedAvatarUrl;
+  }
+
   let personaId: PersonaId | undefined;
   if (raw.personaId !== undefined) {
     if (typeof raw.personaId !== "string") {
@@ -466,6 +528,7 @@ export function parseJoinVillageBody(
       participantKind,
       hopeRole,
       personaId,
+      avatarUrl,
       clientActionId: clientActionIdResult.value,
     },
   };

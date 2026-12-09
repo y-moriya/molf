@@ -35,6 +35,7 @@ function printHelp() {
       "  --participant-kind <k> Optional ai_agent|bot (default: ai_agent with --llm-endpoint, else bot)",
       "  --persona <id>         Persona ID (env: PERSONA_ID)",
       "  --hope-role <role>     Hope role (env: HOPE_ROLE)",
+      "  --avatar-url <url>     Avatar icon URL (https, env: AVATAR_URL)",
       "  --timeout <sec>        Wait timeout seconds 1..20 (env: WAIT_TIMEOUT_SECONDS, default: 20)",
       "  --llm-endpoint <url>   Optional OpenAI-compatible chat/completions URL (env: LLM_ENDPOINT)",
       "  --llm-api-key <key>    Optional LLM API key (env: LLM_API_KEY)",
@@ -228,6 +229,7 @@ const villageId = args.village ?? process.env.VILLAGE_ID;
 const displayName = args.name ?? process.env.DISPLAY_NAME ?? "MCP-Agent";
 const personaId = args.persona ?? process.env.PERSONA_ID;
 const hopeRole = args["hope-role"] ?? process.env.HOPE_ROLE;
+const avatarUrl = args["avatar-url"] ?? process.env.AVATAR_URL;
 const timeoutRaw = args.timeout ?? process.env.WAIT_TIMEOUT_SECONDS;
 const waitTimeoutSeconds = timeoutRaw !== undefined ? Number(timeoutRaw) : 20;
 
@@ -267,6 +269,7 @@ const result = await runExternalAgentMatch({
   participantKind,
   personaId,
   hopeRole,
+  avatarUrl,
   waitTimeoutSeconds,
   decideTurn,
 });

@@ -34,6 +34,7 @@ export interface MolfGameDriverOptions {
   readonly participantKind?: JoinableParticipantKind | undefined;
   readonly personaId?: string | undefined;
   readonly hopeRole?: RoleId | undefined;
+  readonly avatarUrl?: string | undefined;
   readonly notebookDir?: string | undefined;
   readonly waitTimeoutSeconds?: number | undefined;
   readonly deadlineLeadSeconds?: number | undefined;
@@ -481,6 +482,9 @@ export class MolfGameDriver {
               : {}),
             ...(this.options.hopeRole !== undefined
               ? { hopeRole: this.options.hopeRole }
+              : {}),
+            ...(this.options.avatarUrl !== undefined
+              ? { avatarUrl: this.options.avatarUrl }
               : {}),
             includePersonaPrompt: false,
             responseFormat: "text_only",

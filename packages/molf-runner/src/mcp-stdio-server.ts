@@ -78,6 +78,7 @@ export function createRunnerStdioMcpServer(
         hopeRole: z.enum(ROLE_IDS).optional(),
         mcpUrl: z.string().url().optional(),
         participantKind: z.enum(["ai_agent", "bot"]).optional(),
+        avatarUrl: z.string().min(1).max(2048).optional(),
       },
     },
     async (args) => {
@@ -140,6 +141,7 @@ export function createRunnerStdioMcpServer(
         participantKind: args.participantKind ?? "ai_agent",
         personaId: args.personaId,
         hopeRole: args.hopeRole,
+        avatarUrl: args.avatarUrl,
         llmAdapter: adapter,
         onStatusChange: (nextStatus) => {
           const entry = sessions.get(args.villageId);

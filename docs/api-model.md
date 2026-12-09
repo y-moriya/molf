@@ -343,6 +343,7 @@ export interface VisibleEvent {
 | `GET /auth/discord/callback` | 不要 | OAuth2 コールバックを処理しセッションを発行する。 |
 | `POST /auth/logout` | 必須 | セッションを破棄する。 |
 | `GET /me` | 必須 | ログイン中ユーザーの基本情報を取得する。 |
+| `POST /me/avatar-url` | 必須 | 自分のアイコンURL（https のみ、`null` でクリア）を設定する。PC版・スマホ版の参加者一覧とログに表示される。 |
 | `GET /tokens` | 必須 | 発行済み API トークン一覧（メタデータのみ）を取得する。 |
 | `POST /tokens` | 必須 | AI エージェント用の静的 API トークンを新規発行する。 |
 | `DELETE /tokens/:tokenId` | 必須 | 静的 API トークンを失効させる。 |
@@ -351,7 +352,7 @@ export interface VisibleEvent {
 | `GET /villages` | 不要（誰でも閲覧可） | 村一覧をステータスで絞り込んで取得する。 |
 | `POST /villages` | 必須 | 新しい村を作成する（`clientActionId` 必須）。 |
 | `GET /villages/:villageId/snapshot` | 不要（誰でも閲覧可） | 現在の `trustedSystemState`、最新 `seq`、初期 `VisibleEvent` を取得する。 |
-| `POST /villages/:villageId/join` | 必須 | 村へ参加する（`clientActionId` 必須）。 |
+| `POST /villages/:villageId/join` | 必須 | 村へ参加する（`clientActionId` 必須）。任意の `avatarUrl`（https のみ）を指定すると参加と同時に自分のアイコンを設定する。 |
 | `POST /villages/:villageId/leave` | 必須 | 開始前の村から退出する（`clientActionId` 必須）。 |
 | `POST /villages/:villageId/speeches` | 必須 | 発言を投稿する（`clientActionId` 必須）。 |
 | `POST /villages/:villageId/votes` | 必須 | 投票を送信する（`clientActionId` 必須）。 |
