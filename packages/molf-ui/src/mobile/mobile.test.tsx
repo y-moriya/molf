@@ -542,6 +542,52 @@ describe("MobileVillage (real village)", () => {
     expect(root.className).not.toContain("mv-root--chrome-hidden");
   });
 
+  it("does not oscillate log chrome on clamp scroll events after hiding at the bottom", async () => {
+    stubFetch();
+    const { container } = render(
+      <MobileVillage villageId={V_ID} user={null} />,
+    );
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    const root = container.querySelector(".mv-root");
+    const body = container.querySelector(".mv-body");
+    if (root === null || body === null) {
+      throw new Error("log body not found");
+    }
+    const setScrollTop = (top: number) => {
+      Object.defineProperty(body, "scrollTop", {
+        value: top,
+        configurable: true,
+      });
+    };
+    const gestureScrollTo = (top: number) => {
+      fireEvent.touchMove(body);
+      setScrollTop(top);
+      fireEvent.scroll(body);
+    };
+    const clampScrollTo = (top: number) => {
+      setScrollTop(top);
+      fireEvent.scroll(body);
+    };
+
+    gestureScrollTo(300);
+    await waitFor(() => {
+      expect(root.className).toContain("mv-root--chrome-hidden");
+    });
+
+    // chromeを隠すとログコンテナが伸び、最下部付近ではscrollTopが
+    // アニメーションに沿って段階的にクランプされる（ユーザーのジェスチャなし）
+    for (const top of [282, 264, 246, 228, 210]) {
+      clampScrollTo(top);
+    }
+    expect(root.className).toContain("mv-root--chrome-hidden");
+
+    // 実際に上にスクロールしたらchromeは戻る
+    gestureScrollTo(150);
+    await waitFor(() => {
+      expect(root.className).not.toContain("mv-root--chrome-hidden");
+    });
+  });
+
   it("does not hide log chrome on programmatic scroll during load", async () => {
     stubFetch();
     const { container } = render(
