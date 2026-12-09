@@ -796,25 +796,30 @@ export function MobileVillage(props: MobileVillageProps) {
   const logChromeAnchorRef = useRef(0);
   const userScrolledRef = useRef(false);
   const programmaticTopRef = useRef<number | null>(null);
-  const suppressNextScrollRef = useRef(false);
+  const suppressChromeUntilRef = useRef(0);
+  const gestureSinceSuppressRef = useRef(false);
   const revealLogChrome = useCallback(() => {
     setLogChromeHidden(false);
   }, []);
   const markUserScroll = useCallback(() => {
     userScrolledRef.current = true;
-    // 新しいジェスチャのスクロールはクランプイベントではないので抑制を取り消す
-    suppressNextScrollRef.current = false;
+    gestureSinceSuppressRef.current = true;
   }, []);
   const handleLogScroll = useCallback(() => {
     const el = listRef.current;
     if (el === null) return;
     const top = el.scrollTop;
-    // chromeを隠した直後のクランプイベントと、自動スクロール着地イベントでは切り替えない（揺れ防止）
-    if (suppressNextScrollRef.current) {
-      suppressNextScrollRef.current = false;
+    // chromeを隠すとログコンテナが伸び、最下部付近ではscrollTopが
+    // トランジション中（250ms）に段階的にクランプされる。
+    // 隠した直後はジェスチャのないscrollイベントで切り替えない（揺れ防止）
+    if (
+      performance.now() < suppressChromeUntilRef.current &&
+      !gestureSinceSuppressRef.current
+    ) {
       logChromeAnchorRef.current = top;
       return;
     }
+    gestureSinceSuppressRef.current = false;
     if (
       programmaticTopRef.current !== null &&
       top === programmaticTopRef.current
@@ -835,7 +840,8 @@ export function MobileVillage(props: MobileVillageProps) {
     }
     if (top > logChromeAnchorRef.current + 48) {
       setLogChromeHidden(true);
-      suppressNextScrollRef.current = true;
+      suppressChromeUntilRef.current = performance.now() + 350;
+      gestureSinceSuppressRef.current = false;
       logChromeAnchorRef.current = top;
     } else if (top < logChromeAnchorRef.current - 24) {
       setLogChromeHidden(false);
