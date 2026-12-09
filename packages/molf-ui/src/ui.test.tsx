@@ -1111,4 +1111,81 @@ describe("UI improvements from playtest feedback", () => {
     fireEvent.click(museLink);
     expect(onNavigate).toHaveBeenCalledWith({ kind: "muse" });
   });
+
+  it("collapses account actions behind the header avatar button", () => {
+    const onNavigate = vi.fn();
+    render(
+      <Header
+        user={makeAuthUser()}
+        authChecked={true}
+        route={{ kind: "list" }}
+        authError={null}
+        onNavigate={onNavigate}
+        onLogout={async () => {}}
+        onDismissAuthError={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "村一覧" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Museかんたん導入" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "APIトークン管理" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "ログアウト" }),
+    ).not.toBeInTheDocument();
+
+    const toggle = screen.getByRole("button", { name: "アカウントメニュー" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("アリス")).toBeInTheDocument();
+    expect(screen.getByText("Discord #100")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "APIトークン管理" }));
+    expect(onNavigate).toHaveBeenCalledWith({ kind: "tokens" });
+    expect(
+      screen.queryByRole("button", { name: "ログアウト" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("closes the header account popover on Escape and outside click, and logs out from it", () => {
+    const onLogout = vi.fn(async () => {});
+    render(
+      <Header
+        user={makeAuthUser()}
+        authChecked={true}
+        route={{ kind: "list" }}
+        authError={null}
+        onNavigate={() => {}}
+        onLogout={onLogout}
+        onDismissAuthError={() => {}}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: "アカウントメニュー" });
+
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("button", { name: "ログアウト" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(
+      screen.queryByRole("button", { name: "ログアウト" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("button", { name: "ログアウト" }),
+    ).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(
+      screen.queryByRole("button", { name: "ログアウト" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
 });
