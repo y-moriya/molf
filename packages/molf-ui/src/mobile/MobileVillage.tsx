@@ -19,6 +19,7 @@ import {
 import { Avatar } from "../components/Avatar";
 import {
   deriveActionGuide,
+  formatPhaseBannerTitle,
   formatRemainingTime,
   formatVisibleEvent,
   NIGHT_ACTION_LABELS,
@@ -298,9 +299,17 @@ function AppBar(props: {
   readonly rightIcon?: string | undefined;
   readonly rightLabel?: string | undefined;
   readonly onRight?: (() => void) | undefined;
+  readonly extraRightIcons?:
+    | readonly {
+        readonly icon: string;
+        readonly label: string;
+        readonly onClick: () => void;
+      }[]
+    | undefined;
+  readonly chromeHidden?: boolean | undefined;
 }) {
   return (
-    <header className="mv-appbar">
+    <header className="mv-appbar" inert={props.chromeHidden === true}>
       <button
         type="button"
         className="mv-iconbtn"
@@ -310,6 +319,17 @@ function AppBar(props: {
         <Icon name={props.leftIcon ?? "menu"} />
       </button>
       <span className="mv-appbar__title">{props.title}</span>
+      {props.extraRightIcons?.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          className="mv-iconbtn"
+          aria-label={item.label}
+          onClick={item.onClick}
+        >
+          <Icon name={item.icon} />
+        </button>
+      ))}
       {props.rightIcon !== undefined && (
         <button
           type="button"
@@ -338,9 +358,14 @@ function NavBar(props: {
   current: MobileScreen;
   onNavigate: (s: MobileScreen) => void;
   voteDisabled?: boolean | undefined;
+  chromeHidden?: boolean | undefined;
 }) {
   return (
-    <nav className="mv-navbar" aria-label="村ナビゲーション">
+    <nav
+      className="mv-navbar"
+      aria-label="村ナビゲーション"
+      inert={props.chromeHidden === true}
+    >
       {NAV_ITEMS.map((item) => {
         const selected = props.current === item.screen;
         const voteDisabled =
@@ -563,13 +588,19 @@ export function MobileVillage(props: MobileVillageProps) {
 
   const dayNumber = state?.dayNumber ?? 2;
   const phaseShort =
-    state?.phase === "night"
-      ? "夜"
-      : state?.phase === "vote"
-        ? "投票"
-        : state?.status === "recruiting"
-          ? "募集"
-          : "昼";
+    state?.status === "epilogue"
+      ? "エピローグ"
+      : state?.status === "archived"
+        ? "アーカイブ"
+        : state?.status === "abandoned"
+          ? "廃村"
+          : state?.phase === "night"
+            ? "夜"
+            : state?.phase === "vote"
+              ? "投票"
+              : state?.status === "recruiting"
+                ? "募集"
+                : "昼";
   const createdEvent = stream.events.find(
     (e) => e.payload.kind === "village_created",
   );
@@ -580,7 +611,9 @@ export function MobileVillage(props: MobileVillageProps) {
       : (state?.villageId ?? villageId);
   const appBarTitle =
     screen === "log"
-      ? `${dayNumber}日目・${phaseShort}｜${villageTitle}`
+      ? state !== null && state.status !== "playing"
+        ? `${formatPhaseBannerTitle(state)}｜${villageTitle}`
+        : `${dayNumber}日目・${phaseShort}｜${villageTitle}`
       : screen === "participants"
         ? ""
         : screen === "vote"
@@ -590,14 +623,20 @@ export function MobileVillage(props: MobileVillageProps) {
             : screen === "menu"
               ? "村メニュー"
               : "村一覧（ロビー）";
+  const isEndedStatus =
+    state?.status === "epilogue" ||
+    state?.status === "archived" ||
+    state?.status === "abandoned";
   const phaseLabel =
-    state?.phase === "night"
-      ? "夜の行動"
-      : state?.phase === "vote"
-        ? "投票受付中"
-        : state?.status === "recruiting"
-          ? "参加者募集中"
-          : "昼の議論";
+    state !== null && isEndedStatus
+      ? formatPhaseBannerTitle(state)
+      : state?.phase === "night"
+        ? "夜の行動"
+        : state?.phase === "vote"
+          ? "投票受付中"
+          : state?.status === "recruiting"
+            ? "参加者募集中"
+            : "昼の議論";
 
   const resolvePlayerVisual = useCallback(
     (
@@ -761,6 +800,34 @@ export function MobileVillage(props: MobileVillageProps) {
   }, [props.user, joinName]);
   const speechInputId = useId();
   const listRef = useRef<HTMLDivElement>(null);
+  const [logChromeHidden, setLogChromeHidden] = useState(false);
+  const logChromeAnchorRef = useRef(0);
+  const revealLogChrome = useCallback(() => {
+    setLogChromeHidden(false);
+  }, []);
+  const handleLogScroll = useCallback(() => {
+    const el = listRef.current;
+    if (el === null) return;
+    const top = el.scrollTop;
+    if (top <= 80) {
+      setLogChromeHidden(false);
+      logChromeAnchorRef.current = top;
+      return;
+    }
+    if (top > logChromeAnchorRef.current + 48) {
+      setLogChromeHidden(true);
+      logChromeAnchorRef.current = top;
+    } else if (top < logChromeAnchorRef.current - 24) {
+      setLogChromeHidden(false);
+      logChromeAnchorRef.current = top;
+    }
+  }, []);
+  useEffect(() => {
+    if (screen !== "log") {
+      setLogChromeHidden(false);
+      logChromeAnchorRef.current = 0;
+    }
+  }, [screen]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll trigger deps only; the effect reads refs
   useEffect(() => {
     const el = listRef.current;
@@ -1086,6 +1153,19 @@ export function MobileVillage(props: MobileVillageProps) {
         title={appBarTitle}
         leftLabel="村メニューを開く"
         onLeft={openMenu}
+        extraRightIcons={[
+          {
+            icon: "search",
+            label: "ログを検索",
+            onClick: () => setDialog("search"),
+          },
+          {
+            icon: "filter_alt",
+            label: "発言フィルター",
+            onClick: () => setDialog("filter"),
+          },
+        ]}
+        chromeHidden={logChromeHidden}
         rightIcon="group"
         rightLabel="参加者一覧を開く"
         onRight={() => navigate("participants", "slide-in")}
@@ -1095,7 +1175,7 @@ export function MobileVillage(props: MobileVillageProps) {
           className={`mv-countdown${isWarn ? " mv-countdown--warn" : ""}`}
           role="timer"
         >
-          {phaseLabel} 残り {remainingLabel}
+          {isEndedStatus ? phaseLabel : `${phaseLabel} 残り ${remainingLabel}`}
         </div>
         <div
           className="mv-progress"
@@ -1172,7 +1252,14 @@ export function MobileVillage(props: MobileVillageProps) {
           </div>
         )}
       </div>
-      <div className="mv-body" ref={listRef}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: tap-to-reveal is a pointer enhancement; keyboard users reveal chrome by scrolling, which fires the scroll handler */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: tap-to-reveal is a pointer enhancement; keyboard users reveal chrome by scrolling, which fires the scroll handler */}
+      <div
+        className="mv-body"
+        ref={listRef}
+        onScroll={handleLogScroll}
+        onClick={revealLogChrome}
+      >
         {stream.loading && messages.length === 0 ? (
           <div className="mv-empty">
             <Icon name="sync" />
@@ -1323,6 +1410,7 @@ export function MobileVillage(props: MobileVillageProps) {
                 maxLength={200}
                 autoComplete="off"
                 onChange={(e) => setSpeechText(e.target.value)}
+                onFocus={revealLogChrome}
                 onKeyDown={(e) => {
                   const ne = e.nativeEvent as KeyboardEvent;
                   if (
@@ -1355,6 +1443,7 @@ export function MobileVillage(props: MobileVillageProps) {
         current="log"
         onNavigate={navTo}
         voteDisabled={mode === "recruiting"}
+        chromeHidden={logChromeHidden}
       />
     </>
   );
@@ -1887,9 +1976,8 @@ export function MobileVillage(props: MobileVillageProps) {
       />
       <div className="mv-body">
         <div className="mv-card mv-card--primary">
-          <div className="mv-card__head">
-            {`${villageTitle}（${villageId}）`}
-          </div>
+          <div className="mv-card__head">{villageTitle}</div>
+          <div className="mv-village-id">{villageId}</div>
           <div className="mv-card__body">
             {createdEvent !== undefined &&
             createdEvent.payload.kind === "village_created"
@@ -1905,24 +1993,6 @@ export function MobileVillage(props: MobileVillageProps) {
               sub="レギュレーション、禁止事項、役職一覧"
               trailing="chevron"
               onClick={() => setDialog("rules")}
-            />
-          </li>
-          <li>
-            <ListRow
-              icon="search"
-              title="ログ検索・日付ジャンプ"
-              sub="キーワード・発言者・日数で過去ログを検索"
-              trailing="chevron"
-              onClick={() => setDialog("search")}
-            />
-          </li>
-          <li>
-            <ListRow
-              icon="filter_alt"
-              title="発言フィルター・アンカー設定"
-              sub="特定の参加者や独り言の表示ルールを設定"
-              trailing="chevron"
-              onClick={() => setDialog("filter")}
             />
           </li>
           <li>
@@ -2371,7 +2441,7 @@ export function MobileVillage(props: MobileVillageProps) {
 
   return (
     <div
-      className="mv-root"
+      className={`mv-root${screen === "log" && logChromeHidden ? " mv-root--chrome-hidden" : ""}`}
       data-theme={effectiveDark ? "dark" : "light"}
       data-screen={screen}
     >

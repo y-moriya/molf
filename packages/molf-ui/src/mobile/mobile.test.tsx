@@ -491,13 +491,88 @@ describe("MobileVillage (real village)", () => {
     expect(container.querySelector(".avatar-ai")).toBeInTheDocument();
   });
 
-  it("opens the village menu and returns with back", async () => {
+  it("shows the PC epilogue title instead of the day/phase title after the game ends", async () => {
+    stubFetch({ state: makeEndedState() });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(
+      await screen.findByText("エピローグ（Day 2 で決着）｜霧の村"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("2日目・昼｜霧の村")).not.toBeInTheDocument();
+    expect(screen.queryByText(/昼の議論 残り/)).not.toBeInTheDocument();
+  });
+
+  it("auto-hides log chrome on scroll down and reveals it on scroll up or tap", async () => {
+    stubFetch();
+    const { container } = render(
+      <MobileVillage villageId={V_ID} user={null} />,
+    );
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    const root = container.querySelector(".mv-root");
+    const body = container.querySelector(".mv-body");
+    if (root === null || body === null) {
+      throw new Error("log body not found");
+    }
+    const scrollBodyTo = (top: number) => {
+      Object.defineProperty(body, "scrollTop", {
+        value: top,
+        configurable: true,
+      });
+      fireEvent.scroll(body);
+    };
+
+    scrollBodyTo(300);
+    await waitFor(() => {
+      expect(root.className).toContain("mv-root--chrome-hidden");
+    });
+    expect(document.querySelector("header")?.hasAttribute("inert")).toBe(true);
+
+    scrollBodyTo(120);
+    await waitFor(() => {
+      expect(root.className).not.toContain("mv-root--chrome-hidden");
+    });
+
+    scrollBodyTo(300);
+    await waitFor(() => {
+      expect(root.className).toContain("mv-root--chrome-hidden");
+    });
+    fireEvent.click(body);
+    expect(root.className).not.toContain("mv-root--chrome-hidden");
+  });
+
+  it("opens search and filter dialogs from log appbar icons, not the village menu", async () => {
     stubFetch();
     render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("ログを検索"));
+    expect(screen.getByLabelText("ログ検索キーワード")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    fireEvent.click(screen.getByLabelText("発言フィルター"));
+    expect(screen.getByText("独り言を表示")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    fireEvent.click(screen.getByLabelText("村メニューを開く"));
+    expect(screen.getByText("村メニュー")).toBeInTheDocument();
+    expect(
+      screen.queryByText("ログ検索・日付ジャンプ"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("発言フィルター・アンカー設定"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens the village menu and returns with back", async () => {
+    stubFetch();
+    const { container } = render(
+      <MobileVillage villageId={V_ID} user={null} />,
+    );
     expect(await screen.findByText("2日目・昼｜霧の村")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("村メニューを開く"));
     expect(screen.getByText("村メニュー")).toBeInTheDocument();
-    expect(screen.getByText(`霧の村（${V_ID}）`)).toBeInTheDocument();
+    expect(screen.getByText("霧の村")).toBeInTheDocument();
+    expect(container.querySelector(".mv-village-id")?.textContent).toBe(V_ID);
+    expect(screen.queryByText(`霧の村（${V_ID}）`)).not.toBeInTheDocument();
     expect(
       screen.getByText(/9人村・配役（狼2 占1 霊1 狩1 狂1 村3）/),
     ).toBeInTheDocument();
@@ -523,7 +598,9 @@ describe("MobileVillage (status modes)", () => {
         user={makeAuthUser("モバイルユーザー")}
       />,
     );
-    expect(await screen.findByText("2日目・募集｜霧の村")).toBeInTheDocument();
+    expect(
+      await screen.findByText("募集中（開始待ち）｜霧の村"),
+    ).toBeInTheDocument();
     const joinInput = screen.getByLabelText("村内での表示名");
     expect(joinInput).toHaveValue("モバイルユーザー");
     expect(screen.queryByLabelText("発言を入力…")).not.toBeInTheDocument();
@@ -548,7 +625,9 @@ describe("MobileVillage (status modes)", () => {
   it("shows an error when joining with an empty name", async () => {
     const api = stubFetch({ state: makeRecruitingState() });
     render(<MobileVillage villageId={V_ID} user={makeAuthUser("")} />);
-    expect(await screen.findByText("2日目・募集｜霧の村")).toBeInTheDocument();
+    expect(
+      await screen.findByText("募集中（開始待ち）｜霧の村"),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("村内での表示名")).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "参加する" }));
     expect(
