@@ -15,6 +15,7 @@ import {
   formatRemainingTime,
   formatRoleLabel,
   formatSpeciesLabel,
+  formatVillageSettings,
   formatVisibleEvent,
   NIGHT_ACTION_LABELS,
   ROLE_LABELS,
@@ -106,6 +107,11 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
   const guide = useMemo(
     () => deriveActionGuide(state, user !== null),
     [state, user],
+  );
+
+  const villageSettings = useMemo(
+    () => (state !== null ? formatVillageSettings(state) : null),
+    [state],
   );
 
   // Reset speech channel whenever the phase/day/status transitions (e.g., night -> day resets to public)
@@ -748,7 +754,9 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                 (guide.canStart || guide.canLeave) && (
                   <div className="dock-block recruiting-controls">
                     <span>
-                      参加者 {state.players.length} 名（定員到達後に開始可能）
+                      参加者 {state.players.length} / 定員{" "}
+                      {villageSettings?.capacity ?? "?"}
+                      名（定員到達後に開始可能）
                     </span>
                     <div className="button-row">
                       {guide.canStart && (
@@ -1008,6 +1016,46 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                   </ul>
                 </div>
               )}
+            </section>
+          )}
+
+          {state !== null && (
+            <section className="panel-card" aria-label="村の設定">
+              <h2>村の設定</h2>
+              <dl className="village-settings">
+                <div>
+                  <dt>定員（ダミー枠含む）</dt>
+                  <dd>
+                    {villageSettings?.capacity ?? 0}名（参加中{" "}
+                    {state.players.length}名）
+                  </dd>
+                </div>
+                <div>
+                  <dt>昼（議論）の時間</dt>
+                  <dd>{villageSettings?.dayLabel ?? ""}</dd>
+                </div>
+                <div>
+                  <dt>夜の時間</dt>
+                  <dd>{villageSettings?.nightLabel ?? ""}</dd>
+                </div>
+                <div>
+                  <dt>投票の時間</dt>
+                  <dd>{villageSettings?.voteLabel ?? ""}</dd>
+                </div>
+                <div>
+                  <dt>投票の公開</dt>
+                  <dd>{villageSettings?.openVoteLabel ?? ""}</dd>
+                </div>
+              </dl>
+              <h3 className="village-settings__subhead">配役構成</h3>
+              <ul className="village-settings__roles">
+                {(villageSettings?.composition ?? []).map((row) => (
+                  <li key={row.role}>
+                    <span>{row.label}</span>
+                    <span>{row.count}名</span>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
 

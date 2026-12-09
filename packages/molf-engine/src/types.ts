@@ -365,6 +365,14 @@ export interface TrustedSystemState {
     readonly userId: UserId | null;
     readonly participantKind: ParticipantKind | null;
   }[];
+  // 村の設定は公開情報（配役編成・フェーズ時間・公開投票の有無）
+  readonly config: {
+    readonly roleComposition: Readonly<Record<RoleId, number>>;
+    readonly dayDurationMs: number;
+    readonly voteDurationMs: number;
+    readonly nightDurationMs: number;
+    readonly openVote: boolean;
+  };
   readonly dailyHistory: readonly DailyHistoryEntry[];
   readonly privateAbilityHistory: readonly PrivateAbilityHistoryEntry[];
 }

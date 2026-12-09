@@ -1478,6 +1478,48 @@ dialog::backdrop {
   line-height: 1.6;
 }
 
+.village-settings {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 0.75rem;
+}
+
+.village-settings > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.village-settings dt {
+  color: var(--text-muted, #6b7280);
+}
+
+.village-settings dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+.village-settings__subhead {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+}
+
+.village-settings__roles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.village-settings__roles li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .choice-card,
   .copy-status {

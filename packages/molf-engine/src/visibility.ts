@@ -358,6 +358,13 @@ export function projectStateForViewer(
       wolfMateIds,
     },
     players: projectedPlayers,
+    config: {
+      roleComposition: { ...state.config.roleComposition },
+      dayDurationMs: state.config.dayDurationMs,
+      voteDurationMs: state.config.voteDurationMs,
+      nightDurationMs: state.config.nightDurationMs,
+      openVote: state.config.openVote,
+    },
     dailyHistory: state.dailyHistory,
     privateAbilityHistory,
   };

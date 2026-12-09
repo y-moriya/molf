@@ -54,6 +54,47 @@ export function formatRoleLabel(role: RoleId | null): string {
   return ROLE_LABELS[role];
 }
 
+export function formatDurationJa(ms: number): string {
+  const totalSec = Math.max(0, Math.round(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins === 0) {
+    return `${secs}秒`;
+  }
+  return secs === 0 ? `${mins}分` : `${mins}分${secs}秒`;
+}
+
+export interface VillageSettingsView {
+  readonly capacity: number;
+  readonly dayLabel: string;
+  readonly voteLabel: string;
+  readonly nightLabel: string;
+  readonly openVoteLabel: string;
+  readonly composition: readonly {
+    readonly role: RoleId;
+    readonly label: string;
+    readonly count: number;
+  }[];
+}
+
+export function formatVillageSettings(
+  state: TrustedSystemState,
+): VillageSettingsView {
+  const composition = (Object.keys(ROLE_LABELS) as RoleId[]).map((role) => ({
+    role,
+    label: ROLE_LABELS[role],
+    count: state.config.roleComposition[role] ?? 0,
+  }));
+  return {
+    capacity: composition.reduce((sum, row) => sum + row.count, 0),
+    dayLabel: formatDurationJa(state.config.dayDurationMs),
+    voteLabel: formatDurationJa(state.config.voteDurationMs),
+    nightLabel: formatDurationJa(state.config.nightDurationMs),
+    openVoteLabel: state.config.openVote ? "公開投票あり" : "無記名投票",
+    composition,
+  };
+}
+
 export function formatCampLabel(camp: CampId): string {
   return camp === "werewolf" ? "人狼陣営" : "村人陣営";
 }

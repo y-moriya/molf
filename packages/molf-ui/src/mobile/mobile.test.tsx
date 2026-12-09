@@ -55,6 +55,20 @@ function makeState(): TrustedSystemState {
       userId: null,
       participantKind: "human",
     })),
+    config: {
+      roleComposition: {
+        villager: 4,
+        werewolf: 1,
+        madman: 1,
+        seer: 1,
+        medium: 0,
+        bodyguard: 1,
+      },
+      dayDurationMs: 300_000,
+      voteDurationMs: 60_000,
+      nightDurationMs: 60_000,
+      openVote: true,
+    },
     dailyHistory: [
       {
         dayNumber: 1,

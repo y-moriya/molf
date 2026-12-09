@@ -89,6 +89,20 @@ function makePlayingState(
         participantKind: null,
       },
     ],
+    config: {
+      roleComposition: {
+        villager: 4,
+        werewolf: 1,
+        madman: 1,
+        seer: 1,
+        medium: 0,
+        bodyguard: 1,
+      },
+      dayDurationMs: 300_000,
+      voteDurationMs: 90_000,
+      nightDurationMs: 60_000,
+      openVote: true,
+    },
     dailyHistory: [
       { dayNumber: 1, executedPlayerId: null, victimPlayerIds: [] },
     ],
@@ -269,8 +283,49 @@ describe("VillageRoomPage", () => {
     });
     expect(screen.getByText("観戦中")).toBeInTheDocument();
     expect(screen.queryByLabelText("あなたの情報")).not.toBeInTheDocument();
-    expect(screen.queryByText("占い師")).not.toBeInTheDocument();
-    expect(screen.queryByText("人狼")).not.toBeInTheDocument();
+    // 配役構成（公開情報）は表示されるが、各プレイヤーの役職タグは出さない
+    expect(screen.getByLabelText("村の設定")).toBeInTheDocument();
+    expect(document.querySelector(".role-tag")).toBeNull();
+  });
+
+  it("displays village settings (capacity, phase durations, role composition) on PC room page", async () => {
+    const state = makePlayingState();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage villageId={V_ID} user={null} onBackToList={() => {}} />,
+    );
+
+    const panel = await screen.findByLabelText("村の設定");
+    expect(panel).toBeInTheDocument();
+    // 定員8名（村人4・人狼1・狂人1・占い師1・霊能者0・狩人1）
+    expect(panel).toHaveTextContent("定員（ダミー枠含む）");
+    expect(panel).toHaveTextContent("8名（参加中 3名）");
+    expect(panel).toHaveTextContent("昼（議論）の時間");
+    expect(panel).toHaveTextContent("5分");
+    expect(panel).toHaveTextContent("夜の時間");
+    expect(panel).toHaveTextContent("1分");
+    expect(panel).toHaveTextContent("投票の時間");
+    expect(panel).toHaveTextContent("1分30秒");
+    expect(panel).toHaveTextContent("公開投票あり");
+    expect(panel).toHaveTextContent("配役構成");
+    expect(panel).toHaveTextContent("村人");
+    expect(panel).toHaveTextContent("4名");
+    expect(panel).toHaveTextContent("霊能者");
+    expect(panel).toHaveTextContent("0名");
   });
 
   it("displays participant role/ability history and prevents IME-confirming Enter from submitting speech", async () => {
