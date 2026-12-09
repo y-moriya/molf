@@ -145,6 +145,7 @@ export function App() {
   if (isNarrow && route.kind === "village") {
     return (
       <MobileVillage
+        key={route.villageId}
         villageId={route.villageId as VillageId}
         user={user}
         onOpenTokens={() => navigate({ kind: "tokens" })}

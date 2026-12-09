@@ -3,7 +3,10 @@ import {
   castVote,
   createVillage,
   fetchVillages,
+  joinVillage,
+  leaveVillage,
   postSpeech,
+  startVillage,
   submitNightAction,
 } from "../api";
 import {
@@ -12,6 +15,7 @@ import {
   formatVisibleEvent,
   NIGHT_ACTION_LABELS,
   ROLE_LABELS,
+  STATUS_LABELS,
 } from "../format";
 import { useVillageStream } from "../hooks/useVillageStream";
 import type {
@@ -35,6 +39,7 @@ type LogFilter = "all" | "alive" | "monologue" | "system";
 type ParticipantFilter = "all" | "alive" | "dead" | "co";
 type SpeechKind = "public" | "monologue" | "wolf";
 type DialogKind = "rules" | "search" | "filter" | "roles" | "history" | null;
+type MobileUiMode = "recruiting" | "playing" | "ended";
 
 interface MvMessage {
   readonly id: string;
@@ -177,6 +182,7 @@ export function ListRow(props: {
   readonly switchLabel?: string | undefined;
   readonly selected?: boolean | undefined;
   readonly dead?: boolean | undefined;
+  readonly fullText?: boolean | undefined;
   readonly onClick?: (() => void) | undefined;
   readonly onSwitchChange?: ((on: boolean) => void) | undefined;
 }) {
@@ -209,7 +215,11 @@ export function ListRow(props: {
       </span>
       <span className="mv-row__text">
         <span className="mv-row__title">{props.title}</span>
-        <span className="mv-row__sub">{props.sub}</span>
+        <span
+          className={`mv-row__sub${props.fullText ? " mv-row__sub--full-text" : ""}`}
+        >
+          {props.sub}
+        </span>
       </span>
       {trailing}
     </>
@@ -286,18 +296,28 @@ const NAV_ITEMS: readonly {
 function NavBar(props: {
   current: MobileScreen;
   onNavigate: (s: MobileScreen) => void;
+  voteDisabled?: boolean | undefined;
 }) {
   return (
     <nav className="mv-navbar" aria-label="村ナビゲーション">
       {NAV_ITEMS.map((item) => {
         const selected = props.current === item.screen;
+        const voteDisabled =
+          item.screen === "vote" && props.voteDisabled === true;
         return (
           <button
             key={item.screen}
             type="button"
-            className={`mv-navitem${selected ? " mv-navitem--selected" : ""}`}
+            disabled={voteDisabled || undefined}
+            aria-disabled={voteDisabled ? true : undefined}
+            title={
+              voteDisabled ? "参加募集中のため投票は利用できません" : undefined
+            }
+            className={`mv-navitem${selected ? " mv-navitem--selected" : ""}${voteDisabled ? " mv-navitem--disabled" : ""}`}
             aria-current={selected ? "page" : undefined}
-            onClick={() => props.onNavigate(item.screen)}
+            onClick={() => {
+              if (!voteDisabled) props.onNavigate(item.screen);
+            }}
           >
             <span className="mv-navitem__indicator">
               <Icon name={item.icon} filled={selected} />
@@ -327,6 +347,16 @@ export function MobileVillage(props: MobileVillageProps) {
     () => deriveActionGuide(state, props.user !== null),
     [state, props.user],
   );
+  const mode: MobileUiMode =
+    state === null
+      ? "playing"
+      : state.status === "recruiting"
+        ? "recruiting"
+        : state.status === "epilogue" ||
+            state.status === "archived" ||
+            state.status === "abandoned"
+          ? "ended"
+          : "playing";
 
   const [settings, setSettings] = useState<MvSettings>(() =>
     loadJson<MvSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
@@ -419,7 +449,10 @@ export function MobileVillage(props: MobileVillageProps) {
     }
   }, []);
 
-  const navTo = (s: MobileScreen) => navigate(s, "fade");
+  const navTo = (s: MobileScreen) => {
+    if (s === "vote" && mode === "recruiting") return;
+    navigate(s, "fade");
+  };
   const openMenu = () => navigate("menu", "slide-in");
 
   // Theme: follow system while autoDark is on
@@ -642,6 +675,13 @@ export function MobileVillage(props: MobileVillageProps) {
   const [speechKind, setSpeechKind] = useState<SpeechKind>("public");
   const [speechText, setSpeechText] = useState("");
   const [sending, setSending] = useState(false);
+  const [joinName, setJoinName] = useState(() => props.user?.displayName ?? "");
+  const joinInputId = useId();
+  useEffect(() => {
+    if (props.user !== null && joinName.trim().length === 0) {
+      setJoinName(props.user.displayName);
+    }
+  }, [props.user, joinName]);
   const speechInputId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll trigger deps only; the effect reads refs
@@ -696,6 +736,7 @@ export function MobileVillage(props: MobileVillageProps) {
   const [nightTargetId, setNightTargetId] = useState<string>("");
   const [nightMenuOpen, setNightMenuOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
+  const recruitingBusyRef = useRef(false);
   useEffect(() => {
     if (voteOptions.length === 0) return;
     if (!voteOptions.some((o) => o.id === voteTargetId)) {
@@ -870,6 +911,52 @@ export function MobileVillage(props: MobileVillageProps) {
     }
   };
 
+  const runRecruitingAction = async (
+    action: () => Promise<unknown>,
+    successMessage: string,
+    fallbackMessage: string,
+  ) => {
+    if (recruitingBusyRef.current) return;
+    recruitingBusyRef.current = true;
+    setBusyAction(true);
+    try {
+      await action();
+      await stream.refreshNow();
+      showSnackbar(successMessage);
+    } catch (e) {
+      showSnackbar(e instanceof Error ? e.message : fallbackMessage);
+    } finally {
+      recruitingBusyRef.current = false;
+      setBusyAction(false);
+    }
+  };
+  const handleJoinVillage = async () => {
+    const trimmedName = joinName.trim();
+    if (trimmedName.length === 0) {
+      showSnackbar("参加時の表示名を入力してください。");
+      return;
+    }
+    await runRecruitingAction(
+      () => joinVillage(villageId, trimmedName),
+      "村へ参加しました。",
+      "参加に失敗しました。",
+    );
+  };
+  const handleStartVillage = async () => {
+    await runRecruitingAction(
+      () => startVillage(villageId),
+      "ゲームを開始しました。",
+      "開始に失敗しました（定員を確認してください）。",
+    );
+  };
+  const handleLeaveVillage = async () => {
+    await runRecruitingAction(
+      () => leaveVillage(villageId),
+      "村から退出しました。",
+      "退出に失敗しました。",
+    );
+  };
+
   const openSpeakerLog = (speakerId: string) => {
     setSpeakerFilterId(speakerFilterId === speakerId ? null : speakerId);
     navigate("log", "slide-in");
@@ -1031,75 +1118,158 @@ export function MobileVillage(props: MobileVillageProps) {
                   iconMuted={msg.kind === "grave"}
                   title={msg.title}
                   sub={msg.body}
-                  onClick={
-                    msg.speakerId !== null
-                      ? () => navigate("participants", "slide-in")
-                      : undefined
-                  }
+                  fullText
                 />
               </li>
             ))}
           </ul>
         )}
       </div>
-      <div className="mv-composer__kind">
-        <ChipGroup
-          label="発言種別"
-          value={speechKind}
-          onChange={(v) => setSpeechKind(v)}
-          options={[
-            { value: "public", label: "通常発言" },
-            { value: "monologue", label: "独り言" },
-            { value: "wolf", label: "囁き" },
-          ]}
-        />
-        <span className="mv-composer__count">{speechText.length}/200</span>
-      </div>
-      <div className="mv-composer">
-        <div
-          className={`mv-field${speechText.length > 0 ? " mv-field--active" : ""}`}
-        >
-          <span className="mv-field__icon">
-            <Icon name="edit" />
-          </span>
-          <label className="mv-field__label" htmlFor={speechInputId}>
-            発言を入力…
-          </label>
-          <input
-            id={speechInputId}
-            className="mv-field__input"
-            type="text"
-            value={speechText}
-            maxLength={200}
-            autoComplete="off"
-            onChange={(e) => setSpeechText(e.target.value)}
-            onKeyDown={(e) => {
-              const ne = e.nativeEvent as KeyboardEvent;
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !ne.isComposing &&
-                (ne as unknown as { keyCode?: number }).keyCode !== 229
-              ) {
+      {mode === "recruiting" ? (
+        <div className="mv-card mv-card--secondary">
+          {props.user === null ? (
+            <div className="mv-card__body">
+              参加するにはログインしてください。ログインすると表示名を設定してこの村へ参加できます。
+            </div>
+          ) : guide.canJoin ? (
+            <form
+              onSubmit={(e) => {
                 e.preventDefault();
-                void handleSendSpeech();
-              }
-            }}
-          />
+                void handleJoinVillage();
+              }}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
+              <div className="mv-card__body">{guide.headline}</div>
+              <div className="mv-field mv-field--no-float">
+                <span className="mv-field__icon">
+                  <Icon name="person" />
+                </span>
+                <input
+                  id={joinInputId}
+                  className="mv-field__input"
+                  type="text"
+                  value={joinName}
+                  maxLength={64}
+                  autoComplete="off"
+                  aria-label="村内での表示名"
+                  placeholder="村内での表示名"
+                  onChange={(e) => setJoinName(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="mv-btn"
+                disabled={busyAction}
+                onClick={() => {
+                  void handleJoinVillage();
+                }}
+              >
+                {busyAction ? "送信中..." : "参加する"}
+              </button>
+            </form>
+          ) : guide.canLeave || guide.canStart ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div className="mv-card__body">
+                参加済みです。他のプレイヤーの参加を待っています。
+                {`参加者 ${state?.players.length ?? 0} 名（定員到達後に開始可能）`}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {guide.canStart && (
+                  <button
+                    type="button"
+                    className="mv-btn"
+                    disabled={busyAction}
+                    onClick={() => {
+                      void handleStartVillage();
+                    }}
+                  >
+                    ゲームを開始する
+                  </button>
+                )}
+                {guide.canLeave && (
+                  <button
+                    type="button"
+                    className="mv-btn"
+                    disabled={busyAction}
+                    onClick={() => {
+                      void handleLeaveVillage();
+                    }}
+                  >
+                    退出する
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mv-card__body">{guide.headline}</div>
+          )}
         </div>
-        <button
-          type="button"
-          className="mv-iconbtn mv-iconbtn--filled"
-          aria-label="発言を送信"
-          disabled={sending}
-          onClick={() => {
-            void handleSendSpeech();
-          }}
-        >
-          <Icon name="send" filled />
-        </button>
-      </div>
-      <NavBar current="log" onNavigate={navTo} />
+      ) : (
+        <>
+          <div className="mv-composer__kind">
+            <ChipGroup
+              label="発言種別"
+              value={speechKind}
+              onChange={(v) => setSpeechKind(v)}
+              options={[
+                { value: "public", label: "通常発言" },
+                { value: "monologue", label: "独り言" },
+                { value: "wolf", label: "囁き" },
+              ]}
+            />
+            <span className="mv-composer__count">{speechText.length}/200</span>
+          </div>
+          <div className="mv-composer">
+            <div
+              className={`mv-field${speechText.length > 0 ? " mv-field--active" : ""}`}
+            >
+              <span className="mv-field__icon">
+                <Icon name="edit" />
+              </span>
+              <label className="mv-field__label" htmlFor={speechInputId}>
+                発言を入力…
+              </label>
+              <input
+                id={speechInputId}
+                className="mv-field__input"
+                type="text"
+                value={speechText}
+                maxLength={200}
+                autoComplete="off"
+                onChange={(e) => setSpeechText(e.target.value)}
+                onKeyDown={(e) => {
+                  const ne = e.nativeEvent as KeyboardEvent;
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !ne.isComposing &&
+                    (ne as unknown as { keyCode?: number }).keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    void handleSendSpeech();
+                  }
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="mv-iconbtn mv-iconbtn--filled"
+              aria-label="発言を送信"
+              disabled={sending}
+              onClick={() => {
+                void handleSendSpeech();
+              }}
+            >
+              <Icon name="send" filled />
+            </button>
+          </div>
+        </>
+      )}
+      <NavBar
+        current="log"
+        onNavigate={navTo}
+        voteDisabled={mode === "recruiting"}
+      />
     </>
   );
 
@@ -1184,7 +1354,11 @@ export function MobileVillage(props: MobileVillageProps) {
           </ul>
         )}
       </div>
-      <NavBar current="participants" onNavigate={navTo} />
+      <NavBar
+        current="participants"
+        onNavigate={navTo}
+        voteDisabled={mode === "recruiting"}
+      />
     </>
   );
 
@@ -1255,6 +1429,16 @@ export function MobileVillage(props: MobileVillageProps) {
     const isNight = nightKind !== null;
     const nightTargetName =
       voteOptions.find((o) => o.id === nightTargetId)?.name ?? "未選択";
+    const selfPlayerEntry =
+      state === null
+        ? undefined
+        : state.players.find((p) => p.playerId === state.you.playerId);
+    const voteUnavailable =
+      !guide.canVote &&
+      (guide.urgency !== "action" ||
+        state?.you.alive === false ||
+        selfPlayerEntry === undefined ||
+        selfPlayerEntry.alive === false);
     return (
       <>
         <AppBar
@@ -1263,105 +1447,122 @@ export function MobileVillage(props: MobileVillageProps) {
           onLeft={openMenu}
         />
         <div className="mv-body">
-          <div className="mv-card mv-card--secondary">
-            <div
-              className={`mv-card__head${isWarn ? " mv-card__head--warn" : ""}`}
-            >
-              {isNight
-                ? `夜の行動締切まで ${remainingLabel}（${dayNumber}日目・夜）`
-                : `投票締切まで ${remainingLabel}（${dayNumber}日目・${phaseShort}）`}
+          {mode === "ended" ? (
+            <div className="mv-card mv-card--secondary">
+              <div className="mv-card__head">{guide.badge}</div>
+              <div className="mv-card__body">{guide.headline}</div>
             </div>
-            <div className="mv-card__body">
-              {isNight
-                ? `あなたの役職：${selfRoleLabel}${selfAlive ? "（生存中）" : ""}。締切までに${NIGHT_ACTION_LABELS[nightKind]}先をセットしてください。`
-                : `あなたの役職：${selfRoleLabel}${selfAlive ? "（生存中）" : ""}。締切までに処刑投票先をセットしてください。`}
-            </div>
-          </div>
-          <div style={{ height: 12 }} />
-          <div
-            className="mv-progress"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progressRatio * 100)}
-            aria-label="締切までの残り時間"
-          >
-            <div
-              className={`mv-progress__fill${isWarn ? " mv-progress__fill--warn" : ""}`}
-              style={{
-                width: `${Math.max(0, Math.min(1, progressRatio)) * 100}%`,
-              }}
-            />
-          </div>
-          {isNight ? (
-            <>
-              {renderDropdown({
-                label: `${NIGHT_ACTION_LABELS[nightKind]}先`,
-                icon:
-                  nightKind === "fortune"
-                    ? "auto_awesome"
-                    : nightKind === "guard"
-                      ? "shield"
-                      : "how_to_vote",
-                valueName: nightTargetName,
-                options: voteOptions,
-                open: nightMenuOpen,
-                onToggle: () => setNightMenuOpen((v) => !v),
-                onSelect: (id) => {
-                  setNightTargetId(id);
-                  setNightMenuOpen(false);
-                },
-                helper: "更新時刻まで何度でも変更できます",
-              })}
-              <div className="mv-btn-row" style={{ marginTop: 12 }}>
-                <button
-                  type="button"
-                  className="mv-btn mv-btn--wide"
-                  disabled={busyAction}
-                  onClick={() => {
-                    void handleNight();
-                  }}
-                >
-                  <Icon name="check_circle" filled small />
-                  {NIGHT_ACTION_LABELS[nightKind]}をセットする
-                </button>
-              </div>
-            </>
           ) : (
             <>
-              {renderDropdown({
-                label: "処刑投票の対象",
-                icon: "how_to_vote",
-                valueName: currentVoteName,
-                options: voteOptions,
-                open: voteMenuOpen,
-                onToggle: () => setVoteMenuOpen((v) => !v),
-                onSelect: (id) => {
-                  setVoteTargetId(id);
-                  setVoteMenuOpen(false);
-                },
-                helper: "更新時刻まで何度でも変更できます",
-              })}
-              <div className="mv-btn-row" style={{ marginTop: 12 }}>
-                <button
-                  type="button"
-                  className="mv-btn mv-btn--wide"
-                  disabled={busyAction}
-                  onClick={() => {
-                    void handleVote();
-                  }}
+              <div className="mv-card mv-card--secondary">
+                <div
+                  className={`mv-card__head${isWarn ? " mv-card__head--warn" : ""}`}
                 >
-                  <Icon name="check_circle" filled small />
-                  投票をセットする
-                </button>
+                  {isNight
+                    ? `夜の行動締切まで ${remainingLabel}（${dayNumber}日目・夜）`
+                    : `投票締切まで ${remainingLabel}（${dayNumber}日目・${phaseShort}）`}
+                </div>
+                <div className="mv-card__body">
+                  {isNight
+                    ? `あなたの役職：${selfRoleLabel}${selfAlive ? "（生存中）" : ""}。締切までに${NIGHT_ACTION_LABELS[nightKind]}先をセットしてください。`
+                    : `あなたの役職：${selfRoleLabel}${selfAlive ? "（生存中）" : ""}。締切までに処刑投票先をセットしてください。`}
+                </div>
               </div>
-              {currentVoteName !== "未選択" && (
-                <p
-                  className="mv-helper"
-                  style={{ textAlign: "center", paddingLeft: 16 }}
-                >
-                  現在の投票先：{currentVoteName}
-                </p>
+              <div style={{ height: 12 }} />
+              <div
+                className="mv-progress"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progressRatio * 100)}
+                aria-label="締切までの残り時間"
+              >
+                <div
+                  className={`mv-progress__fill${isWarn ? " mv-progress__fill--warn" : ""}`}
+                  style={{
+                    width: `${Math.max(0, Math.min(1, progressRatio)) * 100}%`,
+                  }}
+                />
+              </div>
+              {isNight ? (
+                <>
+                  {renderDropdown({
+                    label: `${NIGHT_ACTION_LABELS[nightKind]}先`,
+                    icon:
+                      nightKind === "fortune"
+                        ? "auto_awesome"
+                        : nightKind === "guard"
+                          ? "shield"
+                          : "how_to_vote",
+                    valueName: nightTargetName,
+                    options: voteOptions,
+                    open: nightMenuOpen,
+                    onToggle: () => setNightMenuOpen((v) => !v),
+                    onSelect: (id) => {
+                      setNightTargetId(id);
+                      setNightMenuOpen(false);
+                    },
+                    helper: "更新時刻まで何度でも変更できます",
+                  })}
+                  <div className="mv-btn-row" style={{ marginTop: 12 }}>
+                    <button
+                      type="button"
+                      className="mv-btn mv-btn--wide"
+                      disabled={busyAction}
+                      onClick={() => {
+                        void handleNight();
+                      }}
+                    >
+                      <Icon name="check_circle" filled small />
+                      {NIGHT_ACTION_LABELS[nightKind]}をセットする
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {renderDropdown({
+                    label: "処刑投票の対象",
+                    icon: "how_to_vote",
+                    valueName: currentVoteName,
+                    options: voteOptions,
+                    open: voteMenuOpen,
+                    onToggle: () => setVoteMenuOpen((v) => !v),
+                    onSelect: (id) => {
+                      setVoteTargetId(id);
+                      setVoteMenuOpen(false);
+                    },
+                    helper: "更新時刻まで何度でも変更できます",
+                  })}
+                  <div className="mv-btn-row" style={{ marginTop: 12 }}>
+                    <button
+                      type="button"
+                      className="mv-btn mv-btn--wide"
+                      disabled={busyAction || voteUnavailable}
+                      onClick={() => {
+                        void handleVote();
+                      }}
+                    >
+                      <Icon name="check_circle" filled small />
+                      投票をセットする
+                    </button>
+                  </div>
+                  {voteUnavailable && (
+                    <p
+                      className="mv-helper"
+                      style={{ textAlign: "center", paddingLeft: 16 }}
+                    >
+                      投票は利用できません。
+                    </p>
+                  )}
+                  {currentVoteName !== "未選択" && (
+                    <p
+                      className="mv-helper"
+                      style={{ textAlign: "center", paddingLeft: 16 }}
+                    >
+                      現在の投票先：{currentVoteName}
+                    </p>
+                  )}
+                </>
               )}
             </>
           )}
@@ -1395,7 +1596,11 @@ export function MobileVillage(props: MobileVillageProps) {
             </li>
           </ul>
         </div>
-        <NavBar current="vote" onNavigate={navTo} />
+        <NavBar
+          current="vote"
+          onNavigate={navTo}
+          voteDisabled={mode === "recruiting"}
+        />
       </>
     );
   };
@@ -1551,7 +1756,11 @@ export function MobileVillage(props: MobileVillageProps) {
             発言に引用
           </button>
         </div>
-        <NavBar current="memo" onNavigate={navTo} />
+        <NavBar
+          current="memo"
+          onNavigate={navTo}
+          voteDisabled={mode === "recruiting"}
+        />
       </>
     );
   };
@@ -1757,7 +1966,7 @@ export function MobileVillage(props: MobileVillageProps) {
                   icon="campaign"
                   iconTertiary
                   title={v.title}
-                  sub={`${v.status}｜${v.playerCount}/${v.maxPlayers} 人`}
+                  sub={`${STATUS_LABELS[v.status]}｜${v.playerCount}/${v.maxPlayers} 人`}
                   trailing="chevron"
                   onClick={() => props.onOpenVillage?.(v.id)}
                 />

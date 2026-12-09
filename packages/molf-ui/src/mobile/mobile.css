@@ -344,6 +344,14 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.mv-row__sub.mv-row__sub--full-text {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .mv-row__trailing {
   color: var(--mv-on-surface-variant);
   display: inline-flex;
@@ -493,6 +501,13 @@
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
+}
+.mv-navitem--disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.mv-navitem--disabled:active {
+  transform: none;
 }
 /* Cards, buttons, divider */
 .mv-card {

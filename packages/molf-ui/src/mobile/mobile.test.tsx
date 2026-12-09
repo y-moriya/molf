@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  AuthUser,
   EventSeq,
   PlayerId,
   TrustedSystemState,
@@ -62,6 +63,43 @@ function makeState(): TrustedSystemState {
       },
     ],
     privateAbilityHistory: [],
+  };
+}
+
+function makeAuthUser(displayName = "テストユーザー"): AuthUser {
+  return {
+    userId: "u_mobile_1",
+    discordUserId: "1",
+    displayName,
+    avatarUrl: null,
+    role: "player",
+    authMethod: "discord_oauth",
+  };
+}
+
+function makeRecruitingState(): TrustedSystemState {
+  const base = makeState();
+  return {
+    ...base,
+    status: "recruiting",
+    phase: "recruiting",
+    you: { playerId: null, alive: null, role: null, wolfMateIds: [] },
+  };
+}
+
+function makeEndedState(): TrustedSystemState {
+  return { ...makeState(), status: "epilogue", phase: "epilogue" };
+}
+
+function makeDeadState(): TrustedSystemState {
+  const base = makeState();
+  return {
+    ...base,
+    phase: "vote",
+    you: { ...base.you, alive: false },
+    players: base.players.map((p) =>
+      p.playerId === REN ? { ...p, alive: false } : p,
+    ),
   };
 }
 
@@ -156,12 +194,19 @@ class MockWebSocket {
 interface MockApi {
   readonly postedSpeeches: string[];
   readonly postedVotes: string[];
+  readonly postedJoins: string[];
 }
 
-function stubFetch(): MockApi {
-  const state = makeState();
+interface StubFetchOptions {
+  readonly state?: TrustedSystemState;
+  readonly extraEvents?: readonly VisibleEvent[];
+}
+
+function stubFetch(options: StubFetchOptions = {}): MockApi {
+  const state = options.state ?? makeState();
   const postedSpeeches: string[] = [];
   const postedVotes: string[] = [];
+  const postedJoins: string[] = [];
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -179,6 +224,23 @@ function stubFetch(): MockApi {
         postedVotes.push(body.targetPlayerId ?? "");
         return new Response(JSON.stringify({ seq: 101 }), { status: 200 });
       }
+      if (url.includes("/join")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          displayName?: string;
+        };
+        postedJoins.push(body.displayName ?? "");
+        return new Response(
+          JSON.stringify({
+            playerId: REN,
+            latestSeq: 6,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: makeEvents(),
+            userAvatars: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (url.includes("/snapshot") || url.includes("/events")) {
         const extra = postedSpeeches.map(
           (content, i) =>
@@ -191,7 +253,7 @@ function stubFetch(): MockApi {
               payload: { kind: "speech_public", speakerId: REN, content },
             }) satisfies VisibleEvent,
         );
-        const events = makeEvents(extra);
+        const events = makeEvents([...extra, ...(options.extraEvents ?? [])]);
         return new Response(
           JSON.stringify({
             latestSeq: events.length,
@@ -238,7 +300,7 @@ function stubFetch(): MockApi {
     },
   );
   vi.stubGlobal("fetch", fetchMock);
-  return { postedSpeeches, postedVotes };
+  return { postedSpeeches, postedVotes, postedJoins };
 }
 
 beforeEach(() => {
@@ -394,5 +456,132 @@ describe("MobileVillage (real village)", () => {
     await waitFor(() => {
       expect(screen.getByText("2日目・昼｜霧の村")).toBeInTheDocument();
     });
+  });
+});
+
+describe("MobileVillage (status modes)", () => {
+  it("shows the join form and disables the vote tab while recruiting", async () => {
+    const api = stubFetch({ state: makeRecruitingState() });
+    render(
+      <MobileVillage
+        villageId={V_ID}
+        user={makeAuthUser("モバイルユーザー")}
+      />,
+    );
+    expect(await screen.findByText("2日目・募集｜霧の村")).toBeInTheDocument();
+    const joinInput = screen.getByLabelText("村内での表示名");
+    expect(joinInput).toHaveValue("モバイルユーザー");
+    expect(screen.queryByLabelText("発言を入力…")).not.toBeInTheDocument();
+    const voteNav = screen.getByText("投票・能力").closest("button");
+    expect(voteNav).toBeDisabled();
+    expect(voteNav).toHaveAttribute("aria-disabled", "true");
+    expect(voteNav?.className).toContain("mv-navitem--disabled");
+    expect(voteNav).toHaveAttribute(
+      "title",
+      expect.stringContaining("投票は利用できません"),
+    );
+
+    fireEvent.change(joinInput, { target: { value: "  参加太郎  " } });
+    fireEvent.click(screen.getByRole("button", { name: "参加する" }));
+    expect(await screen.findByText("村へ参加しました。")).toBeInTheDocument();
+    expect(api.postedJoins).toEqual(["参加太郎"]);
+
+    fireEvent.click(voteNav as HTMLElement);
+    expect(screen.getByLabelText("村内での表示名")).toBeInTheDocument();
+  });
+
+  it("shows an error when joining with an empty name", async () => {
+    const api = stubFetch({ state: makeRecruitingState() });
+    render(<MobileVillage villageId={V_ID} user={makeAuthUser("")} />);
+    expect(await screen.findByText("2日目・募集｜霧の村")).toBeInTheDocument();
+    expect(screen.getByLabelText("村内での表示名")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "参加する" }));
+    expect(
+      await screen.findByText("参加時の表示名を入力してください。"),
+    ).toBeInTheDocument();
+    expect(api.postedJoins).toEqual([]);
+  });
+
+  it("shows joined waiting controls while recruiting", async () => {
+    stubFetch({
+      state: {
+        ...makeState(),
+        status: "recruiting",
+        phase: "recruiting",
+      },
+    });
+    render(<MobileVillage villageId={V_ID} user={makeAuthUser()} />);
+    expect(await screen.findByText(/参加済みです/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "ゲームを開始する" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "退出する" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("村内での表示名")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("発言を入力…")).not.toBeInTheDocument();
+  });
+
+  it("shows vote history only on the vote screen after the game ends", async () => {
+    stubFetch({ state: makeEndedState() });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByLabelText("発言を入力…")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("投票・能力"));
+    expect(screen.getByText("過去の投票履歴")).toBeInTheDocument();
+    expect(screen.getByText("終局（全公開）")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /投票をセットする/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "処刑投票の対象" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/投票締切まで/)).not.toBeInTheDocument();
+  });
+
+  it("does not navigate when a chat message is tapped", async () => {
+    stubFetch();
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    const body = screen.getByText(
+      "占い師COします。昨晩ボブさんを占って白でした。",
+    );
+    fireEvent.click(body);
+    expect(screen.queryByText(/参加者一覧（生存/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("発言を入力…")).toBeInTheDocument();
+    expect(body.closest(".mv-row")?.tagName).toBe("DIV");
+  });
+
+  it("renders long chat bodies with the full-text class", async () => {
+    const longBody = "これは長い発言です。".repeat(12);
+    stubFetch({
+      extraEvents: [
+        {
+          seq: 7 as EventSeq,
+          villageId: V_ID,
+          occurredAt: atTime(12, 12),
+          phase: "day",
+          dayNumber: 2,
+          payload: {
+            kind: "speech_public",
+            speakerId: "p_01" as PlayerId,
+            content: longBody,
+          },
+        },
+      ],
+    });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    const body = await screen.findByText(longBody);
+    expect(body.className).toContain("mv-row__sub--full-text");
+  });
+
+  it("disables voting for a dead player", async () => {
+    stubFetch({ state: makeDeadState() });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByLabelText("発言を入力…")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("投票・能力"));
+    expect(
+      screen.getByRole("button", { name: /投票をセットする/ }),
+    ).toBeDisabled();
+    expect(screen.getByText("投票は利用できません。")).toBeInTheDocument();
   });
 });
