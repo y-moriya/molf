@@ -5,7 +5,32 @@ import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
 import { VillageListPage } from "./components/VillageListPage";
 import { VillageRoomPage } from "./components/VillageRoomPage";
+import { MobileVillage } from "./mobile/MobileVillage";
 import type { AuthUser, VillageId } from "./types";
+
+function detectNarrowViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (new URLSearchParams(window.location.search).has("mobile")) return true;
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 640px)").matches
+  );
+}
+
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState<boolean>(() => detectNarrowViewport());
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const forced = new URLSearchParams(window.location.search).has("mobile");
+    const mq = window.matchMedia("(max-width: 640px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setNarrow(forced || e.matches);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
 
 function parseRouteFromLocation(): AppRoute {
   const pathname = window.location.pathname;
@@ -39,6 +64,7 @@ function routeToPath(route: AppRoute): string {
 }
 
 export function App() {
+  const isNarrow = useNarrowViewport();
   const [route, setRoute] = useState<AppRoute>(() => parseRouteFromLocation());
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -103,6 +129,23 @@ export function App() {
       navigate({ kind: "list" });
     }
   };
+
+  const showMobileVillage =
+    isNarrow && (route.kind === "village" || route.kind === "list");
+
+  if (showMobileVillage) {
+    return (
+      <MobileVillage
+        villageId={
+          route.kind === "village" ? (route.villageId as VillageId) : null
+        }
+        user={user}
+        onOpenTokens={() => navigate({ kind: "tokens" })}
+        onOpenMuse={() => navigate({ kind: "muse" })}
+        onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
+      />
+    );
+  }
 
   return (
     <div

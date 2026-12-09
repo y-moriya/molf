@@ -1,0 +1,2417 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  castVote,
+  createVillage,
+  fetchVillages,
+  postSpeech,
+  submitNightAction,
+} from "../api";
+import {
+  deriveActionGuide,
+  formatRemainingTime,
+  formatVisibleEvent,
+  NIGHT_ACTION_LABELS,
+  ROLE_LABELS,
+} from "../format";
+import { useVillageStream } from "../hooks/useVillageStream";
+import type {
+  AuthUser,
+  PlayerId,
+  SpeechChannel,
+  VillageId,
+  VillageIndexItem,
+} from "../types";
+import "./mobile.css";
+
+export type MobileScreen =
+  | "log"
+  | "participants"
+  | "vote"
+  | "memo"
+  | "menu"
+  | "lobby";
+type Transition = "slide-in" | "slide-back" | "fade" | "none";
+type LogFilter = "all" | "alive" | "monologue" | "system";
+type ParticipantFilter = "all" | "alive" | "dead" | "co";
+type SpeechKind = "public" | "monologue" | "wolf";
+type DialogKind = "rules" | "search" | "filter" | "roles" | "history" | null;
+
+interface MvMessage {
+  readonly id: string;
+  readonly kind: SpeechKind | "grave" | "system";
+  readonly speakerId: string | null;
+  readonly speakerName: string | null;
+  readonly title: string;
+  readonly body: string;
+  readonly icon: string;
+}
+interface MvParticipant {
+  readonly id: string;
+  readonly name: string;
+  readonly alive: boolean;
+  readonly sub: string;
+  readonly icon: string;
+  readonly isSelf: boolean;
+  readonly co: string | null;
+  readonly speechCount: number;
+}
+interface Memo {
+  readonly id: string;
+  readonly title: string;
+  readonly sub: string;
+  readonly icon: string;
+  readonly pinned: boolean;
+}
+interface MvSettings {
+  readonly autoDark: boolean;
+  readonly notifications: boolean;
+  readonly showMonologue: boolean;
+  readonly showSystem: boolean;
+  readonly highlightSelf: boolean;
+}
+interface DemoStore {
+  readonly sent: readonly MvMessage[];
+  readonly voteName: string | null;
+  readonly memos: readonly Memo[];
+  readonly phaseEnd: number;
+}
+
+export interface MobileVillageProps {
+  readonly villageId?: VillageId | null | undefined;
+  readonly user: AuthUser | null;
+  readonly onOpenTokens?: (() => void) | undefined;
+  readonly onOpenMuse?: (() => void) | undefined;
+  readonly onOpenVillage?: ((villageId: VillageId) => void) | undefined;
+}
+
+const DEMO_PARTICIPANTS: readonly MvParticipant[] = [
+  {
+    id: "alice",
+    name: "アリス",
+    alive: true,
+    sub: "生存・占い師CO｜発言 14",
+    icon: "person",
+    isSelf: false,
+    co: "占い師CO",
+    speechCount: 14,
+  },
+  {
+    id: "bob",
+    name: "ボブ",
+    alive: true,
+    sub: "生存・占い白（アリス）｜発言 9",
+    icon: "person",
+    isSelf: false,
+    co: null,
+    speechCount: 9,
+  },
+  {
+    id: "kaoru",
+    name: "カオル",
+    alive: true,
+    sub: "生存・霊能者CO｜発言 11",
+    icon: "person",
+    isSelf: false,
+    co: "霊能者CO",
+    speechCount: 11,
+  },
+  {
+    id: "ren",
+    name: "レン",
+    alive: true,
+    sub: "生存・村人｜発言 6",
+    icon: "face",
+    isSelf: true,
+    co: null,
+    speechCount: 6,
+  },
+  {
+    id: "mio",
+    name: "ミオ",
+    alive: true,
+    sub: "生存・未CO｜発言 5",
+    icon: "person",
+    isSelf: false,
+    co: null,
+    speechCount: 5,
+  },
+  {
+    id: "yu",
+    name: "ユウ",
+    alive: true,
+    sub: "生存・未CO｜発言 7",
+    icon: "person",
+    isSelf: false,
+    co: null,
+    speechCount: 7,
+  },
+  {
+    id: "shirou",
+    name: "シロウ",
+    alive: false,
+    sub: "死亡（2日目襲撃）｜発言 4",
+    icon: "person_off",
+    isSelf: false,
+    co: null,
+    speechCount: 4,
+  },
+  {
+    id: "ken",
+    name: "ケン",
+    alive: true,
+    sub: "生存・未CO｜発言 3",
+    icon: "person",
+    isSelf: false,
+    co: null,
+    speechCount: 3,
+  },
+  {
+    id: "saki",
+    name: "サキ",
+    alive: true,
+    sub: "生存・未CO｜発言 2",
+    icon: "person",
+    isSelf: false,
+    co: null,
+    speechCount: 2,
+  },
+];
+const DEMO_MESSAGES: readonly MvMessage[] = [
+  {
+    id: "demo-1",
+    kind: "system",
+    speakerId: null,
+    speakerName: null,
+    title: "システム｜2日目の朝",
+    body: "昨晩の犠牲者は「シロウ」でした。残り8名。",
+    icon: "campaign",
+  },
+  {
+    id: "demo-2",
+    kind: "public",
+    speakerId: "alice",
+    speakerName: "アリス",
+    title: "アリス（12:04）",
+    body: "占い師COします。昨晩ボブさんを占って白でした。",
+    icon: "person",
+  },
+  {
+    id: "demo-3",
+    kind: "public",
+    speakerId: "bob",
+    speakerName: "ボブ",
+    title: "ボブ（12:06）",
+    body: "白結果ありがとう！対抗の占い師はいますか？",
+    icon: "person",
+  },
+  {
+    id: "demo-4",
+    kind: "public",
+    speakerId: "kaoru",
+    speakerName: "カオル",
+    title: "カオル（12:08）",
+    body: "霊能者COします。まだ処刑がないので結果なしです。",
+    icon: "person",
+  },
+  {
+    id: "demo-5",
+    kind: "monologue",
+    speakerId: "ren",
+    speakerName: "レン",
+    title: "レン・独り言（12:10）",
+    body: "アリス真っぽいな。今日はグレーから吊るか。",
+    icon: "lock",
+  },
+];
+const PINNED_MEMOS: readonly Memo[] = [
+  {
+    id: "pin-1",
+    title: "占い師CO：アリス",
+    sub: "2日目：ボブ ○（白）",
+    icon: "auto_awesome",
+    pinned: true,
+  },
+  {
+    id: "pin-2",
+    title: "霊能者CO：カオル",
+    sub: "結果待ち",
+    icon: "visibility",
+    pinned: true,
+  },
+  {
+    id: "pin-3",
+    title: "要注目：ミオ",
+    sub: "発言少なめ・投票先を精査",
+    icon: "flag",
+    pinned: true,
+  },
+];
+const DEMO_VOTE_OPTIONS = ["アリス", "ボブ", "カオル", "ミオ", "ユウ"] as const;
+const SPEECH_KIND_LABEL: Readonly<Record<SpeechKind, string>> = {
+  public: "通常発言",
+  monologue: "独り言",
+  wolf: "囁き",
+};
+
+function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+function saveJson(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // storage unavailable: keep in-memory state only
+  }
+}
+function formatClock(date: Date): string {
+  const h = String(date.getHours()).padStart(2, "0");
+  const m = String(date.getMinutes()).padStart(2, "0");
+  return `${h}:${m}`;
+}
+function timeLabelFromIso(iso: string): string {
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? formatClock(d) : "";
+}
+function cleanSpeakerName(stateName: string): string {
+  return stateName.replace(/\s*\([^)]*\)\s*$/, "");
+}
+function Icon({
+  name,
+  filled,
+  small,
+}: {
+  name: string;
+  filled?: boolean;
+  small?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`msr${filled ? " msr--filled" : ""}${small ? " msr--sm" : ""}`}
+    >
+      {name}
+    </span>
+  );
+}
+
+function ChipGroup<T extends string>(props: {
+  readonly label: string;
+  readonly options: readonly { readonly value: T; readonly label: string }[];
+  readonly value: T;
+  readonly onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset className="mv-chipgroup">
+      <legend className="mv-vh">{props.label}</legend>
+      {props.options.map((opt, i) => {
+        const selected = opt.value === props.value;
+        const pos =
+          props.options.length === 1
+            ? ""
+            : i === 0
+              ? " mv-chip--first"
+              : i === props.options.length - 1
+                ? " mv-chip--last"
+                : " mv-chip--middle";
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={selected}
+            className={`mv-chip${pos}${selected ? " mv-chip--selected" : ""}`}
+            onClick={() => props.onChange(opt.value)}
+          >
+            {selected && <Icon name="check" small />}
+            {opt.label}
+          </button>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function ListRow(props: {
+  readonly icon: string;
+  readonly iconMuted?: boolean | undefined;
+  readonly iconTertiary?: boolean | undefined;
+  readonly title: string;
+  readonly sub: string;
+  readonly trailing?: "chevron" | "switch" | "none" | undefined;
+  readonly switchOn?: boolean | undefined;
+  readonly switchLabel?: string | undefined;
+  readonly selected?: boolean | undefined;
+  readonly dead?: boolean | undefined;
+  readonly onClick?: (() => void) | undefined;
+  readonly onSwitchChange?: ((on: boolean) => void) | undefined;
+}) {
+  const trailing =
+    props.trailing === "switch" ? (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={props.switchOn === true}
+        aria-label={props.switchLabel ?? props.title}
+        className={`mv-switch${props.switchOn ? " mv-switch--on" : ""}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          props.onSwitchChange?.(!(props.switchOn === true));
+        }}
+      >
+        <span className="mv-switch__knob" />
+      </button>
+    ) : props.trailing === "chevron" ? (
+      <span className="mv-row__trailing">
+        <Icon name="chevron_right" />
+      </span>
+    ) : null;
+  const body = (
+    <>
+      <span
+        className={`mv-row__icon${props.iconMuted ? " mv-row__icon--muted" : props.iconTertiary ? " mv-row__icon--tertiary" : ""}`}
+      >
+        <Icon name={props.icon} />
+      </span>
+      <span className="mv-row__text">
+        <span className="mv-row__title">{props.title}</span>
+        <span className="mv-row__sub">{props.sub}</span>
+      </span>
+      {trailing}
+    </>
+  );
+  const cls = `mv-row${props.selected ? " mv-row--selected" : ""}${props.dead ? " mv-row--dead" : ""}`;
+  if (props.onClick === undefined && props.trailing !== "switch") {
+    return <div className={cls}>{body}</div>;
+  }
+  if (props.trailing === "switch") {
+    return (
+      /* biome-ignore lint/a11y/noStaticElementInteractions: the nested switch button is the keyboard-operable control; the row click is a pointer enhancement */
+      /* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users operate the nested switch button directly */
+      <div className={cls} onClick={() => props.onClick?.()}>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={cls}
+      onClick={() => props.onClick?.()}
+      aria-pressed={props.selected === true ? true : undefined}
+    >
+      {body}
+    </button>
+  );
+}
+
+function AppBar(props: {
+  readonly title: string;
+  readonly leftIcon?: string | undefined;
+  readonly leftLabel: string;
+  readonly onLeft: () => void;
+  readonly rightIcon?: string | undefined;
+  readonly rightLabel?: string | undefined;
+  readonly onRight?: (() => void) | undefined;
+}) {
+  return (
+    <header className="mv-appbar">
+      <button
+        type="button"
+        className="mv-iconbtn"
+        aria-label={props.leftLabel}
+        onClick={props.onLeft}
+      >
+        <Icon name={props.leftIcon ?? "menu"} />
+      </button>
+      <span className="mv-appbar__title">{props.title}</span>
+      {props.rightIcon !== undefined && (
+        <button
+          type="button"
+          className="mv-iconbtn"
+          aria-label={props.rightLabel ?? props.rightIcon}
+          onClick={() => props.onRight?.()}
+        >
+          <Icon name={props.rightIcon} />
+        </button>
+      )}
+    </header>
+  );
+}
+
+const NAV_ITEMS: readonly {
+  screen: MobileScreen;
+  label: string;
+  icon: string;
+}[] = [
+  { screen: "log", label: "ログ", icon: "forum" },
+  { screen: "participants", label: "参加者", icon: "group" },
+  { screen: "vote", label: "投票・能力", icon: "how_to_vote" },
+  { screen: "memo", label: "メモ", icon: "edit_note" },
+];
+function NavBar(props: {
+  current: MobileScreen;
+  onNavigate: (s: MobileScreen) => void;
+}) {
+  return (
+    <nav className="mv-navbar" aria-label="村ナビゲーション">
+      {NAV_ITEMS.map((item) => {
+        const selected = props.current === item.screen;
+        return (
+          <button
+            key={item.screen}
+            type="button"
+            className={`mv-navitem${selected ? " mv-navitem--selected" : ""}`}
+            aria-current={selected ? "page" : undefined}
+            onClick={() => props.onNavigate(item.screen)}
+          >
+            <span className="mv-navitem__indicator">
+              <Icon name={item.icon} filled={selected} />
+            </span>
+            <span className="mv-navitem__label">{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+const SETTINGS_KEY = "molf-mobile-settings-v1";
+const DEFAULT_SETTINGS: MvSettings = {
+  autoDark: true,
+  notifications: true,
+  showMonologue: true,
+  showSystem: true,
+  highlightSelf: true,
+};
+
+export function MobileVillage(props: MobileVillageProps) {
+  const villageId = props.villageId ?? null;
+  const isDemo = villageId === null;
+  const stream = useVillageStream(
+    (villageId ?? "demo") as VillageId,
+    props.user?.userId ?? "guest",
+    !isDemo,
+  );
+  const state = isDemo ? null : stream.state;
+  const guide = useMemo(
+    () => deriveActionGuide(state, props.user !== null),
+    [state, props.user],
+  );
+
+  const demoKey = "molf-mobile-demo-v1";
+  const [demoStore, setDemoStore] = useState<DemoStore>(() => {
+    const loaded = loadJson<DemoStore | null>(demoKey, null);
+    if (loaded !== null && typeof loaded.phaseEnd === "number") return loaded;
+    return {
+      sent: [],
+      voteName: null,
+      memos: [],
+      phaseEnd: Date.now() + 522_000,
+    };
+  });
+  useEffect(() => {
+    if (!isDemo) return;
+    const t = window.setTimeout(() => {
+      saveJson(demoKey, demoStore);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [demoStore, isDemo]);
+
+  const [settings, setSettings] = useState<MvSettings>(() =>
+    loadJson<MvSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
+  );
+  const updateSettings = (patch: Partial<MvSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveJson(SETTINGS_KEY, next);
+      return next;
+    });
+  };
+
+  const [screen, setScreen] = useState<MobileScreen>("log");
+  const [transition, setTransition] = useState<Transition>("none");
+  const screenRef = useRef<MobileScreen>("log");
+  const screenStackRef = useRef<readonly MobileScreen[]>(["log"]);
+  const suppressPopRef = useRef(false);
+  const [dialog, setDialog] = useState<DialogKind>(null);
+  const [snackbar, setSnackbar] = useState<string | null>(null);
+  const snackTimer = useRef<number | null>(null);
+  const showSnackbar = (msg: string) => {
+    setSnackbar(msg);
+    if (snackTimer.current !== null) window.clearTimeout(snackTimer.current);
+    snackTimer.current = window.setTimeout(() => setSnackbar(null), 3200);
+  };
+
+  const navigate = (to: MobileScreen, mode: Transition) => {
+    if (to === screenRef.current && mode !== "slide-back") {
+      setTransition(mode);
+      return;
+    }
+    if (to !== screenRef.current) {
+      screenStackRef.current = [...screenStackRef.current, to];
+    }
+    screenRef.current = to;
+    setScreen(to);
+    setTransition(mode);
+    try {
+      window.history.pushState({ mvScreen: to }, "");
+    } catch {
+      // history unavailable in some test envs
+    }
+  };
+  const goBack = () => {
+    const stack = screenStackRef.current;
+    const target: MobileScreen =
+      stack.length > 1 ? (stack[stack.length - 2] ?? "log") : "log";
+    screenStackRef.current = stack.length > 1 ? stack.slice(0, -1) : ["log"];
+    screenRef.current = target;
+    setScreen(target);
+    setTransition("slide-back");
+    try {
+      window.history.replaceState({ mvScreen: target }, "");
+      if (window.history.length > 1) {
+        suppressPopRef.current = true;
+        window.history.back();
+      }
+    } catch {
+      // history unavailable: internal stack already moved
+    }
+  };
+  useEffect(() => {
+    const onPop = () => {
+      if (suppressPopRef.current) {
+        suppressPopRef.current = false;
+        return;
+      }
+      const s = (window.history.state as { mvScreen?: MobileScreen } | null)
+        ?.mvScreen;
+      const prevScreen = screenRef.current;
+      const target: MobileScreen = s ?? "log";
+      if (target !== prevScreen) {
+        const stack = screenStackRef.current;
+        if (stack[stack.length - 1] === prevScreen && stack.length > 1) {
+          screenStackRef.current = stack.slice(0, -1);
+        }
+        screenRef.current = target;
+        setScreen(target);
+        setTransition("slide-back");
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  useEffect(() => {
+    try {
+      window.history.replaceState({ mvScreen: "log" }, "");
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const navTo = (s: MobileScreen) => navigate(s, "fade");
+  const openMenu = () => navigate("menu", "slide-in");
+
+  // Theme: follow system while autoDark is on
+  const [systemDark, setSystemDark] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const effectiveDark = settings.autoDark ? systemDark : false;
+
+  // Clock (1s countdown)
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // Demo phase loop: reset end when expired so the demo stays playable
+  useEffect(() => {
+    if (!isDemo) return;
+    if (demoStore.phaseEnd <= nowMs) {
+      setDemoStore((prev) => ({
+        ...prev,
+        phaseEnd: Date.now() + 522_000,
+      }));
+    }
+  }, [isDemo, demoStore.phaseEnd, nowMs]);
+
+  const phaseEndsAtIso = !isDemo && state !== null ? state.phaseEndsAt : null;
+  const demoRemainingSec = Math.max(
+    0,
+    Math.ceil((demoStore.phaseEnd - nowMs) / 1000),
+  );
+  const realRemaining = formatRemainingTime(phaseEndsAtIso, nowMs);
+  const remainingSec = isDemo
+    ? demoRemainingSec
+    : phaseEndsAtIso !== null && Number.isFinite(Date.parse(phaseEndsAtIso))
+      ? Math.max(0, Math.ceil((Date.parse(phaseEndsAtIso) - nowMs) / 1000))
+      : null;
+  const remainingLabel = isDemo
+    ? `${String(Math.floor(demoRemainingSec / 60)).padStart(2, "0")}:${String(demoRemainingSec % 60).padStart(2, "0")}`
+    : realRemaining;
+  const isWarn = remainingSec !== null && remainingSec < 60;
+  const phaseStartRef = useRef<{ key: string; start: number }>({
+    key: "",
+    start: 0,
+  });
+  const progressRatio = (() => {
+    if (isDemo) return Math.min(1, demoRemainingSec / 768);
+    if (remainingSec === null || phaseEndsAtIso === null) return 0;
+    if (phaseStartRef.current.key !== phaseEndsAtIso) {
+      phaseStartRef.current = { key: phaseEndsAtIso, start: nowMs };
+    }
+    const total = Math.max(
+      1,
+      Date.parse(phaseEndsAtIso) - phaseStartRef.current.start,
+    );
+    const remainMs = Math.max(0, Date.parse(phaseEndsAtIso) - nowMs);
+    return Math.min(1, remainMs / total);
+  })();
+  const notifiedRef = useRef<string>("");
+  useEffect(() => {
+    if (!isWarn || !settings.notifications) return;
+    const key = phaseEndsAtIso ?? String(demoStore.phaseEnd);
+    if (notifiedRef.current === key) return;
+    notifiedRef.current = key;
+    try {
+      if (
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        new Notification("霧の村", { body: "締切まで1分を切りました。" });
+      }
+    } catch {
+      // notification unavailable
+    }
+  }, [isWarn, settings.notifications, phaseEndsAtIso, demoStore.phaseEnd]);
+
+  const dayNumber = state?.dayNumber ?? 2;
+  const phaseShort = isDemo
+    ? "昼"
+    : state?.phase === "night"
+      ? "夜"
+      : state?.phase === "vote"
+        ? "投票"
+        : state?.status === "recruiting"
+          ? "募集"
+          : "昼";
+  const villageTitle = isDemo
+    ? "霧の村"
+    : (state?.villageId ?? villageId ?? "村");
+  const appBarTitle =
+    screen === "log"
+      ? `${dayNumber}日目・${phaseShort}｜${villageTitle}`
+      : screen === "participants"
+        ? ""
+        : screen === "vote"
+          ? "投票・能力行使"
+          : screen === "memo"
+            ? "推理メモ"
+            : screen === "menu"
+              ? "村メニュー"
+              : "村一覧（ロビー）";
+  const phaseLabel = isDemo
+    ? "昼の議論"
+    : state?.phase === "night"
+      ? "夜の行動"
+      : state?.phase === "vote"
+        ? "投票受付中"
+        : state?.status === "recruiting"
+          ? "参加者募集中"
+          : "昼の議論";
+
+  // Messages
+  const messages: readonly MvMessage[] = useMemo(() => {
+    if (isDemo) return [...DEMO_MESSAGES, ...demoStore.sent];
+    if (state === null) return [];
+    return stream.events.map((ev) => {
+      const item = formatVisibleEvent(ev, state);
+      const time = timeLabelFromIso(ev.occurredAt);
+      if (item.category === "speech") {
+        const name = cleanSpeakerName(item.speakerName ?? "");
+        const suffix =
+          item.channel === "monologue"
+            ? "・独り言"
+            : item.channel === "wolf"
+              ? "・囁き"
+              : item.channel === "grave"
+                ? "・霊界"
+                : "";
+        return {
+          id: `seq-${item.seq}`,
+          kind: (item.channel ?? "public") as MvMessage["kind"],
+          speakerId: item.speakerId ?? null,
+          speakerName: name,
+          title: `${name}${suffix}（${time}）`,
+          body: item.body,
+          icon:
+            item.channel === "monologue" || item.channel === "wolf"
+              ? "lock"
+              : item.channel === "grave"
+                ? "history"
+                : item.speakerId !== null &&
+                    item.speakerId === state.you.playerId
+                  ? "face"
+                  : "person",
+        } satisfies MvMessage;
+      }
+      return {
+        id: `seq-${item.seq}`,
+        kind: "system",
+        speakerId: null,
+        speakerName: null,
+        title: time ? `${item.title}（${time}）` : item.title,
+        body: item.body,
+        icon: "campaign",
+      } satisfies MvMessage;
+    });
+  }, [isDemo, demoStore.sent, state, stream.events]);
+
+  const selfName = isDemo
+    ? "レン"
+    : state !== null && state.you.playerId !== null
+      ? (state.players.find((p) => p.playerId === state.you.playerId)
+          ?.displayName ?? "あなた")
+      : "あなた";
+  const selfAlive = isDemo
+    ? true
+    : state === null
+      ? false
+      : (state.you.alive ?? false);
+  const selfRoleLabel = isDemo
+    ? "村人"
+    : state?.you.role !== null && state?.you.role !== undefined
+      ? ROLE_LABELS[state.you.role]
+      : "非公開";
+
+  const participants: readonly MvParticipant[] = useMemo(() => {
+    if (isDemo) return DEMO_PARTICIPANTS;
+    if (state === null) return [];
+    const counts = new Map<string, number>();
+    const coById = new Map<string, string>();
+    for (const ev of stream.events) {
+      const p = ev.payload;
+      if (
+        p.kind === "speech_public" ||
+        p.kind === "speech_monologue" ||
+        p.kind === "speech_wolf" ||
+        p.kind === "speech_grave"
+      ) {
+        counts.set(p.speakerId, (counts.get(p.speakerId) ?? 0) + 1);
+        const m = p.content.match(
+          /(占い師|霊能者|狩人|人狼|狂人|村人)\s*CO|COします|占い師CO|霊能者CO/,
+        );
+        if (m !== null && !coById.has(p.speakerId)) {
+          coById.set(p.speakerId, `${m[1] ?? "役職"}CO`);
+        }
+      }
+    }
+    return state.players.map((pl) => {
+      const isSelf = pl.playerId === state.you.playerId;
+      const co = coById.get(pl.playerId) ?? null;
+      const count = counts.get(pl.playerId) ?? 0;
+      const roleLabel =
+        pl.role !== null
+          ? ROLE_LABELS[pl.role]
+          : (co ?? (pl.alive ? "未CO" : ""));
+      const sub = pl.alive
+        ? `生存・${isSelf && pl.role !== null ? ROLE_LABELS[pl.role] : roleLabel}｜発言 ${count}`
+        : `死亡｜発言 ${count}`;
+      return {
+        id: pl.playerId,
+        name: pl.displayName,
+        alive: pl.alive,
+        sub,
+        icon: !pl.alive ? "person_off" : isSelf ? "face" : "person",
+        isSelf,
+        co,
+        speechCount: count,
+      } satisfies MvParticipant;
+    });
+  }, [isDemo, state, stream.events]);
+
+  const aliveCount = participants.filter((p) => p.alive).length;
+  const deadCount = participants.length - aliveCount;
+  const coCount = participants.filter((p) => p.co !== null).length;
+
+  // Log / composer state
+  const [logFilter, setLogFilter] = useState<LogFilter>("all");
+  const [participantFilter, setParticipantFilter] =
+    useState<ParticipantFilter>("all");
+  const [speakerFilterId, setSpeakerFilterId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [participantSearch, setParticipantSearch] = useState("");
+  const [showParticipantSearch, setShowParticipantSearch] = useState(false);
+  const [speechKind, setSpeechKind] = useState<SpeechKind>("public");
+  const [speechText, setSpeechText] = useState("");
+  const [sending, setSending] = useState(false);
+  const speechInputId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll trigger deps only; the effect reads refs
+  useEffect(() => {
+    const el = listRef.current;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  }, [messages.length, screen]);
+
+  const filteredMessages = useMemo(() => {
+    const aliveIds = new Set(
+      participants.filter((p) => p.alive).map((p) => p.id),
+    );
+    return messages.filter((msg) => {
+      if (speakerFilterId !== null && msg.speakerId !== speakerFilterId)
+        return false;
+      if (searchQuery.trim().length > 0) {
+        const q = searchQuery.trim();
+        if (!msg.body.includes(q) && !msg.title.includes(q)) return false;
+      }
+      if (logFilter === "system") return msg.kind === "system";
+      if (logFilter === "monologue") return msg.kind === "monologue";
+      if (logFilter === "alive")
+        return (
+          msg.kind === "public" &&
+          (msg.speakerId === null || aliveIds.has(msg.speakerId))
+        );
+      if (!settings.showMonologue && msg.kind === "monologue") return false;
+      if (!settings.showSystem && msg.kind === "system") return false;
+      return true;
+    });
+  }, [
+    messages,
+    logFilter,
+    speakerFilterId,
+    searchQuery,
+    settings,
+    participants,
+  ]);
+
+  // Vote / night-action state
+  const voteOptions: readonly { id: string; name: string }[] = useMemo(() => {
+    if (isDemo) return DEMO_VOTE_OPTIONS.map((n) => ({ id: n, name: n }));
+    if (state === null) return [];
+    return state.players
+      .filter((p) => p.alive && p.playerId !== state.you.playerId)
+      .map((p) => ({ id: p.playerId, name: p.displayName }));
+  }, [isDemo, state]);
+  const [voteTargetId, setVoteTargetId] = useState<string>(
+    () => demoStore.voteName ?? "ミオ",
+  );
+  const [voteMenuOpen, setVoteMenuOpen] = useState(false);
+  const [nightTargetId, setNightTargetId] = useState<string>("");
+  const [nightMenuOpen, setNightMenuOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  useEffect(() => {
+    if (voteOptions.length === 0) return;
+    if (!voteOptions.some((o) => o.id === voteTargetId)) {
+      const fallback =
+        voteOptions.find((o) => o.name === "ミオ") ?? voteOptions[0];
+      if (fallback !== undefined) setVoteTargetId(fallback.id);
+    }
+  }, [voteOptions, voteTargetId]);
+  useEffect(() => {
+    if (voteOptions.length > 0 && nightTargetId.length === 0) {
+      setNightTargetId(voteOptions[0]?.id ?? "");
+    }
+  }, [voteOptions, nightTargetId]);
+  const nightKind = isDemo ? null : guide.nightActionKind;
+  const currentVoteName = isDemo
+    ? (demoStore.voteName ?? "ミオ")
+    : (voteOptions.find((o) => o.id === voteTargetId)?.name ?? "未選択");
+
+  // Memo state
+  const memoStoreKey = `molf-mobile-memos-${villageId ?? "demo"}`;
+  const [userMemos, setUserMemos] = useState<readonly Memo[]>(() =>
+    loadJson<readonly Memo[]>(memoStoreKey, []),
+  );
+  const pinnedMemos: readonly Memo[] = useMemo(() => {
+    if (isDemo) return PINNED_MEMOS;
+    const fromCo = participants
+      .filter((p) => p.co !== null)
+      .map((p) => ({
+        id: `co-${p.id}`,
+        title: `${p.co}：${p.name}`,
+        sub: p.sub,
+        icon: p.co?.includes("占") ? "auto_awesome" : "visibility",
+        pinned: true,
+      }));
+    const flag = participants
+      .filter((p) => p.alive && !p.isSelf && p.co === null)
+      .slice(0, 1)
+      .map((p) => ({
+        id: `flag-${p.id}`,
+        title: `要注目：${p.name}`,
+        sub: "発言少なめ・投票先を精査",
+        icon: "flag",
+        pinned: true,
+      }));
+    return [...fromCo, ...flag];
+  }, [isDemo, participants]);
+  const [memoTab, setMemoTab] = useState<"free" | "co">("free");
+  const [memoText, setMemoText] = useState("");
+  const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null);
+  const addMemo = () => {
+    const text = memoText.trim();
+    if (text.length === 0) {
+      showSnackbar("メモの内容を入力してください。");
+      return;
+    }
+    const memo: Memo = {
+      id: `memo-${Date.now()}`,
+      title: text,
+      sub: formatClock(new Date()),
+      icon: "edit_note",
+      pinned: false,
+    };
+    setUserMemos((prev) => {
+      const next = [memo, ...prev];
+      saveJson(memoStoreKey, next);
+      return next;
+    });
+    setMemoText("");
+    showSnackbar("推理メモを端末に保存しました。");
+  };
+  const deleteMemo = (id: string) => {
+    setUserMemos((prev) => {
+      const next = prev.filter((m) => m.id !== id);
+      saveJson(memoStoreKey, next);
+      return next;
+    });
+    if (selectedMemoId === id) setSelectedMemoId(null);
+    showSnackbar("メモを削除しました。");
+  };
+
+  // Lobby (real villages)
+  const [lobbyVillages, setLobbyVillages] = useState<
+    readonly VillageIndexItem[]
+  >([]);
+  const [lobbyLoading, setLobbyLoading] = useState(false);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [newVillageName, setNewVillageName] = useState("");
+  useEffect(() => {
+    if (screen !== "lobby" || isDemo) return;
+    let active = true;
+    setLobbyLoading(true);
+    fetchVillages()
+      .then((list) => {
+        if (active) setLobbyVillages(list);
+      })
+      .catch((e: unknown) => {
+        if (active)
+          setLobbyError(
+            e instanceof Error ? e.message : "村一覧の取得に失敗しました",
+          );
+      })
+      .finally(() => {
+        if (active) setLobbyLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [screen, isDemo]);
+
+  // Handlers
+  const handleSendSpeech = async () => {
+    const text = speechText.trim();
+    if (text.length === 0) {
+      showSnackbar("発言内容を入力してください。");
+      return;
+    }
+    if (text.length > 200) {
+      showSnackbar("発言は200文字までです。");
+      return;
+    }
+    if (isDemo) {
+      const kindSuffix =
+        speechKind === "monologue"
+          ? "・独り言"
+          : speechKind === "wolf"
+            ? "・囁き"
+            : "";
+      const msg: MvMessage = {
+        id: `sent-${Date.now()}`,
+        kind: speechKind,
+        speakerId: "ren",
+        speakerName: selfName,
+        title: `${selfName}${kindSuffix}（${formatClock(new Date())}）`,
+        body: text,
+        icon: speechKind === "public" ? "face" : "lock",
+      };
+      setDemoStore((prev) => ({ ...prev, sent: [...prev.sent, msg] }));
+      setSpeechText("");
+      showSnackbar(`${SPEECH_KIND_LABEL[speechKind]}を送信しました。`);
+      return;
+    }
+    if (villageId === null) return;
+    setSending(true);
+    try {
+      const channel: SpeechChannel =
+        speechKind === "public" ? (selfAlive ? "public" : "grave") : speechKind;
+      await postSpeech(villageId, channel, text);
+      setSpeechText("");
+      await stream.refreshNow();
+      showSnackbar(`${SPEECH_KIND_LABEL[speechKind]}を送信しました。`);
+    } catch (e) {
+      showSnackbar(
+        e instanceof Error ? e.message : "発言の送信に失敗しました。",
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleVote = async () => {
+    if (isDemo) {
+      setDemoStore((prev) => ({ ...prev, voteName: voteTargetId }));
+      showSnackbar(`投票をセットしました：${voteTargetId}`);
+      return;
+    }
+    if (villageId === null || voteTargetId.length === 0) return;
+    setBusyAction(true);
+    try {
+      await castVote(villageId, voteTargetId as PlayerId);
+      await stream.refreshNow();
+      showSnackbar(`投票をセットしました：${currentVoteName}`);
+    } catch (e) {
+      showSnackbar(
+        e instanceof Error ? e.message : "投票の送信に失敗しました。",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+  const handleNight = async () => {
+    if (isDemo || villageId === null || nightKind === null) return;
+    if (nightTargetId.length === 0) {
+      showSnackbar("対象プレイヤーを選択してください。");
+      return;
+    }
+    setBusyAction(true);
+    try {
+      await submitNightAction(villageId, nightKind, nightTargetId as PlayerId);
+      await stream.refreshNow();
+      const targetName =
+        voteOptions.find((o) => o.id === nightTargetId)?.name ?? "";
+      showSnackbar(
+        `${NIGHT_ACTION_LABELS[nightKind]}をセットしました：${targetName}`,
+      );
+    } catch (e) {
+      showSnackbar(
+        e instanceof Error ? e.message : "夜の行動の送信に失敗しました。",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const openSpeakerLog = (speakerId: string) => {
+    setSpeakerFilterId(speakerFilterId === speakerId ? null : speakerId);
+    navigate("log", "slide-in");
+  };
+  const handleQuoteMemo = () => {
+    const all = [...userMemos, ...pinnedMemos];
+    const selected = all.find((m) => m.id === selectedMemoId);
+    const quote =
+      memoText.trim().length > 0
+        ? memoText.trim()
+        : selected !== undefined
+          ? `${selected.title}（${selected.sub}）`
+          : userMemos[0] !== undefined
+            ? userMemos[0].title
+            : pinnedMemos.map((m) => `${m.title}：${m.sub}`).join("\n");
+    if (quote.trim().length === 0) {
+      showSnackbar("引用するメモがありません。メモを選んでください。");
+      return;
+    }
+    setSpeechText(quote.slice(0, 200));
+    setSpeakerFilterId(null);
+    navigate("log", "slide-in");
+    showSnackbar("メモを発言欄に引用しました。");
+  };
+
+  // Dialog-local search state
+  const [searchKeyword, setSearchKeyword] = useState("");
+  const [searchSpeakerId, setSearchSpeakerId] = useState<string>("");
+  const [searchDay, setSearchDay] = useState("");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDialog(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const screenClass =
+    transition === "slide-in"
+      ? "mv-screen--slide-in"
+      : transition === "slide-back"
+        ? "mv-screen--slide-back"
+        : transition === "fade"
+          ? "mv-screen--fade"
+          : "";
+
+  const renderLog = () => (
+    <>
+      <AppBar
+        title={appBarTitle}
+        leftLabel="村メニューを開く"
+        onLeft={openMenu}
+        rightIcon="group"
+        rightLabel="参加者一覧を開く"
+        onRight={() => navigate("participants", "slide-in")}
+      />
+      <div className="mv-fixed-top">
+        <div
+          className={`mv-countdown${isWarn ? " mv-countdown--warn" : ""}`}
+          role="timer"
+        >
+          {phaseLabel} 残り {remainingLabel}
+        </div>
+        <div
+          className="mv-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progressRatio * 100)}
+          aria-label="フェーズ残り時間"
+        >
+          <div
+            className={`mv-progress__fill${isWarn ? " mv-progress__fill--warn" : ""}`}
+            style={{
+              width: `${Math.max(0, Math.min(1, progressRatio)) * 100}%`,
+            }}
+          />
+        </div>
+        <ChipGroup
+          label="発言フィルター"
+          value={logFilter}
+          onChange={(v) => setLogFilter(v)}
+          options={[
+            { value: "all", label: "すべて" },
+            { value: "alive", label: "生存者" },
+            { value: "monologue", label: "独り言" },
+            { value: "system", label: "システム" },
+          ]}
+        />
+        {speakerFilterId !== null && (
+          <div className="mv-banner">
+            <span>
+              {participants.find((p) => p.id === speakerFilterId)?.name ??
+                speakerFilterId}
+              の発言抽出（{filteredMessages.length}件）
+            </span>
+            <button
+              type="button"
+              className="mv-iconbtn"
+              aria-label="発言抽出を解除"
+              style={{ width: 36, height: 36 }}
+              onClick={() => setSpeakerFilterId(null)}
+            >
+              <Icon name="close" small />
+            </button>
+          </div>
+        )}
+        {searchQuery.trim().length > 0 && (
+          <div className="mv-banner">
+            <span>
+              検索：「{searchQuery.trim()}」（{filteredMessages.length}件）
+            </span>
+            <button
+              type="button"
+              className="mv-iconbtn"
+              aria-label="検索フィルターを解除"
+              style={{ width: 36, height: 36 }}
+              onClick={() => setSearchQuery("")}
+            >
+              <Icon name="close" small />
+            </button>
+          </div>
+        )}
+        {!isDemo && stream.error !== null && (
+          <div className="mv-banner">
+            <span>{stream.error}</span>
+            <button
+              type="button"
+              className="mv-textbtn"
+              onClick={() => {
+                void stream.refreshNow();
+              }}
+            >
+              再読込
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="mv-body" ref={listRef}>
+        {!isDemo && stream.loading && messages.length === 0 ? (
+          <div className="mv-empty">
+            <Icon name="sync" />
+            <span>村のログを読み込んでいます。</span>
+          </div>
+        ) : filteredMessages.length === 0 ? (
+          <div className="mv-empty">
+            <Icon name="forum" />
+            <span>
+              表示する発言がありません。フィルターを変更してください。
+            </span>
+          </div>
+        ) : (
+          <ul className="mv-list">
+            {filteredMessages.map((msg) => (
+              <li key={msg.id}>
+                <ListRow
+                  icon={msg.icon}
+                  iconTertiary={msg.kind === "system"}
+                  iconMuted={msg.kind === "grave"}
+                  title={msg.title}
+                  sub={msg.body}
+                  onClick={
+                    msg.speakerId !== null
+                      ? () => navigate("participants", "slide-in")
+                      : undefined
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="mv-composer__kind">
+        <ChipGroup
+          label="発言種別"
+          value={speechKind}
+          onChange={(v) => setSpeechKind(v)}
+          options={[
+            { value: "public", label: "通常発言" },
+            { value: "monologue", label: "独り言" },
+            { value: "wolf", label: "囁き" },
+          ]}
+        />
+        <span className="mv-composer__count">{speechText.length}/200</span>
+      </div>
+      <div className="mv-composer">
+        <div
+          className={`mv-field${speechText.length > 0 ? " mv-field--active" : ""}`}
+        >
+          <span className="mv-field__icon">
+            <Icon name="edit" />
+          </span>
+          <label className="mv-field__label" htmlFor={speechInputId}>
+            発言を入力…
+          </label>
+          <input
+            id={speechInputId}
+            className="mv-field__input"
+            type="text"
+            value={speechText}
+            maxLength={200}
+            autoComplete="off"
+            onChange={(e) => setSpeechText(e.target.value)}
+            onKeyDown={(e) => {
+              const ne = e.nativeEvent as KeyboardEvent;
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !ne.isComposing &&
+                (ne as unknown as { keyCode?: number }).keyCode !== 229
+              ) {
+                e.preventDefault();
+                void handleSendSpeech();
+              }
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          className="mv-iconbtn mv-iconbtn--filled"
+          aria-label="発言を送信"
+          disabled={sending}
+          onClick={() => {
+            void handleSendSpeech();
+          }}
+        >
+          <Icon name="send" filled />
+        </button>
+      </div>
+      <NavBar current="log" onNavigate={navTo} />
+    </>
+  );
+
+  const filteredParticipants = participants.filter((p) => {
+    if (
+      participantSearch.trim().length > 0 &&
+      !p.name.includes(participantSearch.trim())
+    )
+      return false;
+    if (participantFilter === "alive") return p.alive;
+    if (participantFilter === "dead") return !p.alive;
+    if (participantFilter === "co") return p.co !== null;
+    return true;
+  });
+
+  const renderParticipants = () => (
+    <>
+      <AppBar
+        title={`参加者一覧（生存 ${aliveCount}/${participants.length}）`}
+        leftLabel="村メニューを開く"
+        onLeft={openMenu}
+        rightIcon="search"
+        rightLabel="参加者を検索"
+        onRight={() => setShowParticipantSearch((v) => !v)}
+      />
+      <div className="mv-fixed-top">
+        <ChipGroup
+          label="参加者フィルター"
+          value={participantFilter}
+          onChange={(v) => setParticipantFilter(v)}
+          options={[
+            { value: "all", label: `全員 ${participants.length}` },
+            { value: "alive", label: `生存 ${aliveCount}` },
+            { value: "dead", label: `死亡 ${deadCount}` },
+            { value: "co", label: `COあり ${coCount}` },
+          ]}
+        />
+        {showParticipantSearch && (
+          <div className="mv-searchbar">
+            <div className="mv-field mv-field--no-float">
+              <span className="mv-field__icon">
+                <Icon name="search" />
+              </span>
+              <input
+                className="mv-field__input"
+                type="text"
+                value={participantSearch}
+                placeholder="名前で検索…"
+                aria-label="参加者名で検索"
+                onChange={(e) => setParticipantSearch(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="mv-body">
+        {!isDemo && participants.length === 0 ? (
+          <div className="mv-empty">
+            <Icon name="group" />
+            <span>参加者情報を読み込んでいます。</span>
+          </div>
+        ) : filteredParticipants.length === 0 ? (
+          <div className="mv-empty">
+            <Icon name="person_search" />
+            <span>該当する参加者がいません。</span>
+          </div>
+        ) : (
+          <ul className="mv-list">
+            {filteredParticipants.map((p) => (
+              <li key={p.id}>
+                <ListRow
+                  icon={p.icon}
+                  iconMuted={!p.alive}
+                  dead={!p.alive}
+                  title={p.isSelf ? `${p.name}（あなた）` : p.name}
+                  sub={p.sub}
+                  trailing={!p.isSelf && p.alive ? "chevron" : "none"}
+                  onClick={() => openSpeakerLog(p.id)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <NavBar current="participants" onNavigate={navTo} />
+    </>
+  );
+
+  const renderDropdown = (cfg: {
+    readonly label: string;
+    readonly icon: string;
+    readonly valueName: string;
+    readonly options: readonly { id: string; name: string }[];
+    readonly open: boolean;
+    readonly onToggle: () => void;
+    readonly onSelect: (id: string) => void;
+    readonly helper: string;
+  }) => (
+    <div>
+      <div className="mv-dropdown">
+        <button
+          type="button"
+          className="mv-field"
+          aria-haspopup="listbox"
+          aria-expanded={cfg.open}
+          aria-label={cfg.label}
+          onClick={cfg.onToggle}
+        >
+          <span className="mv-field__icon">
+            <Icon name={cfg.icon} />
+          </span>
+          <span className="mv-dropdown__value">{cfg.valueName}</span>
+          <span className="mv-field__icon">
+            <Icon name={cfg.open ? "arrow_drop_up" : "arrow_drop_down"} />
+          </span>
+        </button>
+        <span
+          className="mv-field__label"
+          style={{ left: 44, top: 0 }}
+          aria-hidden="true"
+        >
+          {cfg.label}
+        </span>
+        {cfg.open && (
+          <div className="mv-menu" role="listbox" aria-label={cfg.label}>
+            {cfg.options.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="option"
+                aria-selected={o.name === cfg.valueName}
+                className={`mv-menu__item${o.name === cfg.valueName ? " mv-menu__item--selected" : ""}`}
+                onClick={() => cfg.onSelect(o.id)}
+              >
+                {o.name === cfg.valueName ? (
+                  <Icon name="check" small />
+                ) : (
+                  <span style={{ width: 18 }} />
+                )}
+                {o.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="mv-helper" style={{ paddingLeft: 44 }}>
+        {cfg.helper}
+      </p>
+    </div>
+  );
+
+  const renderVote = () => {
+    const isNight = nightKind !== null;
+    const nightTargetName =
+      voteOptions.find((o) => o.id === nightTargetId)?.name ?? "未選択";
+    return (
+      <>
+        <AppBar
+          title={appBarTitle}
+          leftLabel="村メニューを開く"
+          onLeft={openMenu}
+        />
+        <div className="mv-body">
+          <div className="mv-card mv-card--secondary">
+            <div
+              className={`mv-card__head${isWarn ? " mv-card__head--warn" : ""}`}
+            >
+              {isNight
+                ? `夜の行動締切まで ${remainingLabel}（${dayNumber}日目・夜）`
+                : `投票締切まで ${remainingLabel}（${dayNumber}日目・${phaseShort}）`}
+            </div>
+            <div className="mv-card__body">
+              {isNight
+                ? `あなたの役職：${selfRoleLabel}${selfAlive ? "（生存中）" : ""}。締切までに${NIGHT_ACTION_LABELS[nightKind]}先をセットしてください。`
+                : `あなたの役職：${selfRoleLabel}${selfAlive ? "（生存中）" : ""}。締切までに処刑投票先をセットしてください。`}
+            </div>
+          </div>
+          <div style={{ height: 12 }} />
+          <div
+            className="mv-progress"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progressRatio * 100)}
+            aria-label="締切までの残り時間"
+          >
+            <div
+              className={`mv-progress__fill${isWarn ? " mv-progress__fill--warn" : ""}`}
+              style={{
+                width: `${Math.max(0, Math.min(1, progressRatio)) * 100}%`,
+              }}
+            />
+          </div>
+          {isNight ? (
+            <>
+              {renderDropdown({
+                label: `${NIGHT_ACTION_LABELS[nightKind]}先`,
+                icon:
+                  nightKind === "fortune"
+                    ? "auto_awesome"
+                    : nightKind === "guard"
+                      ? "shield"
+                      : "how_to_vote",
+                valueName: nightTargetName,
+                options: voteOptions,
+                open: nightMenuOpen,
+                onToggle: () => setNightMenuOpen((v) => !v),
+                onSelect: (id) => {
+                  setNightTargetId(id);
+                  setNightMenuOpen(false);
+                },
+                helper: "更新時刻まで何度でも変更できます",
+              })}
+              <div className="mv-btn-row" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="mv-btn mv-btn--wide"
+                  disabled={busyAction}
+                  onClick={() => {
+                    void handleNight();
+                  }}
+                >
+                  <Icon name="check_circle" filled small />
+                  {NIGHT_ACTION_LABELS[nightKind]}をセットする
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {renderDropdown({
+                label: "処刑投票の対象",
+                icon: "how_to_vote",
+                valueName: isDemo ? voteTargetId : currentVoteName,
+                options: voteOptions,
+                open: voteMenuOpen,
+                onToggle: () => setVoteMenuOpen((v) => !v),
+                onSelect: (id) => {
+                  setVoteTargetId(id);
+                  setVoteMenuOpen(false);
+                },
+                helper: "更新時刻まで何度でも変更できます",
+              })}
+              <div className="mv-btn-row" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="mv-btn mv-btn--wide"
+                  disabled={busyAction}
+                  onClick={() => {
+                    void handleVote();
+                  }}
+                >
+                  <Icon name="check_circle" filled small />
+                  投票をセットする
+                </button>
+              </div>
+              {currentVoteName !== "未選択" && (
+                <p
+                  className="mv-helper"
+                  style={{ textAlign: "center", paddingLeft: 16 }}
+                >
+                  現在の投票先：{isDemo ? voteTargetId : currentVoteName}
+                </p>
+              )}
+            </>
+          )}
+          <div className="mv-divider" />
+          <ul className="mv-list">
+            <li>
+              <ListRow
+                icon="history"
+                title="過去の投票履歴"
+                sub={
+                  isDemo
+                    ? `1日目の処刑投票はありません${demoStore.voteName !== null ? `｜今回：${demoStore.voteName}` : ""}`
+                    : state !== null && state.dailyHistory.length > 0
+                      ? state.dailyHistory
+                          .map(
+                            (h) =>
+                              `${h.dayNumber}日目：${h.executedPlayerId !== null ? (participants.find((p) => p.id === h.executedPlayerId)?.name ?? "処刑") : "処刑なし"}`,
+                          )
+                          .join("｜")
+                      : "投票履歴はありません"
+                }
+                onClick={() => setDialog("history")}
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="menu_book"
+                title="役職の能力と勝利条件"
+                sub="村人陣営：すべての人狼を処刑すると勝利"
+                trailing="chevron"
+                onClick={() => setDialog("roles")}
+              />
+            </li>
+          </ul>
+        </div>
+        <NavBar current="vote" onNavigate={navTo} />
+      </>
+    );
+  };
+
+  const renderMemo = () => {
+    const abilityMemos: readonly Memo[] =
+      !isDemo && state !== null
+        ? state.privateAbilityHistory.map((h, i) => ({
+            id: `ability-${i}`,
+            title: `${h.kind === "medium" ? "霊能結果" : NIGHT_ACTION_LABELS[h.kind]}：${participants.find((p) => p.id === h.targetPlayerId)?.name ?? h.targetPlayerId}`,
+            sub:
+              h.result !== undefined
+                ? `${h.dayNumber}日目：${h.result === "werewolf" ? "●（黒）" : "○（白）"}`
+                : `${h.dayNumber}日目`,
+            icon: h.kind === "guard" ? "shield" : "auto_awesome",
+            pinned: true,
+          }))
+        : [];
+    const visibleMemos: readonly Memo[] =
+      memoTab === "free"
+        ? [...userMemos, ...pinnedMemos]
+        : [
+            ...pinnedMemos,
+            ...abilityMemos.filter(
+              (a) => !pinnedMemos.some((p) => p.id === a.id),
+            ),
+          ];
+    return (
+      <>
+        <AppBar
+          title="推理メモ"
+          leftLabel="村メニューを開く"
+          onLeft={openMenu}
+        />
+        <div className="mv-tabs" role="tablist" aria-label="メモの種類">
+          {(
+            [
+              { value: "free", label: "フリーメモ" },
+              { value: "co", label: "CO・結果整理" },
+            ] as const
+          ).map((t) => {
+            const selected = memoTab === t.value;
+            return (
+              <button
+                key={t.value}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`mv-tab${selected ? " mv-tab--selected" : ""}`}
+                onClick={() => setMemoTab(t.value)}
+              >
+                {t.label}
+                {selected && <span className="mv-tab__indicator" />}
+              </button>
+            );
+          })}
+        </div>
+        <div className="mv-body">
+          <div
+            style={{
+              padding: "12px 16px 0",
+              display: "flex",
+              gap: 8,
+              alignItems: "flex-start",
+            }}
+          >
+            <div
+              className={`mv-field${memoText.length > 0 ? " mv-field--active" : ""}`}
+              style={{ flex: 1 }}
+            >
+              <span className="mv-field__icon">
+                <Icon name="edit_note" />
+              </span>
+              <label className="mv-field__label" htmlFor="mv-memo-input">
+                推理メモを記録…
+              </label>
+              <input
+                id="mv-memo-input"
+                className="mv-field__input"
+                type="text"
+                value={memoText}
+                autoComplete="off"
+                onChange={(e) => setMemoText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addMemo();
+                  }
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="mv-iconbtn mv-iconbtn--filled"
+              aria-label="メモを保存"
+              onClick={addMemo}
+            >
+              <Icon name="add" filled />
+            </button>
+          </div>
+          <p className="mv-helper">端末に自動保存（他の参加者には非公開）</p>
+          {visibleMemos.length === 0 ? (
+            <div className="mv-empty">
+              <Icon name="edit_note" />
+              <span>
+                {memoTab === "free"
+                  ? "メモはまだありません。上の欄から推理メモを記録できます。"
+                  : "CO・結果はまだありません。発言ログのCOから整理できます。"}
+              </span>
+            </div>
+          ) : (
+            <ul className="mv-list">
+              {visibleMemos.map((m) => (
+                <li key={m.id} style={{ position: "relative" }}>
+                  <ListRow
+                    icon={m.icon}
+                    title={m.title}
+                    sub={m.sub}
+                    selected={selectedMemoId === m.id}
+                    onClick={() =>
+                      setSelectedMemoId(selectedMemoId === m.id ? null : m.id)
+                    }
+                  />
+                  {!m.pinned && (
+                    <button
+                      type="button"
+                      className="mv-iconbtn"
+                      aria-label={`メモ「${m.title}」を削除`}
+                      style={{
+                        position: "absolute",
+                        right: 8,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        width: 40,
+                        height: 40,
+                      }}
+                      onClick={() => deleteMemo(m.id)}
+                    >
+                      <Icon name="delete" small />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mv-helper" style={{ paddingBottom: 16 }}>
+            メモをタップして選択し、「発言に引用」でチャット発言欄へ貼り付けられます。
+          </p>
+        </div>
+        <div className="mv-fab-zone">
+          <button type="button" className="mv-fab" onClick={handleQuoteMemo}>
+            <Icon name="content_paste" filled />
+            発言に引用
+          </button>
+        </div>
+        <NavBar current="memo" onNavigate={navTo} />
+      </>
+    );
+  };
+
+  const toggleNotifications = (on: boolean) => {
+    updateSettings({ notifications: on });
+    if (on) {
+      try {
+        if (
+          typeof Notification !== "undefined" &&
+          Notification.permission === "default"
+        ) {
+          void Notification.requestPermission();
+        }
+      } catch {
+        // permission request unavailable
+      }
+      showSnackbar(
+        "更新通知を受け取ります。締切5分前と日付更新でお知らせします。",
+      );
+    } else {
+      showSnackbar("更新通知をオフにしました。");
+    }
+  };
+
+  const renderMenu = () => (
+    <>
+      <AppBar
+        title="村メニュー"
+        leftIcon="arrow_back"
+        leftLabel="前の画面に戻る"
+        onLeft={goBack}
+      />
+      <div className="mv-body">
+        <div className="mv-card mv-card--primary">
+          <div className="mv-card__head">
+            {isDemo
+              ? "霧の村（No.1042）"
+              : `${villageTitle}（${villageId ?? ""}）`}
+          </div>
+          <div className="mv-card__body">
+            {isDemo
+              ? "9人村・標準配役（狼2 占1 霊1 狩1 狂1 村3）｜更新 23:00"
+              : `${participants.length}人村｜${dayNumber}日目・${phaseShort}`}
+          </div>
+        </div>
+        <ul className="mv-list" style={{ marginTop: 8 }}>
+          <li>
+            <ListRow
+              icon="gavel"
+              title="村のルール・役職構成"
+              sub="レギュレーション、禁止事項、役職一覧"
+              trailing="chevron"
+              onClick={() => setDialog("rules")}
+            />
+          </li>
+          <li>
+            <ListRow
+              icon="search"
+              title="ログ検索・日付ジャンプ"
+              sub="キーワード・発言者・日数で過去ログを検索"
+              trailing="chevron"
+              onClick={() => setDialog("search")}
+            />
+          </li>
+          <li>
+            <ListRow
+              icon="filter_alt"
+              title="発言フィルター・アンカー設定"
+              sub="特定の参加者や独り言の表示ルールを設定"
+              trailing="chevron"
+              onClick={() => setDialog("filter")}
+            />
+          </li>
+          <li>
+            <ListRow
+              icon="dark_mode"
+              title="ダークモード"
+              sub="夜間の長時間プレイ向け配色"
+              trailing="switch"
+              switchOn={settings.autoDark}
+              switchLabel="ダークモード（システム設定に従う）"
+              onSwitchChange={(on) => {
+                updateSettings({ autoDark: on });
+                showSnackbar(
+                  on
+                    ? "ダークモードをオンにしました。端末のシステム設定に従って切り替えます。"
+                    : "ダークモードをオフにしました。ライトモードで表示します。",
+                );
+              }}
+              onClick={() => {
+                const next = !settings.autoDark;
+                updateSettings({ autoDark: next });
+                showSnackbar(
+                  next
+                    ? "ダークモードをオンにしました。端末のシステム設定に従って切り替えます。"
+                    : "ダークモードをオフにしました。ライトモードで表示します。",
+                );
+              }}
+            />
+          </li>
+          <li>
+            <ListRow
+              icon="notifications"
+              title="更新通知を受け取る"
+              sub="日付更新・締切5分前にプッシュ通知"
+              trailing="switch"
+              switchOn={settings.notifications}
+              switchLabel="更新通知を受け取る"
+              onSwitchChange={toggleNotifications}
+              onClick={() => toggleNotifications(!settings.notifications)}
+            />
+          </li>
+          <li>
+            <ListRow
+              icon="logout"
+              title="ロビーへ戻る"
+              sub="村一覧画面へ移動する"
+              onClick={() => navigate("lobby", "slide-in")}
+            />
+          </li>
+        </ul>
+      </div>
+    </>
+  );
+
+  const renderLobby = () => (
+    <>
+      <AppBar
+        title="村一覧（ロビー）"
+        leftIcon="arrow_back"
+        leftLabel="村に戻る"
+        onLeft={goBack}
+      />
+      <div className="mv-body">
+        {isDemo ? (
+          <>
+            <ul className="mv-list" style={{ marginTop: 12 }}>
+              <li>
+                <ListRow
+                  icon="campaign"
+                  iconTertiary
+                  title="霧の村（No.1042）"
+                  sub="9人村・2日目昼の議論中｜生存 8/9"
+                  trailing="chevron"
+                  onClick={() => navigate("log", "slide-back")}
+                />
+              </li>
+            </ul>
+            <p className="mv-helper">
+              デモ村で遊んでいます。実際の村で遊ぶにはログインして村一覧から入室してください。
+            </p>
+            <ul className="mv-list">
+              {props.onOpenTokens !== undefined && (
+                <li>
+                  <ListRow
+                    icon="key"
+                    title="APIトークン管理"
+                    sub="AIエージェント用のトークンを管理する"
+                    trailing="chevron"
+                    onClick={() => props.onOpenTokens?.()}
+                  />
+                </li>
+              )}
+              {props.onOpenMuse !== undefined && (
+                <li>
+                  <ListRow
+                    icon="smart_toy"
+                    title="Museかんたん導入"
+                    sub="AIを村に参加させる手順を確認する"
+                    trailing="chevron"
+                    onClick={() => props.onOpenMuse?.()}
+                  />
+                </li>
+              )}
+            </ul>
+          </>
+        ) : (
+          <>
+            {props.user !== null && (
+              <div style={{ padding: "12px 16px 0", display: "flex", gap: 8 }}>
+                <div
+                  className="mv-field mv-field--no-float"
+                  style={{ flex: 1 }}
+                >
+                  <span className="mv-field__icon">
+                    <Icon name="add_home" />
+                  </span>
+                  <input
+                    className="mv-field__input"
+                    type="text"
+                    value={newVillageName}
+                    placeholder="新しい村の名前…"
+                    aria-label="新しい村の名前"
+                    onChange={(e) => setNewVillageName(e.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="mv-btn"
+                  style={{ height: 56 }}
+                  disabled={busyAction || newVillageName.trim().length === 0}
+                  onClick={async () => {
+                    setBusyAction(true);
+                    try {
+                      const created = await createVillage({
+                        name: newVillageName.trim(),
+                        roleComposition: {
+                          villager: 3,
+                          werewolf: 2,
+                          madman: 1,
+                          seer: 1,
+                          medium: 1,
+                          bodyguard: 1,
+                        },
+                      });
+                      props.onOpenVillage?.(created.villageId);
+                    } catch (e) {
+                      showSnackbar(
+                        e instanceof Error
+                          ? e.message
+                          : "村の作成に失敗しました。",
+                      );
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                >
+                  作成
+                </button>
+              </div>
+            )}
+            {lobbyLoading ? (
+              <div className="mv-empty">
+                <Icon name="sync" />
+                <span>村一覧を読み込んでいます。</span>
+              </div>
+            ) : lobbyError !== null ? (
+              <div className="mv-empty">
+                <Icon name="error" />
+                <span>{lobbyError}</span>
+              </div>
+            ) : lobbyVillages.length === 0 ? (
+              <div className="mv-empty">
+                <Icon name="campaign" />
+                <span>
+                  村がまだありません。上の欄から新しい村を作成できます。
+                </span>
+              </div>
+            ) : (
+              <ul className="mv-list" style={{ marginTop: 12 }}>
+                {lobbyVillages.map((v) => (
+                  <li key={v.id}>
+                    <ListRow
+                      icon="campaign"
+                      iconTertiary
+                      title={v.title}
+                      sub={`${v.status}｜${v.playerCount}/${v.maxPlayers} 人`}
+                      trailing="chevron"
+                      onClick={() => props.onOpenVillage?.(v.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(props.onOpenTokens !== undefined ||
+              props.onOpenMuse !== undefined) && (
+              <ul className="mv-list">
+                {props.onOpenTokens !== undefined && (
+                  <li>
+                    <ListRow
+                      icon="key"
+                      title="APIトークン管理"
+                      sub="AIエージェント用のトークンを管理する"
+                      trailing="chevron"
+                      onClick={() => props.onOpenTokens?.()}
+                    />
+                  </li>
+                )}
+                {props.onOpenMuse !== undefined && (
+                  <li>
+                    <ListRow
+                      icon="smart_toy"
+                      title="Museかんたん導入"
+                      sub="AIを村に参加させる手順を確認する"
+                      trailing="chevron"
+                      onClick={() => props.onOpenMuse?.()}
+                    />
+                  </li>
+                )}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+
+  const renderDialog = () => {
+    if (dialog === null) return null;
+    const close = () => setDialog(null);
+    const shell = (title: string, body: React.ReactNode) => (
+      <div className="mv-dialog-overlay">
+        <button
+          type="button"
+          className="mv-dialog-backdrop"
+          aria-label="ダイアログを閉じる"
+          onClick={close}
+        />
+        <div
+          className="mv-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+        >
+          <h2 className="mv-dialog__title">{title}</h2>
+          {body}
+          <div className="mv-dialog__actions">
+            <button type="button" className="mv-textbtn" onClick={close}>
+              閉じる
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+    if (dialog === "rules") {
+      return shell(
+        "村のルール・役職構成",
+        <div className="mv-dialog__body">
+          <p>9人村・標準配役（狼2 占1 霊1 狩1 狂1 村3）</p>
+          <p>
+            昼は議論して処刑投票先をセットします。夜は占い・護衛・襲撃などの能力を行使します。
+          </p>
+          <p>
+            発言は1件200文字までです。独り言と囁きは他の参加者に公開されません。
+          </p>
+          <p style={{ marginTop: 12 }}>
+            村人：すべての人狼を処刑すると勝利。人狼：村人と人狼が同数になると勝利。狂人：人狼陣営として勝利を目指します。
+          </p>
+        </div>,
+      );
+    }
+    if (dialog === "roles") {
+      return shell(
+        "役職の能力と勝利条件",
+        <div className="mv-dialog__body">
+          <ul className="mv-list" style={{ padding: 0 }}>
+            <li>
+              <ListRow
+                icon="group"
+                title="村人"
+                sub="能力なし｜村人陣営：すべての人狼を処刑すると勝利"
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="pets"
+                title="人狼"
+                sub="夜に襲撃先を選ぶ（1日目はダミー襲撃）｜人狼陣営：同数で勝利"
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="auto_awesome"
+                title="占い師"
+                sub="夜に1人の正体を占う"
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="visibility"
+                title="霊能者"
+                sub="処刑された人の正体を知る"
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="shield"
+                title="狩人"
+                sub="夜に1人を襲撃から守る（2日目以降）"
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="theater_comedy"
+                title="狂人"
+                sub="人狼陣営として惑わす"
+              />
+            </li>
+          </ul>
+          <p style={{ marginTop: 12 }}>
+            あなたの役職：{selfRoleLabel}
+            {selfAlive ? "（生存中）" : ""}
+          </p>
+        </div>,
+      );
+    }
+    if (dialog === "history") {
+      return shell(
+        "過去の投票履歴",
+        <div className="mv-dialog__body">
+          {isDemo ? (
+            <p>
+              1日目の処刑投票はありません。
+              {demoStore.voteName !== null
+                ? `今回セットした投票先：${demoStore.voteName}`
+                : "まだ投票をセットしていません。"}
+            </p>
+          ) : state !== null && state.dailyHistory.length > 0 ? (
+            state.dailyHistory.map((h) => (
+              <p key={h.dayNumber}>
+                {h.dayNumber}日目：処刑{" "}
+                {h.executedPlayerId !== null
+                  ? (participants.find((p) => p.id === h.executedPlayerId)
+                      ?.name ?? h.executedPlayerId)
+                  : "なし"}
+                {h.victimPlayerIds.length > 0
+                  ? `｜夜の犠牲者 ${h.victimPlayerIds.map((id) => participants.find((p) => p.id === id)?.name ?? id).join("・")}`
+                  : ""}
+              </p>
+            ))
+          ) : (
+            <p>投票履歴はありません。</p>
+          )}
+        </div>,
+      );
+    }
+    if (dialog === "filter") {
+      return shell(
+        "発言フィルター・アンカー設定",
+        <div>
+          <ul className="mv-list" style={{ padding: 0 }}>
+            <li>
+              <ListRow
+                icon="lock"
+                title="独り言を表示"
+                sub="自分の独り言ログに表示する"
+                trailing="switch"
+                switchOn={settings.showMonologue}
+                switchLabel="独り言を表示"
+                onSwitchChange={(on) => updateSettings({ showMonologue: on })}
+                onClick={() =>
+                  updateSettings({ showMonologue: !settings.showMonologue })
+                }
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="campaign"
+                title="システムを表示"
+                sub="日付更新などのシステムメッセージを表示する"
+                trailing="switch"
+                switchOn={settings.showSystem}
+                switchLabel="システムを表示"
+                onSwitchChange={(on) => updateSettings({ showSystem: on })}
+                onClick={() =>
+                  updateSettings({ showSystem: !settings.showSystem })
+                }
+              />
+            </li>
+            <li>
+              <ListRow
+                icon="person"
+                title="自分の発言を目立たせる"
+                sub="自分の発言アイコンを強調する"
+                trailing="switch"
+                switchOn={settings.highlightSelf}
+                switchLabel="自分の発言を目立たせる"
+                onSwitchChange={(on) => updateSettings({ highlightSelf: on })}
+                onClick={() =>
+                  updateSettings({ highlightSelf: !settings.highlightSelf })
+                }
+              />
+            </li>
+          </ul>
+        </div>,
+      );
+    }
+    // search
+    const matchCount = messages.filter((m) => {
+      if (
+        searchKeyword.trim().length > 0 &&
+        !m.body.includes(searchKeyword.trim()) &&
+        !m.title.includes(searchKeyword.trim())
+      )
+        return false;
+      if (searchSpeakerId.length > 0 && m.speakerId !== searchSpeakerId)
+        return false;
+      return true;
+    }).length;
+    return shell(
+      "ログ検索・日付ジャンプ",
+      <div>
+        <div className="mv-field mv-field--no-float" style={{ marginTop: 4 }}>
+          <span className="mv-field__icon">
+            <Icon name="search" />
+          </span>
+          <input
+            className="mv-field__input"
+            type="text"
+            value={searchKeyword}
+            placeholder="キーワード…"
+            aria-label="ログ検索キーワード"
+            onChange={(e) => setSearchKeyword(e.target.value)}
+          />
+        </div>
+        <div className="mv-field mv-field--no-float" style={{ marginTop: 12 }}>
+          <span className="mv-field__icon">
+            <Icon name="person" />
+          </span>
+          <select
+            aria-label="発言者で絞込"
+            value={searchSpeakerId}
+            onChange={(e) => setSearchSpeakerId(e.target.value)}
+            style={{
+              flex: 1,
+              border: 0,
+              outline: "none",
+              background: "transparent",
+              color: "var(--mv-on-surface)",
+              font: "inherit",
+              fontSize: 16,
+            }}
+          >
+            <option value="">すべての発言者</option>
+            {participants.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="mv-field mv-field--no-float" style={{ marginTop: 12 }}>
+          <span className="mv-field__icon">
+            <Icon name="calendar_month" />
+          </span>
+          <input
+            className="mv-field__input"
+            type="number"
+            min={1}
+            value={searchDay}
+            placeholder="日数（例：2）"
+            aria-label="日付でジャンプ"
+            onChange={(e) => setSearchDay(e.target.value)}
+          />
+        </div>
+        <p className="mv-dialog__body" style={{ marginTop: 12 }}>
+          一致する発言 {matchCount}件
+          {searchDay.trim().length > 0
+            ? `｜${searchDay}日目のログへジャンプします`
+            : ""}
+        </p>
+        <div className="mv-dialog__actions" style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="mv-btn"
+            style={{ height: 48 }}
+            onClick={() => {
+              setSearchQuery(searchKeyword.trim());
+              setSpeakerFilterId(
+                searchSpeakerId.length > 0 ? searchSpeakerId : null,
+              );
+              setDialog(null);
+              navigate("log", "fade");
+            }}
+          >
+            ログを開く
+          </button>
+        </div>
+      </div>,
+    );
+  };
+
+  return (
+    <div
+      className="mv-root"
+      data-theme={effectiveDark ? "dark" : "light"}
+      data-screen={screen}
+    >
+      <div
+        key={screen}
+        className={screenClass}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          flex: 1,
+          minHeight: 0,
+        }}
+      >
+        {screen === "log" && renderLog()}
+        {screen === "participants" && renderParticipants()}
+        {screen === "vote" && renderVote()}
+        {screen === "memo" && renderMemo()}
+        {screen === "menu" && renderMenu()}
+        {screen === "lobby" && renderLobby()}
+      </div>
+      {renderDialog()}
+      {snackbar !== null && (
+        <div className="mv-snackbar" role="status" aria-live="polite">
+          <span>{snackbar}</span>
+          <button
+            type="button"
+            className="mv-iconbtn"
+            aria-label="通知を閉じる"
+            style={{ width: 32, height: 32, color: "inherit" }}
+            onClick={() => setSnackbar(null)}
+          >
+            <Icon name="close" small />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

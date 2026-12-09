@@ -43,6 +43,7 @@ function mergeEventsBySeq(
 export function useVillageStream(
   villageId: VillageId,
   authIdentityKey: string,
+  enabled = true,
 ): UseVillageStreamResult {
   const [state, setState] = useState<TrustedSystemState | null>(null);
   const [events, setEvents] = useState<readonly VisibleEvent[]>([]);
@@ -96,7 +97,7 @@ export function useVillageStream(
   }, [villageId]);
 
   useEffect(() => {
-    if (authIdentityKey.length === 0) {
+    if (!enabled || authIdentityKey.length === 0) {
       return;
     }
     let disposed = false;
@@ -231,7 +232,7 @@ export function useVillageStream(
         socket.close();
       }
     };
-  }, [villageId, authIdentityKey, refreshNow]);
+  }, [villageId, authIdentityKey, refreshNow, enabled]);
 
   return {
     state,
