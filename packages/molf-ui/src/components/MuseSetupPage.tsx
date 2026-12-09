@@ -21,8 +21,8 @@ const COPY_FEEDBACK_MS = 2500;
 export function MuseSetupPage(props: MuseSetupPageProps) {
   const { user } = props;
 
-  const [presetId, setPresetId] = useState<MusePersonaPresetId>("vanilla");
-  const [agentDisplayName, setAgentDisplayName] = useState("VanillaAI");
+  const [presetId, setPresetId] = useState<MusePersonaPresetId>("chat");
+  const [agentDisplayName, setAgentDisplayName] = useState("マイ人狼AI");
   const [nameEditedManually, setNameEditedManually] = useState(false);
 
   const [deviceCode, setDeviceCode] = useState("");

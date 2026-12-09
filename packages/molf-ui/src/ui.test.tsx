@@ -1043,15 +1043,17 @@ describe("UI improvements from playtest feedback", () => {
       ).toBeInTheDocument();
     });
 
-    const vanillaRadio = screen.getByRole("radio", { name: /Vanilla/ });
-    expect(vanillaRadio).toBeChecked();
+    const chatRadio = screen.getByRole("radio", {
+      name: /オリジナル人格を作る/,
+    });
+    expect(chatRadio).toBeChecked();
     expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
-      "VanillaAI",
+      "マイ人狼AI",
     );
     const villageSelect = screen.getByLabelText("参加させたい村（募集中）");
     expect(villageSelect).toHaveValue("");
     const promptEl = document.querySelector(".muse-prompt-pre code");
-    expect(promptEl).toHaveTextContent("vanilla-standard-01");
+    expect(promptEl).toHaveTextContent("build_persona");
     expect(promptEl).toHaveTextContent("list_villages");
 
     const gimletRadio = screen.getByRole("radio", { name: /牛男爵/ });
