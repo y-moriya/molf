@@ -48,7 +48,7 @@ type Transition = "slide-in" | "slide-back" | "fade" | "none";
 type LogFilter = "all" | "alive" | "monologue" | "system";
 type ParticipantFilter = "all" | "alive" | "dead" | "co";
 type SpeechKind = "public" | "monologue" | "wolf";
-type DialogKind = "rules" | "search" | "filter" | "roles" | "history" | null;
+type DialogKind = "rules" | "search" | "roles" | "history" | null;
 type MobileUiMode = "recruiting" | "playing" | "ended";
 
 interface MvMessage {
@@ -84,9 +84,6 @@ interface Memo {
 interface MvSettings {
   readonly autoDark: boolean;
   readonly notifications: boolean;
-  readonly showMonologue: boolean;
-  readonly showSystem: boolean;
-  readonly highlightSelf: boolean;
 }
 export interface MobileVillageProps {
   readonly villageId: VillageId;
@@ -400,9 +397,6 @@ const SETTINGS_KEY = "molf-mobile-settings-v1";
 const DEFAULT_SETTINGS: MvSettings = {
   autoDark: true,
   notifications: true,
-  showMonologue: true,
-  showSystem: true,
-  highlightSelf: true,
 };
 
 export function MobileVillage(props: MobileVillageProps) {
@@ -802,13 +796,40 @@ export function MobileVillage(props: MobileVillageProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [logChromeHidden, setLogChromeHidden] = useState(false);
   const logChromeAnchorRef = useRef(0);
+  const userScrolledRef = useRef(false);
+  const programmaticTopRef = useRef<number | null>(null);
+  const suppressNextScrollRef = useRef(false);
   const revealLogChrome = useCallback(() => {
     setLogChromeHidden(false);
+  }, []);
+  const markUserScroll = useCallback(() => {
+    userScrolledRef.current = true;
+    // 新しいジェスチャのスクロールはクランプイベントではないので抑制を取り消す
+    suppressNextScrollRef.current = false;
   }, []);
   const handleLogScroll = useCallback(() => {
     const el = listRef.current;
     if (el === null) return;
     const top = el.scrollTop;
+    // chromeを隠した直後のクランプイベントと、自動スクロール着地イベントでは切り替えない（揺れ防止）
+    if (suppressNextScrollRef.current) {
+      suppressNextScrollRef.current = false;
+      logChromeAnchorRef.current = top;
+      return;
+    }
+    if (
+      programmaticTopRef.current !== null &&
+      top === programmaticTopRef.current
+    ) {
+      programmaticTopRef.current = null;
+      logChromeAnchorRef.current = top;
+      return;
+    }
+    // ユーザーが一度もスクロールしていない間の自動スクロールでも切り替えない
+    if (!userScrolledRef.current) {
+      logChromeAnchorRef.current = top;
+      return;
+    }
     if (top <= 80) {
       setLogChromeHidden(false);
       logChromeAnchorRef.current = top;
@@ -816,6 +837,7 @@ export function MobileVillage(props: MobileVillageProps) {
     }
     if (top > logChromeAnchorRef.current + 48) {
       setLogChromeHidden(true);
+      suppressNextScrollRef.current = true;
       logChromeAnchorRef.current = top;
     } else if (top < logChromeAnchorRef.current - 24) {
       setLogChromeHidden(false);
@@ -826,12 +848,20 @@ export function MobileVillage(props: MobileVillageProps) {
     if (screen !== "log") {
       setLogChromeHidden(false);
       logChromeAnchorRef.current = 0;
+      userScrolledRef.current = false;
     }
   }, [screen]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll trigger deps only; the effect reads refs
   useEffect(() => {
     const el = listRef.current;
-    if (el !== null) el.scrollTop = el.scrollHeight;
+    if (el === null) return;
+    el.scrollTop = el.scrollHeight;
+    programmaticTopRef.current = el.scrollTop;
+    logChromeAnchorRef.current = el.scrollTop;
+    const timer = window.setTimeout(() => {
+      programmaticTopRef.current = null;
+    }, 200);
+    return () => window.clearTimeout(timer);
   }, [messages.length, screen]);
 
   const filteredMessages = useMemo(() => {
@@ -852,18 +882,9 @@ export function MobileVillage(props: MobileVillageProps) {
           msg.kind === "public" &&
           (msg.speakerId === null || aliveIds.has(msg.speakerId))
         );
-      if (!settings.showMonologue && msg.kind === "monologue") return false;
-      if (!settings.showSystem && msg.kind === "system") return false;
       return true;
     });
-  }, [
-    messages,
-    logFilter,
-    speakerFilterId,
-    searchQuery,
-    settings,
-    participants,
-  ]);
+  }, [messages, logFilter, speakerFilterId, searchQuery, participants]);
 
   // Vote / night-action state
   const voteOptions: readonly { id: string; name: string }[] = useMemo(() => {
@@ -1159,11 +1180,6 @@ export function MobileVillage(props: MobileVillageProps) {
             label: "ログを検索",
             onClick: () => setDialog("search"),
           },
-          {
-            icon: "filter_alt",
-            label: "発言フィルター",
-            onClick: () => setDialog("filter"),
-          },
         ]}
         chromeHidden={logChromeHidden}
         rightIcon="group"
@@ -1259,6 +1275,9 @@ export function MobileVillage(props: MobileVillageProps) {
         ref={listRef}
         onScroll={handleLogScroll}
         onClick={revealLogChrome}
+        onTouchStart={markUserScroll}
+        onTouchMove={markUserScroll}
+        onWheel={markUserScroll}
       >
         {stream.loading && messages.length === 0 ? (
           <div className="mv-empty">
@@ -2290,57 +2309,6 @@ export function MobileVillage(props: MobileVillageProps) {
           ) : (
             <p>投票履歴はありません。</p>
           )}
-        </div>,
-      );
-    }
-    if (dialog === "filter") {
-      return shell(
-        "発言フィルター・アンカー設定",
-        <div>
-          <ul className="mv-list" style={{ padding: 0 }}>
-            <li>
-              <ListRow
-                icon="lock"
-                title="独り言を表示"
-                sub="自分の独り言ログに表示する"
-                trailing="switch"
-                switchOn={settings.showMonologue}
-                switchLabel="独り言を表示"
-                onSwitchChange={(on) => updateSettings({ showMonologue: on })}
-                onClick={() =>
-                  updateSettings({ showMonologue: !settings.showMonologue })
-                }
-              />
-            </li>
-            <li>
-              <ListRow
-                icon="campaign"
-                title="システムを表示"
-                sub="日付更新などのシステムメッセージを表示する"
-                trailing="switch"
-                switchOn={settings.showSystem}
-                switchLabel="システムを表示"
-                onSwitchChange={(on) => updateSettings({ showSystem: on })}
-                onClick={() =>
-                  updateSettings({ showSystem: !settings.showSystem })
-                }
-              />
-            </li>
-            <li>
-              <ListRow
-                icon="person"
-                title="自分の発言を目立たせる"
-                sub="自分の発言アイコンを強調する"
-                trailing="switch"
-                switchOn={settings.highlightSelf}
-                switchLabel="自分の発言を目立たせる"
-                onSwitchChange={(on) => updateSettings({ highlightSelf: on })}
-                onClick={() =>
-                  updateSettings({ highlightSelf: !settings.highlightSelf })
-                }
-              />
-            </li>
-          </ul>
         </div>,
       );
     }

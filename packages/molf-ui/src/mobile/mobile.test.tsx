@@ -513,6 +513,7 @@ describe("MobileVillage (real village)", () => {
       throw new Error("log body not found");
     }
     const scrollBodyTo = (top: number) => {
+      fireEvent.touchMove(body);
       Object.defineProperty(body, "scrollTop", {
         value: top,
         configurable: true,
@@ -539,17 +540,34 @@ describe("MobileVillage (real village)", () => {
     expect(root.className).not.toContain("mv-root--chrome-hidden");
   });
 
-  it("opens search and filter dialogs from log appbar icons, not the village menu", async () => {
+  it("does not hide log chrome on programmatic scroll during load", async () => {
+    stubFetch();
+    const { container } = render(
+      <MobileVillage villageId={V_ID} user={null} />,
+    );
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    const root = container.querySelector(".mv-root");
+    const body = container.querySelector(".mv-body");
+    if (root === null || body === null) {
+      throw new Error("log body not found");
+    }
+    // ロード時の自動スクロール（最下部への移動）はジェスチャなしのscrollイベントで届く
+    Object.defineProperty(body, "scrollTop", {
+      value: 300,
+      configurable: true,
+    });
+    fireEvent.scroll(body);
+    expect(root.className).not.toContain("mv-root--chrome-hidden");
+  });
+
+  it("opens the search dialog from the log appbar icon, not the village menu", async () => {
     stubFetch();
     render(<MobileVillage villageId={V_ID} user={null} />);
     expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    expect(screen.queryByLabelText("発言フィルター")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText("ログを検索"));
     expect(screen.getByLabelText("ログ検索キーワード")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-
-    fireEvent.click(screen.getByLabelText("発言フィルター"));
-    expect(screen.getByText("独り言を表示")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
 
     fireEvent.click(screen.getByLabelText("村メニューを開く"));
