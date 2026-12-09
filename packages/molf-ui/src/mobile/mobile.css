@@ -323,6 +323,14 @@
   background: var(--mv-tertiary-container);
   color: var(--mv-on-tertiary-container);
 }
+.mv-row__icon--avatar {
+  overflow: hidden;
+  background: transparent;
+}
+.mv-row__icon--avatar .avatar {
+  width: 100%;
+  height: 100%;
+}
 .mv-row__text {
   flex: 1;
   min-width: 0;

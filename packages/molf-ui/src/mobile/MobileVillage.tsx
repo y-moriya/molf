@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   castVote,
   createVillage,
@@ -9,6 +16,7 @@ import {
   startVillage,
   submitNightAction,
 } from "../api";
+import { Avatar } from "../components/Avatar";
 import {
   deriveActionGuide,
   formatRemainingTime,
@@ -20,6 +28,7 @@ import {
 import { useVillageStream } from "../hooks/useVillageStream";
 import type {
   AuthUser,
+  ParticipantKind,
   PlayerId,
   SpeechChannel,
   VillageId,
@@ -49,6 +58,8 @@ interface MvMessage {
   readonly title: string;
   readonly body: string;
   readonly icon: string;
+  readonly avatarUrl: string | null;
+  readonly participantKind: ParticipantKind | null;
 }
 interface MvParticipant {
   readonly id: string;
@@ -59,6 +70,8 @@ interface MvParticipant {
   readonly isSelf: boolean;
   readonly co: string | null;
   readonly speechCount: number;
+  readonly avatarUrl: string | null;
+  readonly participantKind: ParticipantKind | null;
 }
 interface Memo {
   readonly id: string;
@@ -171,8 +184,34 @@ export function ChipGroup<T extends string>(props: {
   );
 }
 
+export function playerLeading(props: {
+  readonly displayName: string;
+  readonly avatarUrl: string | null;
+  readonly participantKind: ParticipantKind | null;
+}) {
+  const { displayName, avatarUrl, participantKind } = props;
+  if (
+    avatarUrl !== null ||
+    participantKind === "ai_agent" ||
+    participantKind === "bot"
+  ) {
+    return (
+      <span className="mv-row__icon mv-row__icon--avatar">
+        <Avatar
+          displayName={displayName}
+          avatarUrl={avatarUrl}
+          participantKind={participantKind}
+          size="md"
+        />
+      </span>
+    );
+  }
+  return undefined;
+}
+
 export function ListRow(props: {
   readonly icon: string;
+  readonly leading?: React.ReactNode;
   readonly iconMuted?: boolean | undefined;
   readonly iconTertiary?: boolean | undefined;
   readonly title: string;
@@ -208,11 +247,13 @@ export function ListRow(props: {
     ) : null;
   const body = (
     <>
-      <span
-        className={`mv-row__icon${props.iconMuted ? " mv-row__icon--muted" : props.iconTertiary ? " mv-row__icon--tertiary" : ""}`}
-      >
-        <Icon name={props.icon} />
-      </span>
+      {props.leading ?? (
+        <span
+          className={`mv-row__icon${props.iconMuted ? " mv-row__icon--muted" : props.iconTertiary ? " mv-row__icon--tertiary" : ""}`}
+        >
+          <Icon name={props.icon} />
+        </span>
+      )}
       <span className="mv-row__text">
         <span className="mv-row__title">{props.title}</span>
         <span
@@ -558,6 +599,32 @@ export function MobileVillage(props: MobileVillageProps) {
           ? "参加者募集中"
           : "昼の議論";
 
+  const resolvePlayerVisual = useCallback(
+    (
+      playerId: string | null,
+    ): {
+      readonly avatarUrl: string | null;
+      readonly participantKind: ParticipantKind | null;
+    } => {
+      if (state === null || playerId === null) {
+        return { avatarUrl: null, participantKind: null };
+      }
+      const player = state.players.find((p) => p.playerId === playerId);
+      if (player === undefined) {
+        return { avatarUrl: null, participantKind: null };
+      }
+      const isSelf = player.playerId === state.you.playerId;
+      const disclosed =
+        player.userId !== null
+          ? (stream.userAvatars[player.userId] ?? null)
+          : null;
+      const avatarUrl =
+        disclosed ?? (isSelf ? (props.user?.avatarUrl ?? null) : null);
+      return { avatarUrl, participantKind: player.participantKind ?? null };
+    },
+    [state, stream.userAvatars, props.user],
+  );
+
   // Messages
   const messages: readonly MvMessage[] = useMemo(() => {
     if (state === null) return [];
@@ -575,12 +642,15 @@ export function MobileVillage(props: MobileVillageProps) {
               : item.channel === "grave"
                 ? "・霊界"
                 : "";
+        const visual = resolvePlayerVisual(item.speakerId ?? null);
         return [
           {
             id: `seq-${item.seq}`,
             kind: (item.channel ?? "public") as MvMessage["kind"],
             speakerId: item.speakerId ?? null,
             speakerName: name,
+            avatarUrl: visual.avatarUrl,
+            participantKind: visual.participantKind,
             title: `${name}${suffix}（${time}）`,
             body: item.body,
             icon:
@@ -601,13 +671,15 @@ export function MobileVillage(props: MobileVillageProps) {
           kind: "system" as const,
           speakerId: null,
           speakerName: null,
+          avatarUrl: null,
+          participantKind: null,
           title: time ? `${item.title}（${time}）` : item.title,
           body: item.body,
           icon: "campaign",
         } satisfies MvMessage,
       ];
     });
-  }, [state, stream.events]);
+  }, [state, stream.events, resolvePlayerVisual]);
 
   const selfAlive = state === null ? false : (state.you.alive ?? false);
   const selfRoleLabel =
@@ -647,6 +719,8 @@ export function MobileVillage(props: MobileVillageProps) {
       const sub = pl.alive
         ? `生存・${isSelf && pl.role !== null ? ROLE_LABELS[pl.role] : roleLabel}｜発言 ${count}`
         : `死亡｜発言 ${count}`;
+      const disclosed =
+        pl.userId !== null ? (stream.userAvatars[pl.userId] ?? null) : null;
       return {
         id: pl.playerId,
         name: pl.displayName,
@@ -656,9 +730,12 @@ export function MobileVillage(props: MobileVillageProps) {
         isSelf,
         co,
         speechCount: count,
+        avatarUrl:
+          disclosed ?? (isSelf ? (props.user?.avatarUrl ?? null) : null),
+        participantKind: pl.participantKind ?? null,
       } satisfies MvParticipant;
     });
-  }, [state, stream.events]);
+  }, [state, stream.events, stream.userAvatars, props.user]);
 
   const aliveCount = participants.filter((p) => p.alive).length;
   const deadCount = participants.length - aliveCount;
@@ -1114,6 +1191,15 @@ export function MobileVillage(props: MobileVillageProps) {
               <li key={msg.id}>
                 <ListRow
                   icon={msg.icon}
+                  leading={
+                    msg.kind === "public" || msg.kind === "grave"
+                      ? playerLeading({
+                          displayName: msg.speakerName ?? "",
+                          avatarUrl: msg.avatarUrl,
+                          participantKind: msg.participantKind,
+                        })
+                      : undefined
+                  }
                   iconTertiary={msg.kind === "system"}
                   iconMuted={msg.kind === "grave"}
                   title={msg.title}
@@ -1342,6 +1428,11 @@ export function MobileVillage(props: MobileVillageProps) {
               <li key={p.id}>
                 <ListRow
                   icon={p.icon}
+                  leading={playerLeading({
+                    displayName: p.name,
+                    avatarUrl: p.avatarUrl,
+                    participantKind: p.participantKind,
+                  })}
                   iconMuted={!p.alive}
                   dead={!p.alive}
                   title={p.isSelf ? `${p.name}（あなた）` : p.name}

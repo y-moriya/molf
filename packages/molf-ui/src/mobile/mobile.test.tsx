@@ -200,6 +200,30 @@ interface MockApi {
 interface StubFetchOptions {
   readonly state?: TrustedSystemState;
   readonly extraEvents?: readonly VisibleEvent[];
+  readonly userAvatars?: Readonly<Record<string, string>>;
+}
+
+const ALICE_AVATAR_URL = "https://cdn.discordapp.com/avatars/200/alice.png";
+const SELF_AVATAR_URL = "https://cdn.discordapp.com/avatars/100/ren.png";
+
+function makeStateWithAvatars(): TrustedSystemState {
+  const base = makeState();
+  return {
+    ...base,
+    players: base.players.map((p) => {
+      if (p.playerId === "p_01") {
+        return { ...p, userId: "u_discord_200" as UserId };
+      }
+      if (p.playerId === "p_03") {
+        return {
+          ...p,
+          userId: "u_bot_300" as UserId,
+          participantKind: "ai_agent" as const,
+        };
+      }
+      return p;
+    }),
+  };
 }
 
 function stubFetch(options: StubFetchOptions = {}): MockApi {
@@ -260,7 +284,7 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
             hasMoreEvents: false,
             trustedSystemState: state,
             events,
-            userAvatars: {},
+            userAvatars: options.userAvatars ?? {},
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -434,6 +458,37 @@ describe("MobileVillage (real village)", () => {
     expect(screen.getByLabelText("発言を入力…")).toHaveValue(
       "ミオの投票先を精査する",
     );
+  });
+
+  it("shows Discord avatars in the log and participants like the desktop view", async () => {
+    stubFetch({
+      state: makeStateWithAvatars(),
+      userAvatars: { u_discord_200: ALICE_AVATAR_URL },
+    });
+    const { container } = render(
+      <MobileVillage
+        villageId={V_ID}
+        user={{ ...makeAuthUser(), avatarUrl: SELF_AVATAR_URL }}
+      />,
+    );
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    expect(
+      container.querySelector(`img[src="${ALICE_AVATAR_URL}"]`),
+    ).toBeInTheDocument();
+    // 自分の独り言はロックアイコンのまま（avatar imgにはならない）
+    expect(container.querySelector(`img[src="${SELF_AVATAR_URL}"]`)).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("参加者一覧を開く"));
+    expect(screen.getByText("参加者一覧（生存 8/9）")).toBeInTheDocument();
+    expect(
+      container.querySelector(`img[src="${ALICE_AVATAR_URL}"]`),
+    ).toBeInTheDocument();
+    // 自分は userAvatars に無くてもログインUserのavatarUrlで表示する
+    expect(
+      container.querySelector(`img[src="${SELF_AVATAR_URL}"]`),
+    ).toBeInTheDocument();
+    // avatarUrl を持たないAI参加者はPC版と同じAIアイコンになる
+    expect(container.querySelector(".avatar-ai")).toBeInTheDocument();
   });
 
   it("opens the village menu and returns with back", async () => {
