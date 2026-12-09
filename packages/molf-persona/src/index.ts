@@ -20,6 +20,11 @@ export {
   parseAsbntbySowTurnLinks,
 } from "./log-extract/adapters/asbntby-sow";
 export {
+  EUROS_HOST,
+  eurosGunjobiyoriAdapter,
+  resolveEurosVillageRef,
+} from "./log-extract/adapters/euros-gunjobiyori";
+export {
   GIJI_ASSETS_HOST,
   gijiAssetsAdapter,
   parseGijiAssetsHtml,

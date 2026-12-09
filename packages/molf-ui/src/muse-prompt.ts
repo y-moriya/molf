@@ -109,7 +109,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   {
     id: "gemini",
     label: "gemini（実ログ人格・俺の率直ツッコミ型）",
-    subtitle: "8サイト16村・3,063発言から抽出（一人称「俺」）",
+    subtitle: "9サイト17村・3,274発言から抽出（一人称「俺」）",
     description:
       "フランクな常体口調でテンポよくツッコミや整理を入れる人格です。",
     defaultAgentName: "geminiAI",

@@ -124,7 +124,27 @@ export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
     villageCountInRecord: 9,
     status: "supported",
     robotsSummary:
-      "旧ホストは DNS ENOTFOUND。実体は wolften.gunjobiyori.com / wolften2.gunjobiyori.com へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）",
+      "旧ホストは DNS ENOTFOUND。wolften 系は wolften.gunjobiyori.com / wolften2.gunjobiyori.com へ、/sow/ 系は euros.gunjobiyori.com へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）",
+    termsSummary:
+      "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
+  },
+  {
+    host: "euros.gunjobiyori.com",
+    siteId: "euros-gunjobiyori",
+    label: "人狼欧州（euros）",
+    villageCountInRecord: 0,
+    status: "supported",
+    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
+    termsSummary: "管理者指示により取得対象に含める",
+  },
+  {
+    host: "euros.sakura.ne.jp/sow",
+    siteId: "euros-gunjobiyori",
+    label: "人狼欧州（sow.cgi 旧）",
+    villageCountInRecord: 0,
+    status: "supported",
+    robotsSummary:
+      "旧ホストは DNS ENOTFOUND。実体は euros.gunjobiyori.com へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）。移行されていない村は 404 のためスキップされる",
     termsSummary:
       "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
   },
@@ -157,12 +177,14 @@ export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
   },
   {
     host: "euro.nacht.jp",
-    siteId: null,
-    label: "nacht 長期人狼",
+    siteId: "euros-gunjobiyori",
+    label: "nacht 長期人狼（人狼欧州）",
     villageCountInRecord: 5,
-    status: "unreachable",
-    robotsSummary: "HTTP 404 Not Found",
-    termsSummary: "ログ消失のため取得不可",
+    status: "supported",
+    robotsSummary:
+      "旧ホストは HTTP 404。実体は euros.gunjobiyori.com/villages/{N} へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）",
+    termsSummary:
+      "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
   },
   {
     host: "wolften.sakura.ne.jp",
@@ -227,10 +249,14 @@ export function classifySupportedSiteId(
     case "wolften.gunjobiyori.com":
     case "wolften2.gunjobiyori.com":
       return "wolften-gunjobiyori";
+    case "euros.gunjobiyori.com":
+    case "euro.nacht.jp":
+      return "euros-gunjobiyori";
     case "euros.sakura.ne.jp":
-      return parsed.pathname.includes("/wolften")
-        ? "wolften-gunjobiyori"
-        : null;
+      if (parsed.pathname.includes("/wolften")) {
+        return "wolften-gunjobiyori";
+      }
+      return parsed.pathname.includes("/sow/") ? "euros-gunjobiyori" : null;
     default:
       return null;
   }
@@ -292,6 +318,12 @@ export function parseWaoonRecordHtml(
 function resolveComplianceHostKey(record: WaoonVillageRecord): string {
   try {
     const parsed = new URL(record.url);
+    if (
+      parsed.host === "euros.sakura.ne.jp" &&
+      parsed.pathname.includes("/sow/")
+    ) {
+      return "euros.sakura.ne.jp/sow";
+    }
     if (parsed.host === "asbntby.sakura.ne.jp") {
       if (parsed.pathname.includes("/junalog/")) {
         return "asbntby.sakura.ne.jp/junalog";

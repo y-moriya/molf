@@ -44,7 +44,6 @@ const {
   generatePersonaStyleSpeech,
   parsePersonaDocument,
   parseWaoonRecordHtml,
-  SUPPORTED_SITE_IDS,
 } = await import("../src/index.ts");
 
 const WRANGLER_BIN = join(API_PACKAGE_DIR, "node_modules", ".bin", "wrangler");
@@ -63,7 +62,17 @@ const PLAYER_PROFILES = {
     defaultCacheDir: join(tmpdir(), "molf-euro-log-cache"),
     personaOutputPath: join(REPORT_DIR, "euro-persona.json"),
     reportOutputPath: join(REPORT_DIR, "euro-persona-comparison.md"),
-    requiredSiteIds: [...SUPPORTED_SITE_IDS],
+    requiredSiteIds: [
+      "melon-cirrus",
+      "asbntby-junalog",
+      "ninjinix-bbs",
+      "giji-assets",
+      "marchocias-sow",
+      "star-hunter-sow",
+      "asbntby-sow",
+      "real-sow",
+      "wolften-gunjobiyori",
+    ],
     requireAllNinjinixSubpaths: false,
     minVillagesPerRole: 1,
   },
@@ -129,6 +138,7 @@ const PLAYER_PROFILES = {
       "giji-assets",
       "real-sow",
       "wolften-gunjobiyori",
+      "euros-gunjobiyori",
       "star-hunter-sow",
       "asbntby-junalog",
       "asbntby-sow",

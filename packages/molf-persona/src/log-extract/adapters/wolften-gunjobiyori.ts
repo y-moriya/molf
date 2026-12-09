@@ -105,6 +105,7 @@ export function parseWolftenDayHtml(options: {
   readonly isPrologue: boolean;
   readonly isEpilogue: boolean;
   readonly targetCharacterName: string;
+  readonly siteId?: ExtractedSpeech["siteId"] | undefined;
   readonly roleHint?: ExtractedVillageLog["role"] | undefined;
 }): {
   readonly speeches: readonly ExtractedSpeech[];
@@ -112,10 +113,20 @@ export function parseWolftenDayHtml(options: {
 } {
   const speeches: ExtractedSpeech[] = [];
   const participants = new Set<string>();
+  const siteId = options.siteId ?? "wolften-gunjobiyori";
 
-  const blockRe = /<table\s+class=["']message["']>([\s\S]*?)<\/table>/gi;
-  for (const blockMatch of options.html.matchAll(blockRe)) {
-    const block = blockMatch[1] ?? "";
+  // wolften は <table class="message">、euros は <div class="message"> 内の
+  // message_box テーブル。共通して発言アンカー <a name="sayN"> で区切れる。
+  const anchorRe = /<a\s+name="(?:say|think|whisper|groan)-?\d+"/gi;
+  const anchors = [...options.html.matchAll(anchorRe)];
+
+  for (let i = 0; i < anchors.length; i += 1) {
+    const anchor = anchors[i];
+    if (anchor === undefined || anchor.index === undefined) {
+      continue;
+    }
+    const end = anchors[i + 1]?.index ?? options.html.length;
+    const block = options.html.slice(anchor.index, end);
 
     const bodyClassMatch = block.match(
       /class=["']mes_(say|think|whisper|groan)_body1["']/i,
@@ -129,12 +140,22 @@ export function parseWolftenDayHtml(options: {
     }
 
     const timeMatch = block.match(
-      /<a[^>]*href=["'](?!#)[^"']*["'][^>]*>([\s\S]*?)<\/a>\s*<span\s+class=["']time["']>([\s\S]*?)<\/span>/i,
+      /<span\s+class=["']time["']>([\s\S]*?)<\/span>/i,
     );
-    if (timeMatch === null || timeMatch[1] === undefined) {
+    if (timeMatch === null || timeMatch.index === undefined) {
       continue;
     }
-    const speakerName = normalizeSpeakerLabel(timeMatch[1]);
+    const header = block.slice(0, timeMatch.index);
+    let speakerName = "";
+    for (const anchorMatch of header.matchAll(/<a[^>]*>([\s\S]*?)<\/a>/gi)) {
+      const candidate =
+        anchorMatch[1] !== undefined
+          ? normalizeSpeakerLabel(anchorMatch[1])
+          : "";
+      if (candidate.length > 0 && !/^\*?\d+$/.test(candidate)) {
+        speakerName = candidate;
+      }
+    }
     if (speakerName.length === 0) {
       continue;
     }
@@ -154,23 +175,26 @@ export function parseWolftenDayHtml(options: {
     if (afterTag < 0) {
       continue;
     }
-    const bodyEnd = block.indexOf("</div></div></td>", afterTag);
-    if (bodyEnd < 0) {
+    const bodyEndMatch = block
+      .slice(afterTag + 1)
+      .match(/<\/div>\s*<\/div>\s*<\/td>/);
+    if (bodyEndMatch === null || bodyEndMatch.index === undefined) {
       continue;
     }
+    const bodyEnd = afterTag + 1 + bodyEndMatch.index;
     const content = htmlFragmentToText(block.slice(afterTag + 1, bodyEnd));
     if (content.length === 0) {
       continue;
     }
 
     const timestamp =
-      timeMatch[2] !== undefined
-        ? htmlFragmentToText(timeMatch[2]).replace(/\s+/g, " ").trim()
+      timeMatch[1] !== undefined
+        ? htmlFragmentToText(timeMatch[1]).replace(/\s+/g, " ").trim()
         : undefined;
 
     speeches.push({
       villageUrl: options.villageUrl,
-      siteId: "wolften-gunjobiyori",
+      siteId,
       dayNumber: options.dayNumber,
       isPrologue: options.isPrologue,
       isEpilogue: options.isEpilogue,

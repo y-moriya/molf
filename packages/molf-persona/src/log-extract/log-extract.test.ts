@@ -4,6 +4,7 @@ import { parsePersonaDocument, ROLE_IDS, SITUATION_TAGS } from "../index";
 import {
   asbntbyJunalogAdapter,
   asbntbySowAdapter,
+  eurosGunjobiyoriAdapter,
   findSiteLogAdapter,
   gijiAssetsAdapter,
   marchociasSowAdapter,
@@ -100,11 +101,22 @@ describe("@molf/persona log-extract", () => {
     expect(
       classifySupportedSiteId("http://real.gunjobiyori.com/sow.cgi?vid=124"),
     ).toBe("real-sow");
-    expect(SITE_COMPLIANCE_TABLE.length).toBe(19);
+    expect(
+      classifySupportedSiteId(
+        "https://euros.gunjobiyori.com/villages/270/day1",
+      ),
+    ).toBe("euros-gunjobiyori");
+    expect(
+      classifySupportedSiteId("http://euro.nacht.jp/long/log_270_01.html"),
+    ).toBe("euros-gunjobiyori");
+    expect(
+      classifySupportedSiteId("http://euros.sakura.ne.jp/sow/sow.cgi?vid=270"),
+    ).toBe("euros-gunjobiyori");
+    expect(SITE_COMPLIANCE_TABLE.length).toBe(21);
   });
 
-  it("extracts speeches from all 9 site-specific adapters accurately", async () => {
-    expect(SITE_LOG_ADAPTERS).toHaveLength(9);
+  it("extracts speeches from all 10 site-specific adapters accurately", async () => {
+    expect(SITE_LOG_ADAPTERS).toHaveLength(10);
 
     // 1. melon-cirrus
     const melonUrl = "http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=1772";
@@ -316,6 +328,45 @@ describe("@molf/persona log-extract", () => {
     });
     expect(wolftenLog.speeches[1]).toMatchObject({
       channel: "wolf",
+      dayNumber: 1,
+      isEpilogue: true,
+    });
+
+    // 10. euros-gunjobiyori: nacht 長期 URL は euros.gunjobiyori.com へリライト
+    const nachtUrl = "http://euro.nacht.jp/long/log_270_01.html";
+    expect(findSiteLogAdapter(nachtUrl)?.siteId).toBe("euros-gunjobiyori");
+    expect(
+      findSiteLogAdapter("http://euros.sakura.ne.jp/sow/sow.cgi?vid=270")
+        ?.siteId,
+    ).toBe("euros-gunjobiyori");
+    const eurosLog = await eurosGunjobiyoriAdapter.extractVillage({
+      villageUrl: nachtUrl,
+      targetCharacterName: "Masquerade",
+      targetPlayerId: "gemini",
+      roleHint: "seer",
+      fetchText: makeFixtureFetcher({
+        "https://euros.gunjobiyori.com/villages/270/day1": `
+          <h2>270 テスト村</h2>
+          <a href='/villages/270/day2'>2日目</a>
+          <div class="message"><table class="message_box"><tr><td colspan="2" class="mes_say_name"><span class="mes_say_name_inner"><a name="say1"></a><a href="#say1">1</a> <a href="." target="_blank">Masquerade (gemini)</a></span> <span class="time">2007/06/08 4:17:19</span></td></tr><tr><td><div class="mes_say"></div></td><td><div class="mes_say_body0"><div class="mes_say_body1">欧州の発言です。</div> </div> </td></tr></table></div>
+        `,
+        "https://euros.gunjobiyori.com/villages/270/day2": `
+          <div class="message"><table class="message_box"><tr><td colspan="2" class="mes_think_name"><span class="mes_think_name_inner"><a name="think1"></a><a href="#think1">2</a> <a href="." target="_blank">Masquerade (gemini)</a></span> <span class="time">2007/06/09 01:02:03</span></td></tr><tr><td><div class="mes_think"></div></td><td><div class="mes_think_body0"><div class="mes_think_body1">欧州の独り言です。</div> </div> </td></tr></table></div>
+        `,
+      }),
+    });
+    expect(eurosLog.siteId).toBe("euros-gunjobiyori");
+    expect(eurosLog.siteHost).toBe("euros.gunjobiyori.com");
+    expect(eurosLog.speeches).toHaveLength(2);
+    expect(eurosLog.speeches[0]).toMatchObject({
+      siteId: "euros-gunjobiyori",
+      channel: "public",
+      isPrologue: true,
+      speakerName: "Masquerade",
+      content: "欧州の発言です。",
+    });
+    expect(eurosLog.speeches[1]).toMatchObject({
+      channel: "monologue",
       dayNumber: 1,
       isEpilogue: true,
     });
