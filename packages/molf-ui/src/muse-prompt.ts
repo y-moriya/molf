@@ -2,6 +2,7 @@ export type MusePersonaPresetId =
   | "euro"
   | "gimlet"
   | "00doll"
+  | "aice"
   | "vanilla"
   | "chat";
 
@@ -89,6 +90,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/00doll-persona.json",
     provenanceNote:
       "Web人狼戦績（id_0=00doll）経由で取得・匿名化済みの人格データ（log-00doll-01）",
+  },
+  {
+    id: "aice",
+    label: "AICE（実ログ人格・俺の率直ツッコミ型）",
+    subtitle: "3サイト6村・2,891発言から抽出（一人称「俺」）",
+    description:
+      "率直な常体口調で疑問点をそのまま投げ込み、人狼・村人両陣営の実戦経験を持つ人格です。",
+    defaultAgentName: "AICEAI",
+    personaId: "log-aice-01",
+    repoPersonaPath: "docs/reports/aice-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/aice-persona.json",
+    provenanceNote:
+      "Web人狼戦績（player=AICE）経由で取得・匿名化済みの人格データ（log-aice-01）",
   },
 ];
 

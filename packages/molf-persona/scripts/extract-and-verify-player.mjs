@@ -83,6 +83,22 @@ const PLAYER_PROFILES = {
     requireAllNinjinixSubpaths: true,
     minVillagesPerRole: 2,
   },
+  aice: {
+    playerId: "AICE",
+    recordUrl:
+      "https://www.waoon.net/record/result.php?player=AICE&perPage=500",
+    personaId: "log-aice-01",
+    personaName: "AICE（実ログ抽出）",
+    targetCharacterName: "AICE",
+    agentDisplayName: "AICEAI",
+    villageTitle: "AICE人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-aice-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "aice-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "aice-persona-comparison.md"),
+    requiredSiteIds: ["melon-cirrus", "ninjinix-bbs", "giji-assets"],
+    requireAllNinjinixSubpaths: true,
+    minVillagesPerRole: 3,
+  },
   gimlet: {
     playerId: "gimlet",
     recordUrl: "https://www.waoon.net/record/result.php?player=gimlet",
