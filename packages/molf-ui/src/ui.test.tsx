@@ -1047,6 +1047,7 @@ describe("UI improvements from playtest feedback", () => {
       name: /オリジナル人格を作る/,
     });
     expect(chatRadio).toBeChecked();
+    expect(screen.getAllByRole("radio")[0]).toBe(chatRadio);
     expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
       "マイ人狼AI",
     );

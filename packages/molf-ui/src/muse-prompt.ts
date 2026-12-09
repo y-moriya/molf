@@ -30,6 +30,18 @@ const VANILLA_PRESET: MusePersonaPreset = {
 };
 
 export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
+  {
+    id: "chat",
+    label: "Muse と会話してオリジナル人格を作る",
+    subtitle: "3〜5個の質問に答えるだけで自分好みのAIを作成",
+    description:
+      "口調・一人称・プレイスタイルを Muse との会話で決めて、世界に1つだけの人格を作成して参加します。",
+    defaultAgentName: "マイ人狼AI",
+    personaId: null,
+    repoPersonaPath: null,
+    rawPersonaUrl: null,
+    provenanceNote: "Muse との対話（build_persona）で新規作成",
+  },
   VANILLA_PRESET,
   {
     id: "euro",
@@ -58,18 +70,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gimlet-persona.json",
     provenanceNote:
       "Web人狼戦績（player=gimlet）経由で取得・匿名化済みの人格データ（log-gimlet-01）",
-  },
-  {
-    id: "chat",
-    label: "Muse と会話してオリジナル人格を作る",
-    subtitle: "3〜5個の質問に答えるだけで自分好みのAIを作成",
-    description:
-      "口調・一人称・プレイスタイルを Muse との会話で決めて、世界に1つだけの人格を作成して参加します。",
-    defaultAgentName: "マイ人狼AI",
-    personaId: null,
-    repoPersonaPath: null,
-    rawPersonaUrl: null,
-    provenanceNote: "Muse との対話（build_persona）で新規作成",
   },
 ];
 
