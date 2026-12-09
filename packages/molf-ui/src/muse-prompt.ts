@@ -3,6 +3,7 @@ export type MusePersonaPresetId =
   | "gimlet"
   | "00doll"
   | "aice"
+  | "gemini"
   | "vanilla"
   | "chat";
 
@@ -80,7 +81,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   {
     id: "00doll",
     label: "00doll（実ログ人格・丁寧な整理質問型）",
-    subtitle: "4サイト9村・2,353発言から抽出（一人称「私」）",
+    subtitle: "5サイト10村・2,693発言から抽出（一人称「私」）",
     description:
       "敬体混じりの丁寧な口調で長めに整理し、問いかけを重ねて盤面をほぐす人格です。",
     defaultAgentName: "00dollAI",
@@ -94,7 +95,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   {
     id: "aice",
     label: "AICE（実ログ人格・率直ツッコミ型）",
-    subtitle: "4サイト10村・4,160発言から抽出（一人称「私」）",
+    subtitle: "5サイト11村・6,155発言から抽出（一人称「私」）",
     description:
       "率直な常体口調で疑問点をそのまま投げ込み、人狼・村人両陣営の実戦経験を持つ人格です。",
     defaultAgentName: "AICEAI",
@@ -104,6 +105,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/aice-persona.json",
     provenanceNote:
       "Web人狼戦績（player=AICE）経由で取得・匿名化済みの人格データ（log-aice-01）",
+  },
+  {
+    id: "gemini",
+    label: "gemini（実ログ人格・俺の率直ツッコミ型）",
+    subtitle: "8サイト16村・3,063発言から抽出（一人称「俺」）",
+    description:
+      "フランクな常体口調でテンポよくツッコミや整理を入れる人格です。",
+    defaultAgentName: "geminiAI",
+    personaId: "log-gemini-01",
+    repoPersonaPath: "docs/reports/gemini-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/gemini-persona.json",
+    provenanceNote:
+      "Web人狼戦績（player=gemini）経由で取得・匿名化済みの人格データ（log-gemini-01）",
   },
 ];
 

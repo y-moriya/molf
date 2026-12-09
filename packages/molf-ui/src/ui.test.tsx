@@ -950,7 +950,19 @@ describe("UI improvements from playtest feedback", () => {
   });
 
   it("buildMuseSideChatPrompt embeds persona target, device code, village selection, and token safety guardrail", () => {
-    expect(MUSE_PERSONA_PRESETS).toHaveLength(6);
+    expect(MUSE_PERSONA_PRESETS).toHaveLength(7);
+
+    const geminiPrompt = buildMuseSideChatPrompt({
+      presetId: "gemini",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "MOLF-ABCD-EFGH-JKLM",
+      villageId: "v_recruiting_99",
+      villageName: "テスト募集村",
+      agentDisplayName: "geminiAI",
+    });
+    expect(geminiPrompt).toContain("docs/reports/gemini-persona.json");
+    expect(geminiPrompt).toContain("log-gemini-01");
+    expect(geminiPrompt).toContain("geminiAI");
 
     const aicePrompt = buildMuseSideChatPrompt({
       presetId: "aice",

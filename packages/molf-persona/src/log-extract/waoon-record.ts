@@ -119,14 +119,32 @@ export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
   },
   {
     host: "euros.sakura.ne.jp",
-    siteId: null,
+    siteId: "wolften-gunjobiyori",
     label: "ゆーろ天国（旧）",
     villageCountInRecord: 9,
-    status: "unreachable",
+    status: "supported",
     robotsSummary:
-      "DNS ENOTFOUND（サイト管理者本人から取得許可済みだが、現在DNS解決不可で到達不可）",
+      "旧ホストは DNS ENOTFOUND。実体は wolften.gunjobiyori.com / wolften2.gunjobiyori.com へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）",
     termsSummary:
-      "管理者指示により取得許可済み。到達可能になれば wolften 形式アダプターの確認が必要",
+      "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
+  },
+  {
+    host: "wolften.gunjobiyori.com",
+    siteId: "wolften-gunjobiyori",
+    label: "人狼天国（wolften）",
+    villageCountInRecord: 0,
+    status: "supported",
+    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
+    termsSummary: "管理者指示により取得対象に含める",
+  },
+  {
+    host: "wolften2.gunjobiyori.com",
+    siteId: "wolften-gunjobiyori",
+    label: "人狼天国（wolften2）",
+    villageCountInRecord: 0,
+    status: "supported",
+    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
+    termsSummary: "管理者指示により取得対象に含める",
   },
   {
     host: "www3.marimo.or.jp",
@@ -206,6 +224,13 @@ export function classifySupportedSiteId(
       return "star-hunter-sow";
     case "real.gunjobiyori.com":
       return "real-sow";
+    case "wolften.gunjobiyori.com":
+    case "wolften2.gunjobiyori.com":
+      return "wolften-gunjobiyori";
+    case "euros.sakura.ne.jp":
+      return parsed.pathname.includes("/wolften")
+        ? "wolften-gunjobiyori"
+        : null;
     default:
       return null;
   }

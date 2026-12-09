@@ -66,6 +66,15 @@ export {
   starHunterSowAdapter,
 } from "./log-extract/adapters/star-hunter-sow";
 export {
+  extractWolftenVillageTitle,
+  parseWolftenDayHtml,
+  parseWolftenDayNumbers,
+  resolveWolftenVillageRef,
+  WOLFTEN_HOST,
+  WOLFTEN2_HOST,
+  wolftenGunjobiyoriAdapter,
+} from "./log-extract/adapters/wolften-gunjobiyori";
+export {
   anonymizeUtterance,
   buildAnonymizationTokens,
   sanitizePersonaText,

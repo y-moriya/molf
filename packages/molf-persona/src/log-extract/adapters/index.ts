@@ -7,6 +7,7 @@ import { melonCirrusAdapter } from "./melon-cirrus";
 import { ninjinixBbsAdapter } from "./ninjinix-bbs";
 import { realSowAdapter } from "./real-sow";
 import { starHunterSowAdapter } from "./star-hunter-sow";
+import { wolftenGunjobiyoriAdapter } from "./wolften-gunjobiyori";
 
 export const SITE_LOG_ADAPTERS: readonly SiteLogAdapter[] = [
   melonCirrusAdapter,
@@ -17,6 +18,7 @@ export const SITE_LOG_ADAPTERS: readonly SiteLogAdapter[] = [
   starHunterSowAdapter,
   asbntbySowAdapter,
   realSowAdapter,
+  wolftenGunjobiyoriAdapter,
 ];
 
 export function findSiteLogAdapter(url: string): SiteLogAdapter | null {
@@ -36,3 +38,4 @@ export { melonCirrusAdapter } from "./melon-cirrus";
 export { ninjinixBbsAdapter } from "./ninjinix-bbs";
 export { realSowAdapter } from "./real-sow";
 export { starHunterSowAdapter } from "./star-hunter-sow";
+export { wolftenGunjobiyoriAdapter } from "./wolften-gunjobiyori";

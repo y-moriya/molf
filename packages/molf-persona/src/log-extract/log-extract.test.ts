@@ -12,6 +12,7 @@ import {
   realSowAdapter,
   SITE_LOG_ADAPTERS,
   starHunterSowAdapter,
+  wolftenGunjobiyoriAdapter,
 } from "./adapters";
 import { anonymizeUtterance, sanitizePersonaText } from "./anonymize";
 import {
@@ -99,11 +100,11 @@ describe("@molf/persona log-extract", () => {
     expect(
       classifySupportedSiteId("http://real.gunjobiyori.com/sow.cgi?vid=124"),
     ).toBe("real-sow");
-    expect(SITE_COMPLIANCE_TABLE.length).toBe(17);
+    expect(SITE_COMPLIANCE_TABLE.length).toBe(19);
   });
 
-  it("extracts speeches from all 8 site-specific adapters accurately", async () => {
-    expect(SITE_LOG_ADAPTERS).toHaveLength(8);
+  it("extracts speeches from all 9 site-specific adapters accurately", async () => {
+    expect(SITE_LOG_ADAPTERS).toHaveLength(9);
 
     // 1. melon-cirrus
     const melonUrl = "http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=1772";
@@ -287,6 +288,37 @@ describe("@molf/persona log-extract", () => {
       "monologue",
     ]);
     expect(realLog.speeches[0]?.content).toBe("よろしく！");
+
+    const wolftenUrl = "http://euros.sakura.ne.jp/wolften/index.cgi?vid=944";
+    expect(findSiteLogAdapter(wolftenUrl)?.siteId).toBe("wolften-gunjobiyori");
+    const wolftenLog = await wolftenGunjobiyoriAdapter.extractVillage({
+      villageUrl: wolftenUrl,
+      targetCharacterName: "俳優 ハインツ",
+      targetPlayerId: "gemini",
+      roleHint: "villager",
+      fetchText: makeFixtureFetcher({
+        "https://wolften.gunjobiyori.com/villages/944/day1": `
+          <h2>944 テスト村</h2>
+          <a href='/villages/944/day2'>2日目</a>
+          <table class="message"><tr><td colspan="2"><a name="say1"></a><a href="#say1">1</a> <a href="." target="_blank">俳優 ハインツ (gemini)</a> <span class="time">2008/06/15 20:13:10</span></td></tr><tr><td><div class="mes_say"></div></td><td><div class="mes_say_body0"><div class="mes_say_body1">プロローグ発言です。</div></div></td></tr></table>
+        `,
+        "https://wolften.gunjobiyori.com/villages/944/day2": `
+          <table class="message"><tr><td colspan="2"><a name="whisper1"></a><a href="#whisper1">-1</a> <a href="." target="_blank">俳優 ハインツ (gemini)</a> <span class="time">2008/06/16 00:05:00</span></td></tr><tr><td><div class="mes_whisper"></div></td><td><div class="mes_whisper_body0"><div class="mes_whisper_body1">狼の囁きです。</div></div></td></tr></table>
+        `,
+      }),
+    });
+    expect(wolftenLog.siteId).toBe("wolften-gunjobiyori");
+    expect(wolftenLog.speeches).toHaveLength(2);
+    expect(wolftenLog.speeches[0]).toMatchObject({
+      channel: "public",
+      isPrologue: true,
+      speakerName: "俳優 ハインツ",
+    });
+    expect(wolftenLog.speeches[1]).toMatchObject({
+      channel: "wolf",
+      dayNumber: 1,
+      isEpilogue: true,
+    });
   });
 
   it("anonymizes participant names, URLs, emails, control chars, and forbidden prompt tags", () => {

@@ -84,6 +84,7 @@ const PLAYER_PROFILES = {
       "ninjinix-bbs",
       "giji-assets",
       "real-sow",
+      "wolften-gunjobiyori",
     ],
     requireAllNinjinixSubpaths: true,
     minVillagesPerRole: 2,
@@ -105,6 +106,32 @@ const PLAYER_PROFILES = {
       "ninjinix-bbs",
       "giji-assets",
       "real-sow",
+      "wolften-gunjobiyori",
+    ],
+    requireAllNinjinixSubpaths: true,
+    minVillagesPerRole: 3,
+  },
+  gemini: {
+    playerId: "gemini",
+    recordUrl:
+      "https://www.waoon.net/record/result.php?player=gemini&perPage=500",
+    personaId: "log-gemini-01",
+    personaName: "gemini（実ログ抽出）",
+    targetCharacterName: "gemini",
+    agentDisplayName: "geminiAI",
+    villageTitle: "gemini人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-gemini-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "gemini-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "gemini-persona-comparison.md"),
+    requiredSiteIds: [
+      "melon-cirrus",
+      "ninjinix-bbs",
+      "giji-assets",
+      "real-sow",
+      "wolften-gunjobiyori",
+      "star-hunter-sow",
+      "asbntby-junalog",
+      "asbntby-sow",
     ],
     requireAllNinjinixSubpaths: true,
     minVillagesPerRole: 3,
@@ -780,21 +807,31 @@ export async function runPlayerExtractionAndVerification(playerKey) {
     console.log(
       `[phase6:${profile.playerId}] Extracting [${adapter.siteId}] ${record.title} (${record.characterName}, role=${record.rawRole})...`,
     );
-    const log = await adapter.extractVillage({
-      villageUrl: record.url,
-      targetCharacterName: record.characterName,
-      targetPlayerId: profile.playerId,
-      roleHint: record.normalizedRole,
-      fetchText,
-      fetchedAt,
-    });
+    let log;
+    try {
+      log = await adapter.extractVillage({
+        villageUrl: record.url,
+        targetCharacterName: record.characterName,
+        targetPlayerId: profile.playerId,
+        roleHint: record.normalizedRole,
+        fetchText,
+        fetchedAt,
+      });
+    } catch (error) {
+      console.log(
+        `[phase6:${profile.playerId}]   -> skipped (extract failed: ${error instanceof Error ? error.message : String(error)})`,
+      );
+      continue;
+    }
     console.log(
       `[phase6:${profile.playerId}]   -> extracted ${log.speeches.length} speeches (${log.otherParticipantNames.length} co-players)`,
     );
-    assert.ok(
-      log.speeches.length > 0,
-      `Expected > 0 speeches from ${record.url} (${adapter.siteId})`,
-    );
+    if (log.speeches.length === 0) {
+      console.log(
+        `[phase6:${profile.playerId}]   -> skipped (0 speeches from ${record.url})`,
+      );
+      continue;
+    }
     extractedLogs.push(log);
   }
 

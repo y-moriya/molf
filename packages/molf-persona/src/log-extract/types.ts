@@ -9,6 +9,7 @@ export const SUPPORTED_SITE_IDS = [
   "star-hunter-sow",
   "asbntby-sow",
   "real-sow",
+  "wolften-gunjobiyori",
 ] as const;
 
 export type SupportedSiteId = (typeof SUPPORTED_SITE_IDS)[number];
