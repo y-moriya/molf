@@ -1864,7 +1864,7 @@ describe("AdminPage", () => {
       screen.getByRole("button", { name: "ランナー更新のお願いを入力" }),
     );
     expect((screen.getByLabelText("タイトル") as HTMLInputElement).value).toBe(
-      "ランナー更新のお願い（参加中の方へ）",
+      "ランナー更新のお願い（参加中のMuseへ）",
     );
     expect(
       (screen.getByLabelText("本文") as HTMLTextAreaElement).value,
