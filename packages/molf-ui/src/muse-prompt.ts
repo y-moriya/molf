@@ -18,6 +18,7 @@ export type MusePersonaPresetId =
   | "gemini"
   | "huma"
   | "mitsuhashi"
+  | "yuu"
   | "vanilla"
   | "chat";
 
@@ -163,6 +164,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/mitsuhashi-persona.json",
     provenanceNote:
       "短期人狼戦績（record.gunjobiyori.com/data/html/三橋.html・旧天国wolftenのみ）経由で取得・匿名化済みの人格データ（log-mitsuhashi-01）",
+  },
+  {
+    id: "yuu",
+    category: "polite",
+    label: "幽（実ログ人格・ぼくの問いかけ整理型）",
+    subtitle: "3サイト33村・13,366発言から抽出（一人称「ぼく」）",
+    description:
+      "疑われたら感情で返さず、論点と別候補をセットで返す人。質問で相手の思考をほぐしながら盤面を整理するので、詰め寄るより“ほぐして追い込む”感じです。役職ごとの温度差（霊能時は常体、狂人・占い時は丁寧め）も再現します。",
+    personaId: "log-yuu-01",
+    repoPersonaPath: "docs/reports/yuu-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/yuu-persona.json",
+    provenanceNote:
+      "Web人狼戦績（id_0=幽）経由で取得・匿名化済みの人格データ（log-yuu-01）",
   },
 ];
 

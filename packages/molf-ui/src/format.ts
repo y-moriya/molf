@@ -86,6 +86,7 @@ const PERSONA_NAME_FALLBACKS: Readonly<Record<string, string>> = {
   "log-gemini-01": "gemini",
   "log-huma-01": "huma",
   "log-mitsuhashi-01": "三橋",
+  "log-yuu-01": "幽",
 };
 
 /**

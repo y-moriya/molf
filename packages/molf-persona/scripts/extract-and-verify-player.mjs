@@ -228,6 +228,30 @@ const PLAYER_PROFILES = {
     requireAllNinjinixSubpaths: false,
     minVillagesPerRole: 3,
   },
+  yuu: {
+    playerId: "幽",
+    recordUrl:
+      "https://www.waoon.net/record/result.php?id_0=%E5%B9%BD&perPage=500",
+    personaId: "log-yuu-01",
+    personaName: "幽（実ログ抽出）",
+    targetCharacterName: "幽",
+    agentDisplayName: "幽AI",
+    villageTitle: "幽人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-yuu-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "yuu-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "yuu-persona-comparison.md"),
+    // 対応サイトのみ（moonpupa / lunare はアダプタ未対応のため除外）
+    requiredSiteIds: ["melon-cirrus", "marchocias-sow", "real-sow"],
+    minVillagesPerSite: {
+      "melon-cirrus": 18,
+      "marchocias-sow": 10,
+      "real-sow": 4,
+    },
+    // 各役職を母集団から等間隔で満遍なくサンプリングする
+    evenRoleSampling: true,
+    requireAllNinjinixSubpaths: false,
+    minVillagesPerRole: 3,
+  },
 };
 
 function findFreePort() {
@@ -483,6 +507,36 @@ function selectTargetVillages(records, profile) {
         }
       }
     }
+  }
+
+  if (profile.evenRoleSampling) {
+    // 役職ごとに母集団から等間隔で抜く（先頭ばかりに偏らない）
+    for (const role of ROLE_IDS) {
+      const already = selected.filter((r) => r.normalizedRole === role).length;
+      const needed = profile.minVillagesPerRole - already;
+      if (needed <= 0) {
+        continue;
+      }
+      const pool = playerRecords.filter(
+        (r) => r.normalizedRole === role && !selectedUrls.has(r.url),
+      );
+      if (pool.length === 0) {
+        continue;
+      }
+      const stride = pool.length / needed;
+      const pickedIndices = new Set();
+      for (let i = 0; i < needed; i += 1) {
+        pickedIndices.add(Math.min(pool.length - 1, Math.floor(i * stride)));
+      }
+      for (const idx of [...pickedIndices].sort((a, b) => a - b)) {
+        const candidate = pool[idx];
+        if (candidate) {
+          selected.push(candidate);
+          selectedUrls.add(candidate.url);
+        }
+      }
+    }
+    return selected;
   }
 
   for (const role of ROLE_IDS) {
