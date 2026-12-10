@@ -77,6 +77,38 @@ export interface VillageSettingsView {
   }[];
 }
 
+const PERSONA_NAME_FALLBACKS: Readonly<Record<string, string>> = {
+  "vanilla-standard-01": "Vanilla（標準）",
+  "log-euro-01": "ゆーろ",
+  "log-gimlet-01": "牛男爵",
+  "log-00doll-01": "00doll",
+  "log-aice-01": "AICE",
+  "log-gemini-01": "gemini",
+  "log-huma-01": "huma",
+  "log-mitsuhashi-01": "三橋",
+};
+
+/**
+ * 参加者がベースにしているペルソナの表示名。
+ * ペルソナIDはエピローグ/アーカイブ時のみ公開stateに含まれるため、
+ * 進行中は常に null を返す。
+ */
+export function formatPersonaName(
+  player: TrustedSystemState["players"][number],
+  personaNames: Readonly<Record<string, string>>,
+): string | null {
+  const personaId = player.personaId;
+  if (personaId !== undefined && personaId !== null && personaId.length > 0) {
+    return (
+      personaNames[personaId] ?? PERSONA_NAME_FALLBACKS[personaId] ?? personaId
+    );
+  }
+  if (player.participantKind === "ai_agent") {
+    return PERSONA_NAME_FALLBACKS["vanilla-standard-01"] ?? null;
+  }
+  return null;
+}
+
 export function formatVillageSettings(
   state: TrustedSystemState,
 ): VillageSettingsView {

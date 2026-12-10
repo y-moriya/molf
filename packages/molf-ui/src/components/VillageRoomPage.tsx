@@ -13,6 +13,7 @@ import {
 import {
   CHANNEL_LABELS,
   deriveActionGuide,
+  formatPersonaName,
   formatPhaseBannerTitle,
   formatPlayerNameWithId,
   formatRemainingTime,
@@ -202,8 +203,16 @@ function VillageSettingsEditor(props: VillageSettingsEditorProps) {
 
 export function VillageRoomPage(props: VillageRoomPageProps) {
   const { villageId, user, onBackToList } = props;
-  const { state, events, userAvatars, loading, error, wsStatus, refreshNow } =
-    useVillageStream(villageId, user?.userId ?? "guest");
+  const {
+    state,
+    events,
+    userAvatars,
+    personaNames,
+    loading,
+    error,
+    wsStatus,
+    refreshNow,
+  } = useVillageStream(villageId, user?.userId ?? "guest");
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1295,6 +1304,7 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                 {state.players.map((p) => {
                   const isYou = p.playerId === state.you.playerId;
                   const visuals = resolvePlayerVisuals(p.playerId);
+                  const personaLabel = formatPersonaName(p, personaNames);
                   return (
                     <li
                       key={p.playerId}
@@ -1335,6 +1345,11 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                         )}
                         {p.participantKind !== null && (
                           <span className="kind-tag">{p.participantKind}</span>
+                        )}
+                        {personaLabel !== null && (
+                          <span className="persona-tag">
+                            人格: {personaLabel}
+                          </span>
                         )}
                         {p.voted === true && (
                           <span className="done-tag">投票済</span>

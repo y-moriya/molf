@@ -374,6 +374,8 @@ export interface TrustedSystemState {
     readonly acted: boolean | null;
     readonly userId: UserId | null;
     readonly participantKind: ParticipantKind | null;
+    // ベースにしているペルソナID（エピローグ/アーカイブ時のみ開示。それ以外は null）
+    readonly personaId?: PersonaId | null | undefined;
   }[];
   // 村の設定は公開情報（配役編成・フェーズ時間・公開投票の有無）
   readonly config: {

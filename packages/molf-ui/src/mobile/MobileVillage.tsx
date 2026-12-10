@@ -22,6 +22,7 @@ import {
 import { Avatar } from "../components/Avatar";
 import {
   deriveActionGuide,
+  formatPersonaName,
   formatPhaseBannerTitle,
   formatRemainingTime,
   formatVisibleEvent,
@@ -949,9 +950,12 @@ export function MobileVillage(props: MobileVillageProps) {
         pl.role !== null
           ? ROLE_LABELS[pl.role]
           : (co ?? (pl.alive ? "未CO" : ""));
-      const sub = pl.alive
-        ? `生存・${isSelf && pl.role !== null ? ROLE_LABELS[pl.role] : roleLabel}｜発言 ${count}`
-        : `死亡｜発言 ${count}`;
+      const personaLabel = formatPersonaName(pl, stream.personaNames);
+      const sub = `${
+        pl.alive
+          ? `生存・${isSelf && pl.role !== null ? ROLE_LABELS[pl.role] : roleLabel}｜発言 ${count}`
+          : `死亡｜発言 ${count}`
+      }${personaLabel !== null ? `｜人格: ${personaLabel}` : ""}`;
       const disclosed =
         pl.userId !== null ? (stream.userAvatars[pl.userId] ?? null) : null;
       return {
@@ -968,7 +972,13 @@ export function MobileVillage(props: MobileVillageProps) {
         participantKind: pl.participantKind ?? null,
       } satisfies MvParticipant;
     });
-  }, [state, stream.events, stream.userAvatars, props.user]);
+  }, [
+    state,
+    stream.events,
+    stream.userAvatars,
+    stream.personaNames,
+    props.user,
+  ]);
 
   const aliveCount = participants.filter((p) => p.alive).length;
   const deadCount = participants.length - aliveCount;

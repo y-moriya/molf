@@ -72,6 +72,7 @@ export interface VillageSnapshotResponse {
   readonly trustedSystemState: TrustedSystemState;
   readonly events: readonly VisibleEvent[];
   readonly userAvatars?: Readonly<Record<string, string>> | undefined;
+  readonly personaNames?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface ApiTokenMetadata {

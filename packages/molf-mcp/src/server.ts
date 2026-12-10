@@ -559,11 +559,8 @@ export function createMolfMcpServer(
             ? (await apiClient.getPersona(explicitPersonaId)).persona
             : (await apiClient.getActivePersona()).persona;
 
-        const personaIdForApi =
-          explicitPersonaId ??
-          (appliedPersona.id !== VANILLA_PERSONA_ID
-            ? appliedPersona.id
-            : undefined);
+        // 標準ペルソナも含めて常に参加記録へ残す（エピローグで名称を開示するため）
+        const personaIdForApi = explicitPersonaId ?? appliedPersona.id;
 
         const joined = await apiClient.joinVillage(villageIdOrErr, {
           displayName: args.displayName,

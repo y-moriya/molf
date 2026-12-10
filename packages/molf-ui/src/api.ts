@@ -223,6 +223,9 @@ export async function fetchAllVillageEvents(
   let latestSeq = first.latestSeq;
   let trustedSystemState = first.trustedSystemState;
   let userAvatars: Record<string, string> = { ...(first.userAvatars ?? {}) };
+  let personaNames: Record<string, string> = {
+    ...(first.personaNames ?? {}),
+  };
   let hasMore = first.hasMoreEvents;
   let cursorSeq =
     typeof first.nextAfterSeq === "number"
@@ -235,6 +238,9 @@ export async function fetchAllVillageEvents(
     trustedSystemState = next.trustedSystemState;
     if (next.userAvatars !== undefined) {
       userAvatars = { ...userAvatars, ...next.userAvatars };
+    }
+    if (next.personaNames !== undefined) {
+      personaNames = { ...personaNames, ...next.personaNames };
     }
     if (next.events.length > 0) {
       allEvents.push(...next.events);
@@ -256,6 +262,7 @@ export async function fetchAllVillageEvents(
     trustedSystemState,
     events: allEvents,
     userAvatars,
+    personaNames,
   };
 }
 

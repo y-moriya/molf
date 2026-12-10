@@ -13,6 +13,7 @@ import {
   type Principal,
   parseClientActionId,
   parseEventSeq,
+  parsePersonaId,
   parseUserId,
   parseVillageId,
   projectEventsForViewer,
@@ -48,6 +49,14 @@ function mustActionId(raw: string): ClientActionId {
   const parsed = parseClientActionId(raw);
   if (parsed === null) {
     throw new Error(`Invalid ClientActionId in test: ${raw}`);
+  }
+  return parsed;
+}
+
+function mustPersonaId(raw: string) {
+  const parsed = parsePersonaId(raw);
+  if (parsed === null) {
+    throw new Error(`Invalid PersonaId in test: ${raw}`);
   }
   return parsed;
 }
@@ -188,6 +197,7 @@ interface ParticipantSpec {
   readonly displayName: string;
   readonly hopeRole: RoleId;
   readonly participantKind: JoinableParticipantKind;
+  readonly personaId?: ReturnType<typeof mustPersonaId> | undefined;
 }
 
 function setupStartedVillage(params: {
@@ -196,6 +206,7 @@ function setupStartedVillage(params: {
   readonly hopeRoles: readonly {
     readonly hopeRole: RoleId;
     readonly participantKind: JoinableParticipantKind;
+    readonly personaId?: ReturnType<typeof mustPersonaId> | undefined;
   }[];
   readonly openVote: boolean;
   readonly clock: TestClock;
@@ -240,6 +251,7 @@ function setupStartedVillage(params: {
       displayName,
       hopeRole: spec.hopeRole,
       participantKind: spec.participantKind,
+      personaId: spec.personaId,
     });
     state = mustApply(
       state,
@@ -250,6 +262,7 @@ function setupStartedVillage(params: {
         displayName,
         participantKind: spec.participantKind,
         hopeRole: spec.hopeRole,
+        ...(spec.personaId !== undefined ? { personaId: spec.personaId } : {}),
       },
       params.clock.advance(100),
     );
@@ -738,7 +751,11 @@ describe("@molf/engine visibility & security", () => {
         clock,
         hopeRoles: [
           { hopeRole: "villager", participantKind: "human" },
-          { hopeRole: "villager", participantKind: "ai_agent" },
+          {
+            hopeRole: "villager",
+            participantKind: "ai_agent",
+            personaId: mustPersonaId("log-euro-01"),
+          },
           { hopeRole: "werewolf", participantKind: "human" },
           { hopeRole: "madman", participantKind: "bot" },
           { hopeRole: "seer", participantKind: "human" },
@@ -822,6 +839,7 @@ describe("@molf/engine visibility & security", () => {
         for (const p of projectedState.players) {
           expect(p.userId).toBeNull();
           expect(p.participantKind).toBeNull();
+          expect(p.personaId ?? null).toBeNull();
         }
       }
 
@@ -907,6 +925,11 @@ describe("@molf/engine visibility & security", () => {
             expect(["human", "ai_agent", "bot"]).toContain(p.participantKind);
           }
         }
+        // ペルソナIDは epilogue でのみ開示される（Player2 = ai_agent の参加者）
+        expect(
+          projectedState.players.find((p) => p.displayName === "Player2")
+            ?.personaId,
+        ).toBe("log-euro-01");
       }
     });
   });

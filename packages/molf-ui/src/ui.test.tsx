@@ -20,6 +20,7 @@ import type {
   AuthUser,
   DeviceAuthCodeMetadata,
   EventSeq,
+  PersonaId,
   PlayerId,
   TrustedSystemState,
   UserId,
@@ -325,7 +326,7 @@ describe("VillageRoomPage", () => {
       phase: "recruiting",
       dayNumber: 0,
       phaseEndsAt: null,
-      creatorUserId: "u_discord_100",
+      creatorUserId: "u_discord_100" as UserId,
       players,
     });
     vi.stubGlobal(
@@ -404,7 +405,7 @@ describe("VillageRoomPage", () => {
       phase: "recruiting",
       dayNumber: 0,
       phaseEndsAt: null,
-      creatorUserId: "u_discord_999",
+      creatorUserId: "u_discord_999" as UserId,
     });
     vi.stubGlobal(
       "fetch",
@@ -471,6 +472,54 @@ describe("VillageRoomPage", () => {
     expect(panel).toHaveTextContent("4名");
     expect(panel).toHaveTextContent("霊能者");
     expect(panel).toHaveTextContent("0名");
+  });
+
+  it("shows each participant's persona name in the epilogue participants list on PC", async () => {
+    const base = makePlayingState();
+    const state = {
+      ...base,
+      status: "epilogue" as const,
+      phase: "epilogue" as const,
+      players: base.players.map((p, i) =>
+        i === 0
+          ? {
+              ...p,
+              personaId: "log-euro-01" as PersonaId,
+              participantKind: "ai_agent" as const,
+            }
+          : i === 1
+            ? {
+                ...p,
+                personaId: "vanilla-standard-01" as PersonaId,
+                participantKind: "ai_agent" as const,
+              }
+            : p,
+      ),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: [],
+            personaNames: { "log-euro-01": "ゆーろ（実ログ抽出）" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage villageId={V_ID} user={null} onBackToList={() => {}} />,
+    );
+
+    expect(
+      await screen.findByText("人格: ゆーろ（実ログ抽出）"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("人格: Vanilla（標準）")).toBeInTheDocument();
   });
 
   it("shows the archive button only to the archive admin and archives on click", async () => {

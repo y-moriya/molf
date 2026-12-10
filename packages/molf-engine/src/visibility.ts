@@ -303,6 +303,7 @@ export function projectStateForViewer(
       acted,
       userId: fullReveal ? player.userId : null,
       participantKind: fullReveal ? player.participantKind : null,
+      personaId: fullReveal ? player.personaId : null,
     };
   });
 

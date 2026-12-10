@@ -16,6 +16,7 @@ export interface UseVillageStreamResult {
   readonly state: TrustedSystemState | null;
   readonly events: readonly VisibleEvent[];
   readonly userAvatars: Readonly<Record<string, string>>;
+  readonly personaNames: Readonly<Record<string, string>>;
   readonly latestSeq: number;
   readonly loading: boolean;
   readonly error: string | null;
@@ -50,6 +51,9 @@ export function useVillageStream(
   const [userAvatars, setUserAvatars] = useState<
     Readonly<Record<string, string>>
   >({});
+  const [personaNames, setPersonaNames] = useState<
+    Readonly<Record<string, string>>
+  >({});
   const [latestSeq, setLatestSeq] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +73,9 @@ export function useVillageStream(
       setEvents((prev) => mergeEventsBySeq(prev, snap.events));
       if (snap.userAvatars !== undefined) {
         setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
+      }
+      if (snap.personaNames !== undefined) {
+        setPersonaNames((prev) => ({ ...prev, ...snap.personaNames }));
       }
       setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
       latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
@@ -186,6 +193,9 @@ export function useVillageStream(
               if (snap.userAvatars !== undefined) {
                 setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
               }
+              if (snap.personaNames !== undefined) {
+                setPersonaNames((prev) => ({ ...prev, ...snap.personaNames }));
+              }
               if (snap.events.length > 0) {
                 setEvents((prev) => mergeEventsBySeq(prev, snap.events));
               }
@@ -238,6 +248,7 @@ export function useVillageStream(
     state,
     events,
     userAvatars,
+    personaNames,
     latestSeq,
     loading,
     error,

@@ -364,6 +364,12 @@ class MockD1Database implements D1Database {
           created_at: t.created_at ?? "",
         }));
     }
+    if (query.includes("FROM personas WHERE id IN")) {
+      const wanted = new Set(bindings);
+      return this.personas
+        .filter((p) => wanted.has(p.id))
+        .map((p) => ({ id: p.id, name: p.name }));
+    }
     if (query.includes("FROM personas WHERE owner_user_id = ?")) {
       const ownerUserId = bindings[0];
       return this.personas
@@ -2633,8 +2639,16 @@ describe("app.ts", () => {
       trustedSystemState: {
         status: "epilogue",
         players: [
-          { playerId: "p_01", userId: "u_discord_100200300400" },
-          { playerId: "p_02", userId: "u_bot_01" },
+          {
+            playerId: "p_01",
+            userId: "u_discord_100200300400",
+            personaId: "log-euro-01",
+          },
+          {
+            playerId: "p_02",
+            userId: "u_bot_01",
+            personaId: "vanilla-standard-01",
+          },
         ],
       },
       events: [],
@@ -2672,6 +2686,17 @@ describe("app.ts", () => {
       role: "player",
       created_at: new Date().toISOString(),
     });
+    db.personas.push({
+      id: "log-euro-01",
+      owner_user_id: "u_discord_100200300400",
+      name: "ゆーろ（実ログ抽出）",
+      source: "log",
+      schema_version: 1,
+      document_json: "{}",
+      visibility: "private",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
 
     const playingSnap = await app.fetch(
       new Request("https://molf-api.example/villages/v_avatar_test/snapshot"),
@@ -2680,8 +2705,10 @@ describe("app.ts", () => {
     expect(playingSnap.status).toBe(200);
     const playingJson = (await playingSnap.json()) as {
       userAvatars: Record<string, string>;
+      personaNames: Record<string, string>;
     };
     expect(playingJson.userAvatars).toEqual({});
+    expect(playingJson.personaNames).toEqual({});
 
     currentMode = "epilogue";
     const epilogueSnap = await app.fetch(
@@ -2691,10 +2718,14 @@ describe("app.ts", () => {
     expect(epilogueSnap.status).toBe(200);
     const epilogueJson = (await epilogueSnap.json()) as {
       userAvatars: Record<string, string>;
+      personaNames: Record<string, string>;
     };
     expect(epilogueJson.userAvatars).toEqual({
       u_discord_100200300400:
         "https://cdn.discordapp.com/avatars/100200300400/abc.png",
+    });
+    expect(epilogueJson.personaNames).toEqual({
+      "log-euro-01": "ゆーろ（実ログ抽出）",
     });
   });
 

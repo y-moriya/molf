@@ -1148,6 +1148,7 @@ textarea:user-invalid {
 .life-tag,
 .role-tag,
 .kind-tag,
+.persona-tag,
 .done-tag {
   font-size: 0.74rem;
   padding: 0.1rem 0.42rem;
@@ -1173,6 +1174,11 @@ textarea:user-invalid {
 .kind-tag {
   background: #eaeef2;
   color: var(--text-muted);
+}
+
+.persona-tag {
+  background: #f3e8fd;
+  color: #6e40c9;
 }
 
 .done-tag {

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AuthUser,
   EventSeq,
+  PersonaId,
   PlayerId,
   TrustedSystemState,
   UserId,
@@ -217,6 +218,7 @@ interface StubFetchOptions {
   readonly state?: TrustedSystemState;
   readonly extraEvents?: readonly VisibleEvent[];
   readonly userAvatars?: Readonly<Record<string, string>>;
+  readonly personaNames?: Readonly<Record<string, string>>;
 }
 
 const ALICE_AVATAR_URL = "https://cdn.discordapp.com/avatars/200/alice.png";
@@ -314,6 +316,7 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
             trustedSystemState: state,
             events,
             userAvatars: options.userAvatars ?? {},
+            personaNames: options.personaNames ?? {},
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -435,7 +438,7 @@ describe("MobileVillage (real village)", () => {
     const base = makeRecruitingState();
     const state: TrustedSystemState = {
       ...base,
-      creatorUserId: makeAuthUser().userId,
+      creatorUserId: makeAuthUser().userId as UserId,
       players: base.players.slice(0, 3),
     };
     const api = stubFetch({ state });
@@ -456,7 +459,7 @@ describe("MobileVillage (real village)", () => {
   it("blocks saving a composition smaller than the participant count on mobile", async () => {
     const state: TrustedSystemState = {
       ...makeRecruitingState(),
-      creatorUserId: makeAuthUser().userId,
+      creatorUserId: makeAuthUser().userId as UserId,
     };
     stubFetch({ state });
     render(<MobileVillage villageId={V_ID} user={makeAuthUser()} />);
@@ -518,6 +521,38 @@ describe("MobileVillage (real village)", () => {
     fireEvent.click(screen.getByRole("button", { name: "発言を送信" }));
     expect(await screen.findByText("お疲れさまでした！")).toBeInTheDocument();
     expect(api.postedSpeechChannels).toEqual(["public"]);
+  });
+
+  it("shows each participant's persona name in the epilogue participants list", async () => {
+    const base = makeEndedState();
+    const state: TrustedSystemState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 1
+          ? {
+              ...p,
+              personaId: "log-euro-01" as PersonaId,
+              participantKind: "ai_agent" as const,
+            }
+          : i === 2
+            ? {
+                ...p,
+                personaId: "vanilla-standard-01" as PersonaId,
+                participantKind: "ai_agent" as const,
+              }
+            : p,
+      ),
+    };
+    stubFetch({
+      state,
+      personaNames: { "log-euro-01": "ゆーろ（実ログ抽出）" },
+    });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("参加者一覧を開く"));
+    expect(screen.getByText("参加者一覧（生存 8/9）")).toBeInTheDocument();
+    expect(screen.getByText(/人格: ゆーろ（実ログ抽出）/)).toBeInTheDocument();
+    expect(screen.getByText(/人格: Vanilla（標準）/)).toBeInTheDocument();
   });
 
   it("shows participants and opens the speaker extraction log", async () => {

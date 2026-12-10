@@ -454,6 +454,44 @@ async function setUserAvatarUrl(
     .run();
 }
 
+async function loadPersonaNamesForState(
+  db: D1Database,
+  stateObj: unknown,
+): Promise<Record<string, string>> {
+  if (!isPlainObject(stateObj) || !Array.isArray(stateObj.players)) {
+    return {};
+  }
+  const personaIds: string[] = [];
+  for (const entry of stateObj.players) {
+    if (!isPlainObject(entry)) {
+      continue;
+    }
+    const personaId = entry.personaId;
+    if (
+      typeof personaId === "string" &&
+      personaId.length > 0 &&
+      !personaIds.includes(personaId)
+    ) {
+      personaIds.push(personaId);
+    }
+  }
+  if (personaIds.length === 0) {
+    return {};
+  }
+  const placeholders = personaIds.map(() => "?").join(", ");
+  const rows = await db
+    .prepare(`SELECT id, name FROM personas WHERE id IN (${placeholders})`)
+    .bind(...personaIds)
+    .all<{ id: string; name: string }>();
+  const result: Record<string, string> = {};
+  for (const row of rows.results ?? []) {
+    if (typeof row.id === "string" && typeof row.name === "string") {
+      result[row.id] = row.name;
+    }
+  }
+  return result;
+}
+
 async function forwardDoSnapshotWithAvatars(
   db: D1Database,
   doRes: Response,
@@ -473,10 +511,17 @@ async function forwardDoSnapshotWithAvatars(
     db,
     parsed.trustedSystemState,
   );
-  return new Response(JSON.stringify({ ...parsed, userAvatars }), {
-    status: doRes.status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
-  });
+  const personaNames = await loadPersonaNamesForState(
+    db,
+    parsed.trustedSystemState,
+  );
+  return new Response(
+    JSON.stringify({ ...parsed, userAvatars, personaNames }),
+    {
+      status: doRes.status,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    },
+  );
 }
 
 interface ParsedCommandResponse {
@@ -1973,6 +2018,10 @@ app.get("/villages/:villageId/snapshot", async (c) => {
       c.env.DB,
       trustedSystemState,
     );
+    const personaNames = await loadPersonaNamesForState(
+      c.env.DB,
+      trustedSystemState,
+    );
     return c.json({
       latestSeq: archive.summary.lastSeq,
       hasMoreEvents: filtered.length > limitResult.value,
@@ -1981,6 +2030,7 @@ app.get("/villages/:villageId/snapshot", async (c) => {
       trustedSystemState,
       events: projectEventsForViewer(sliced, auth.viewer, state),
       userAvatars,
+      personaNames,
     });
   }
 
@@ -2052,6 +2102,10 @@ app.get("/villages/:villageId/events", async (c) => {
       c.env.DB,
       trustedSystemState,
     );
+    const personaNames = await loadPersonaNamesForState(
+      c.env.DB,
+      trustedSystemState,
+    );
     return c.json({
       latestSeq: archive.summary.lastSeq,
       hasMoreEvents: filtered.length > limitResult.value,
@@ -2060,6 +2114,7 @@ app.get("/villages/:villageId/events", async (c) => {
       trustedSystemState,
       events: projectEventsForViewer(sliced, auth.viewer, state),
       userAvatars,
+      personaNames,
     });
   }
 
