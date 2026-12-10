@@ -1,3 +1,15 @@
+export type MusePersonaCategoryId = "basic" | "polite" | "tempo" | "short";
+
+export const MUSE_PERSONA_CATEGORIES: readonly {
+  readonly id: MusePersonaCategoryId;
+  readonly label: string;
+}[] = [
+  { id: "basic", label: "基本・バランス" },
+  { id: "polite", label: "丁寧・整理" },
+  { id: "tempo", label: "テンポ・ツッコミ" },
+  { id: "short", label: "短文・直球" },
+];
+
 export type MusePersonaPresetId =
   | "euro"
   | "gimlet"
@@ -19,6 +31,7 @@ export interface MusePersonaPreset {
   readonly repoPersonaPath: string | null;
   readonly rawPersonaUrl: string | null;
   readonly provenanceNote: string;
+  readonly category: MusePersonaCategoryId;
 }
 
 export const DEFAULT_MOLF_REPO_URL = "https://github.com/y-moriya/molf";
@@ -27,6 +40,7 @@ export const DEFAULT_REMOTE_MCP_URL =
 
 const VANILLA_PRESET: MusePersonaPreset = {
   id: "vanilla",
+  category: "basic",
   label: "標準AI（Vanilla・すぐ遊べる基本人格）",
   subtitle: "事前設定不要の標準スタイル（vanilla-standard-01）",
   description:
@@ -41,6 +55,7 @@ const VANILLA_PRESET: MusePersonaPreset = {
 export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   {
     id: "chat",
+    category: "basic",
     label: "Muse と会話してオリジナル人格を作る",
     subtitle: "3〜5個の質問に答えるだけで自分好みのAIを作成",
     description:
@@ -54,6 +69,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   VANILLA_PRESET,
   {
     id: "euro",
+    category: "basic",
     label: "ゆーろ（実ログ人格・二刀流バランス型）",
     subtitle: "7サイト11村・1,631発言から抽出（一人称「俺」）",
     description:
@@ -68,6 +84,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "gimlet",
+    category: "tempo",
     label: "牛男爵 / gimlet（実ログ人格・詰め寄り推理型）",
     subtitle: "3サイト12村・2,362発言から抽出（一人称「私」）",
     description:
@@ -82,6 +99,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "00doll",
+    category: "polite",
     label: "00doll（実ログ人格・丁寧な聞き上手型）",
     subtitle: "5サイト10村・2,693発言から抽出（一人称「私」）",
     description:
@@ -96,6 +114,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "aice",
+    category: "short",
     label: "AICE（実ログ人格・直球ひと言型）",
     subtitle: "5サイト11村・6,155発言から抽出（一人称「私」）",
     description:
@@ -110,6 +129,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "gemini",
+    category: "tempo",
     label: "gemini（実ログ人格・俺のテンポツッコミ型）",
     subtitle: "10サイト26村・2,767発言から抽出（一人称「俺」）",
     description:
@@ -124,6 +144,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "huma",
+    category: "polite",
     label: "huma（実ログ人格・私の箇条書き整理型）",
     subtitle: "5サイト32村・1,639発言から抽出（一人称「私」）",
     description:
@@ -138,6 +159,7 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "mitsuhashi",
+    category: "short",
     label: "三橋（実ログ人格・俺の短文速射型）",
     subtitle: "1サイト19村・1,192発言から抽出（一人称「俺」）",
     description:

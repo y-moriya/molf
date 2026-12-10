@@ -1150,8 +1150,14 @@ describe("UI improvements from playtest feedback", () => {
     expect(promptEl).toHaveTextContent("build_persona");
     expect(promptEl).toHaveTextContent("list_villages");
 
+    // ペルソナはカテゴリ別アコーディオンで、初期表示は基本カテゴリだけ開く
+    expect(
+      screen.queryByRole("radio", { name: /牛男爵/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /テンポ・ツッコミ/ }));
     const gimletRadio = screen.getByRole("radio", { name: /牛男爵/ });
     fireEvent.click(gimletRadio);
+    expect(screen.getByText("選択中：牛男爵AI")).toBeInTheDocument();
     fireEvent.change(villageSelect, { target: { value: "v_muse_01" } });
 
     const issueBtn = screen.getByRole("button", {

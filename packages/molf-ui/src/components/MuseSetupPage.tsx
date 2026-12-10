@@ -6,7 +6,9 @@ import {
 } from "../api";
 import {
   buildMuseSideChatPrompt,
+  MUSE_PERSONA_CATEGORIES,
   MUSE_PERSONA_PRESETS,
+  type MusePersonaCategoryId,
   type MusePersonaPresetId,
   resolveDefaultMuseMcpUrl,
 } from "../muse-prompt";
@@ -22,6 +24,8 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
   const { user } = props;
 
   const [presetId, setPresetId] = useState<MusePersonaPresetId>("chat");
+  const [openCategoryId, setOpenCategoryId] =
+    useState<MusePersonaCategoryId | null>("basic");
   const [agentDisplayName, setAgentDisplayName] = useState("マイ人狼AI");
   const [nameEditedManually, setNameEditedManually] = useState(false);
 
@@ -250,32 +254,71 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
 
         <fieldset className="choice-fieldset">
           <legend className="visually-hidden">AI ペルソナの種類</legend>
-          <div className="choice-grid">
-            {MUSE_PERSONA_PRESETS.map((preset) => {
-              const checked = presetId === preset.id;
-              return (
-                <label key={preset.id} className="choice-card">
-                  <input
-                    type="radio"
-                    name="muse-persona"
-                    value={preset.id}
-                    checked={checked}
-                    onChange={() => handlePresetChange(preset.id)}
-                  />
-                  <div className="choice-card-body">
-                    <span className="choice-card-title">{preset.label}</span>
-                    <span className="choice-card-subtitle">
-                      {preset.subtitle}
-                    </span>
-                    <p className="choice-card-desc">{preset.description}</p>
-                    <span className="choice-card-meta">
-                      {preset.provenanceNote}
-                    </span>
+          {MUSE_PERSONA_CATEGORIES.map((category) => {
+            const members = MUSE_PERSONA_PRESETS.filter(
+              (preset) => preset.category === category.id,
+            );
+            const open = openCategoryId === category.id;
+            const selectedMember = members.find((p) => p.id === presetId);
+            const panelId = `persona-category-${category.id}`;
+            return (
+              <div key={category.id} className="persona-category">
+                <button
+                  type="button"
+                  className="persona-category-header"
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  onClick={() => setOpenCategoryId(open ? null : category.id)}
+                >
+                  <span className="persona-category-title">
+                    {category.label}
+                  </span>
+                  <span className="persona-category-selected">
+                    {selectedMember !== undefined
+                      ? `選択中：${selectedMember.defaultAgentName}`
+                      : ""}
+                  </span>
+                  <span className="persona-category-chevron" aria-hidden="true">
+                    {open ? "▾" : "▸"}
+                  </span>
+                </button>
+                {open && (
+                  <div id={panelId} className="persona-category-panel">
+                    <div className="choice-grid">
+                      {members.map((preset) => {
+                        const checked = presetId === preset.id;
+                        return (
+                          <label key={preset.id} className="choice-card">
+                            <input
+                              type="radio"
+                              name="muse-persona"
+                              value={preset.id}
+                              checked={checked}
+                              onChange={() => handlePresetChange(preset.id)}
+                            />
+                            <div className="choice-card-body">
+                              <span className="choice-card-title">
+                                {preset.label}
+                              </span>
+                              <span className="choice-card-subtitle">
+                                {preset.subtitle}
+                              </span>
+                              <p className="choice-card-desc">
+                                {preset.description}
+                              </p>
+                              <span className="choice-card-meta">
+                                {preset.provenanceNote}
+                              </span>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
-                </label>
-              );
-            })}
-          </div>
+                )}
+              </div>
+            );
+          })}
         </fieldset>
       </section>
 
