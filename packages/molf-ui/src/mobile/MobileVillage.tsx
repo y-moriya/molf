@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import {
+  archiveVillage,
   castVote,
   createVillage,
   fetchVillages,
@@ -27,13 +28,14 @@ import {
   STATUS_LABELS,
 } from "../format";
 import { useVillageStream } from "../hooks/useVillageStream";
-import type {
-  AuthUser,
-  ParticipantKind,
-  PlayerId,
-  SpeechChannel,
-  VillageId,
-  VillageIndexItem,
+import {
+  ARCHIVE_ADMIN_DISCORD_USER_ID,
+  type AuthUser,
+  type ParticipantKind,
+  type PlayerId,
+  type SpeechChannel,
+  type VillageId,
+  type VillageIndexItem,
 } from "../types";
 import "./mobile.css";
 
@@ -420,6 +422,30 @@ export function MobileVillage(props: MobileVillageProps) {
             state.status === "abandoned"
           ? "ended"
           : "playing";
+
+  const isArchiveAdmin =
+    props.user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID;
+  const [archiving, setArchiving] = useState(false);
+  const handleArchiveMobile = async () => {
+    if (
+      !window.confirm(
+        "この村をアーカイブしますか？アーカイブ後は読み取り専用になります。",
+      )
+    ) {
+      return;
+    }
+    setArchiving(true);
+    try {
+      await archiveVillage(villageId);
+      showSnackbar("村をアーカイブしました。");
+      window.location.reload();
+    } catch (err) {
+      showSnackbar(
+        err instanceof Error ? err.message : "アーカイブに失敗しました",
+      );
+      setArchiving(false);
+    }
+  };
 
   const showSpeechComposer =
     mode === "playing" ||
@@ -1475,6 +1501,23 @@ export function MobileVillage(props: MobileVillageProps) {
           </div>
         </>
       )}
+      {isArchiveAdmin &&
+        state !== null &&
+        state.status !== "archived" &&
+        state.status !== "abandoned" && (
+          <div className="mv-archive-row">
+            <button
+              type="button"
+              className="mv-btn mv-btn--secondary"
+              disabled={archiving}
+              onClick={() => {
+                void handleArchiveMobile();
+              }}
+            >
+              この村をアーカイブ
+            </button>
+          </div>
+        )}
       <NavBar
         current="log"
         onNavigate={navTo}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  archiveVillage,
   castVote,
   joinVillage,
   leaveVillage,
@@ -21,13 +22,14 @@ import {
   ROLE_LABELS,
 } from "../format";
 import { useVillageStream } from "../hooks/useVillageStream";
-import type {
-  AuthUser,
-  ParticipantKind,
-  PlayerId,
-  RoleId,
-  SpeechChannel,
-  VillageId,
+import {
+  ARCHIVE_ADMIN_DISCORD_USER_ID,
+  type AuthUser,
+  type ParticipantKind,
+  type PlayerId,
+  type RoleId,
+  type SpeechChannel,
+  type VillageId,
 } from "../types";
 import { Avatar } from "./Avatar";
 
@@ -326,6 +328,32 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     }
   };
 
+  const isArchiveAdmin = user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID;
+
+  const handleArchive = async () => {
+    if (
+      !window.confirm(
+        "この村をアーカイブしますか？アーカイブ後は読み取り専用になります。",
+      )
+    ) {
+      return;
+    }
+    setBusyAction(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await archiveVillage(villageId);
+      setActionSuccess("村をアーカイブしました。");
+      await refreshNow();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "アーカイブに失敗しました",
+      );
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleSpeechSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = speechContent.trim();
@@ -425,6 +453,19 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
         <span className={`ws-badge ws-${wsStatus}`}>
           {WS_STATUS_LABEL[wsStatus]}
         </span>
+        {isArchiveAdmin &&
+          state !== null &&
+          state.status !== "archived" &&
+          state.status !== "abandoned" && (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={busyAction}
+              onClick={handleArchive}
+            >
+              アーカイブ
+            </button>
+          )}
       </div>
 
       <section

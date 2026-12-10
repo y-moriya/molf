@@ -298,6 +298,15 @@ export async function leaveVillage(villageId: VillageId): Promise<void> {
   );
 }
 
+export async function archiveVillage(villageId: VillageId): Promise<void> {
+  await requestJson<unknown>(
+    `/villages/${encodeURIComponent(villageId)}/archive`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 export async function startVillage(villageId: VillageId): Promise<void> {
   await requestJson<unknown>(
     `/villages/${encodeURIComponent(villageId)}/start`,

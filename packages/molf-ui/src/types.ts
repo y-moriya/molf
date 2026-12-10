@@ -34,6 +34,9 @@ export type {
   VisibleEvent,
 };
 
+// 村アーカイブ操作を許可する運営者のDiscordユーザーID（API側の認可と一致させる）
+export const ARCHIVE_ADMIN_DISCORD_USER_ID = "278096992876494849";
+
 export interface AuthUser {
   readonly userId: string;
   readonly discordUserId: string | null;

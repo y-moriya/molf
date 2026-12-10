@@ -651,27 +651,14 @@ export class VillageDO extends DurableObject<Env> {
     };
   }
 
-  private async archiveVillage(
-    nowMs: number,
-  ): Promise<
-    | { readonly ok: true; readonly r2Prefix: string }
+  private async archiveVillage(nowMs: number): Promise<
+    | {
+        readonly ok: true;
+        readonly status: "archived" | "abandoned";
+        readonly r2Prefix: string | null;
+      }
     | { readonly ok: false; readonly error: ApiError }
   > {
-    if (this.env.ARCHIVES === undefined) {
-      this.ctx.storage.sql.exec(
-        "UPDATE scheduled_tasks SET status = 'cancelled' WHERE status = 'pending' AND task_type = 'epilogue_archive'",
-      );
-      await this.syncNextAlarm();
-      return {
-        ok: false,
-        error: {
-          code: "CONFLICT_ACTION",
-          message: "Archive storage (R2) is not configured",
-          retryable: false,
-        },
-      };
-    }
-
     const loaded = this.loadVillageState();
     if (loaded === null) {
       return {
@@ -709,15 +696,49 @@ export class VillageDO extends DurableObject<Env> {
       if (closeResult.emittedEvents.length > 0) {
         this.broadcastEvents(closeResult.emittedEvents, archivedState);
       }
-    } else if (archivedState.status !== "archived") {
-      return {
-        ok: false,
-        error: {
-          code: "FORBIDDEN_PHASE",
-          message: "Can only archive village in epilogue status",
-          retryable: false,
+    } else if (
+      archivedState.status !== "archived" &&
+      archivedState.status !== "abandoned"
+    ) {
+      // 管理者アーカイブでは募集中・進行中の村も閉じて保存する
+      const abandonResult = applyCommand(
+        archivedState,
+        {
+          kind: "abandon_village",
+          actor: "system",
+          reason: "creator_disbanded",
         },
-      };
+        nowMs,
+      );
+      if (!abandonResult.ok) {
+        return { ok: false, error: abandonResult.error };
+      }
+      archivedState = abandonResult.state;
+      this.persistTransition(
+        archivedState,
+        abandonResult.emittedEvents,
+        loaded.epilogueDurationMs,
+        nowMs,
+        () => {
+          this.ctx.storage.sql.exec(
+            "UPDATE scheduled_tasks SET status = 'cancelled' WHERE status = 'pending'",
+          );
+        },
+      );
+      if (abandonResult.emittedEvents.length > 0) {
+        this.broadcastEvents(abandonResult.emittedEvents, archivedState);
+      }
+    }
+
+    if (this.env.ARCHIVES === undefined) {
+      // R2未設定環境ではDO内の状態を残して閉じる（読み取りはDO経由になる）
+      const closedAt = new Date(nowMs).toISOString();
+      await this.env.DB.prepare(
+        "UPDATE villages_index SET status = 'abandoned', player_count = ?, archived_at = ? WHERE id = ?",
+      )
+        .bind(archivedState.players.length, closedAt, archivedState.villageId)
+        .run();
+      return { ok: true, status: "abandoned", r2Prefix: null };
     }
 
     const r2Prefix = `archives/${archivedState.villageId}`;
@@ -765,7 +786,7 @@ export class VillageDO extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
 
-    return { ok: true, r2Prefix };
+    return { ok: true, status: "archived", r2Prefix };
   }
 
   override async alarm(): Promise<void> {
@@ -1248,7 +1269,7 @@ export class VillageDO extends DurableObject<Env> {
     }
     return jsonResponse({
       ok: true,
-      status: "archived",
+      status: result.status,
       r2Prefix: result.r2Prefix,
     });
   }

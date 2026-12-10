@@ -2615,6 +2615,10 @@ app.post("/villages/:villageId/night-actions", async (c) => {
   });
 });
 
+// 村のアーカイブ操作を許可するDiscordユーザーID（運営者）。
+// Env の ARCHIVE_ADMIN_DISCORD_USER_ID で上書きできる。
+const DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID = "278096992876494849";
+
 app.post("/villages/:villageId/archive", async (c) => {
   const rawVillageId = c.req.param("villageId");
   const villageId =
@@ -2641,6 +2645,26 @@ app.post("/villages/:villageId/archive", async (c) => {
             retryable: false,
           },
     );
+  }
+
+  const adminDiscordUserId =
+    c.env.ARCHIVE_ADMIN_DISCORD_USER_ID ??
+    DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID;
+  const userRow = await c.env.DB.prepare(
+    "SELECT discord_user_id FROM users WHERE id = ?",
+  )
+    .bind(auth.principal.userId)
+    .first();
+  const discordUserId =
+    userRow !== null && typeof userRow.discord_user_id === "string"
+      ? userRow.discord_user_id
+      : null;
+  if (discordUserId !== adminDiscordUserId) {
+    return errorJson(c, {
+      code: "FORBIDDEN_ROLE",
+      message: "Village archive is restricted to the administrator",
+      retryable: false,
+    });
   }
 
   const indexRow = await findVillageIndexRow(c.env.DB, villageId);

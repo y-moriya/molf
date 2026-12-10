@@ -25,6 +25,7 @@ export interface Env {
   readonly DISCORD_API_BASE_URL?: string | undefined;
   readonly DISCORD_AUTHORIZE_URL?: string | undefined;
   readonly API_VERSION_OVERRIDE?: string | undefined;
+  readonly ARCHIVE_ADMIN_DISCORD_USER_ID?: string | undefined;
 }
 
 export const DEFAULT_EPILOGUE_DURATION_MS = 24 * 60 * 60 * 1000;

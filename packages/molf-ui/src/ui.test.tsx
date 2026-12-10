@@ -25,6 +25,7 @@ import type {
   VillageId,
   VisibleEvent,
 } from "./types";
+import { ARCHIVE_ADMIN_DISCORD_USER_ID } from "./types";
 
 const V_ID = "v_test_ui_01" as VillageId;
 const P1 = "p_01" as PlayerId;
@@ -344,6 +345,80 @@ describe("VillageRoomPage", () => {
     expect(panel).toHaveTextContent("4名");
     expect(panel).toHaveTextContent("霊能者");
     expect(panel).toHaveTextContent("0名");
+  });
+
+  it("shows the archive button only to the archive admin and archives on click", async () => {
+    const state = makePlayingState();
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requested.push(`${init?.method ?? "GET"} ${url}`);
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+
+    const adminUser: AuthUser = {
+      ...makeAuthUser(),
+      discordUserId: ARCHIVE_ADMIN_DISCORD_USER_ID,
+    };
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={adminUser}
+        onBackToList={() => {}}
+      />,
+    );
+
+    const button = await screen.findByRole("button", { name: "アーカイブ" });
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(requested.some((r) => r.includes("/archive"))).toBe(true);
+    });
+  });
+
+  it("hides the archive button from non-admin users", async () => {
+    const state = makePlayingState();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    await screen.findByLabelText("村の設定");
+    expect(
+      screen.queryByRole("button", { name: "アーカイブ" }),
+    ).not.toBeInTheDocument();
   });
 
   it("displays participant role/ability history and prevents IME-confirming Enter from submitting speech", async () => {

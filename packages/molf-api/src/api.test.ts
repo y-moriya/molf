@@ -1537,6 +1537,77 @@ describe("app.ts", () => {
     expect(snapshotJson.events).toHaveLength(1);
   });
 
+  it("restricts POST archive to the configured admin Discord user", async () => {
+    const { env: baseEnv, db } = createTestEnv();
+    const env: Env = {
+      ...baseEnv,
+      ARCHIVE_ADMIN_DISCORD_USER_ID: "999000111222",
+    };
+    db.users.push({
+      id: "u_archive_admin",
+      discord_user_id: "999000111222",
+      display_name: "Archive Admin",
+      avatar_url: null,
+      role: "player",
+      created_at: "2026-01-01T00:00:00.000Z",
+    });
+    const adminToken = "molf_tok_archive_admin";
+    const otherToken = "molf_tok_archive_other";
+    await seedValidToken(db, adminToken, { user_id: "u_archive_admin" });
+    await seedValidToken(db, otherToken, { user_id: "u_archive_other" });
+
+    const created = await app.fetch(
+      new Request("https://api.test/villages", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          villageId: "v_archive_authz",
+          name: "Archive Authz Village",
+          roleComposition: {
+            villager: 4,
+            werewolf: 1,
+            madman: 1,
+            seer: 1,
+            medium: 0,
+            bodyguard: 1,
+          },
+          epilogueDurationMs: 100,
+          clientActionId: "act_archive_authz_create",
+        }),
+      }),
+      env,
+    );
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as { villageId: string };
+
+    const denied = await app.fetch(
+      new Request(
+        `https://api.test/villages/${createdBody.villageId}/archive`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${otherToken}` },
+        },
+      ),
+      env,
+    );
+    expect(denied.status).toBe(403);
+
+    const allowed = await app.fetch(
+      new Request(
+        `https://api.test/villages/${createdBody.villageId}/archive`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${adminToken}` },
+        },
+      ),
+      env,
+    );
+    expect(allowed.status).toBe(200);
+  });
+
   function buildTestPersona(id: string, name = "鋭い村人"): PersonaDocument {
     const result = createPersonaDraftFromVanilla({
       id,
