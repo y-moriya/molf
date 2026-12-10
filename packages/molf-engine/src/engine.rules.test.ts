@@ -1326,6 +1326,135 @@ describe("@molf/engine rules, voting, limits, idempotency, and seed reproducibil
     });
   });
 
+  describe("speech while recruiting and in epilogue", () => {
+    function recruitingState() {
+      const actionSeq = { value: 0 };
+      const creator = makePrincipal("user-recruit-creator");
+      const created = createVillage(
+        {
+          villageId: mustVillageId("village-recruit-speech"),
+          creatorUserId: creator.userId,
+          name: "募集中発言村",
+          roleComposition: {
+            villager: 3,
+            werewolf: 1,
+            madman: 0,
+            seer: 0,
+            medium: 0,
+            bodyguard: 0,
+          },
+          rngSeed: 7,
+        },
+        BASE_NOW_MS,
+      );
+      if (!created.ok) {
+        throw new Error(`createVillage failed: ${created.error.message}`);
+      }
+      const joined = mustApply(
+        created.state,
+        {
+          kind: "join_village",
+          clientActionId: nextActionId(actionSeq, "join"),
+          actor: creator,
+          displayName: "主催者",
+          participantKind: "human",
+          hopeRole: "villager",
+        },
+        BASE_NOW_MS + 1_000,
+      );
+      return { state: joined.state, creator, actionSeq };
+    }
+
+    it("allows participants to post public speech while recruiting", () => {
+      const { state, creator, actionSeq } = recruitingState();
+      const result = mustApply(
+        state,
+        {
+          kind: "post_speech",
+          clientActionId: nextActionId(actionSeq, "recruit-speech"),
+          actor: creator,
+          channel: "public",
+          content: "まだ始まってないけどよろしく！",
+        },
+        BASE_NOW_MS + 2_000,
+      );
+      expect(result.emittedEvents[0]?.payload).toMatchObject({
+        kind: "speech_public",
+        content: "まだ始まってないけどよろしく！",
+      });
+    });
+
+    it("still rejects monologue and spectators while recruiting", () => {
+      const { state, creator, actionSeq } = recruitingState();
+      const monologue = mustFail(
+        state,
+        {
+          kind: "post_speech",
+          clientActionId: nextActionId(actionSeq, "recruit-mono"),
+          actor: creator,
+          channel: "monologue",
+          content: "独り言メモ",
+        },
+        BASE_NOW_MS + 2_000,
+      );
+      expect(monologue.code).toBe("FORBIDDEN_PHASE");
+
+      const spectator = mustFail(
+        state,
+        {
+          kind: "post_speech",
+          clientActionId: nextActionId(actionSeq, "recruit-spec"),
+          actor: makePrincipal("user-outsider"),
+          channel: "public",
+          content: "観戦者です",
+        },
+        BASE_NOW_MS + 3_000,
+      );
+      expect(spectator.code).toBe("FORBIDDEN_ROLE");
+    });
+
+    it("allows dead participants to post public speech in epilogue", () => {
+      const game = setupStartedVillage({
+        composition: {
+          villager: 3,
+          werewolf: 1,
+          madman: 0,
+          seer: 0,
+          medium: 0,
+          bodyguard: 0,
+        },
+        hopeRoles: ["villager", "villager", "werewolf"],
+      });
+      const dead = game.participants[0];
+      if (dead === undefined) {
+        throw new Error("Missing participant");
+      }
+      const epilogueState: VillageState = {
+        ...game.state,
+        status: "epilogue",
+        phase: "epilogue",
+        players: game.state.players.map((p) =>
+          p.playerId === dead.player.playerId ? { ...p, alive: false } : p,
+        ),
+      };
+      const result = mustApply(
+        epilogueState,
+        {
+          kind: "post_speech",
+          clientActionId: nextActionId(game.actionSeq, "epi-speech"),
+          actor: dead.principal,
+          channel: "public",
+          content: "お疲れさまでした！",
+        },
+        BASE_NOW_MS + 90_000,
+      );
+      expect(result.emittedEvents[0]?.payload).toMatchObject({
+        kind: "speech_public",
+        content: "お疲れさまでした！",
+      });
+    });
+  });
+
   describe("ClientActionId idempotency and deterministic seed reproducibility", () => {
     it("deduplicates identical retried commands, rejects conflicting parameters, and isolates cache by actor", () => {
       const game = setupStartedVillage({

@@ -214,6 +214,24 @@ describe("deriveActionGuide", () => {
     expect(deadGuide.canVote).toBe(false);
     expect(deadGuide.nightActionKind).toBeNull();
   });
+
+  it("allows public speech for participants while recruiting and in epilogue", () => {
+    const recruitingGuide = deriveActionGuide(
+      makePlayingState({ status: "recruiting", phase: "recruiting" }),
+      true,
+    );
+    expect(recruitingGuide.allowedChannels).toEqual(["public"]);
+
+    const epilogueGuide = deriveActionGuide(
+      makePlayingState({
+        status: "epilogue",
+        phase: "epilogue",
+        you: { playerId: P1, alive: false, role: "seer", wolfMateIds: [] },
+      }),
+      true,
+    );
+    expect(epilogueGuide.allowedChannels).toEqual(["public"]);
+  });
 });
 
 describe("VillageRoomPage", () => {

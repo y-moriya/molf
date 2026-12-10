@@ -207,6 +207,7 @@ class MockWebSocket {
 
 interface MockApi {
   readonly postedSpeeches: string[];
+  readonly postedSpeechChannels: string[];
   readonly postedVotes: string[];
   readonly postedJoins: string[];
 }
@@ -243,6 +244,7 @@ function makeStateWithAvatars(): TrustedSystemState {
 function stubFetch(options: StubFetchOptions = {}): MockApi {
   const state = options.state ?? makeState();
   const postedSpeeches: string[] = [];
+  const postedSpeechChannels: string[] = [];
   const postedVotes: string[] = [];
   const postedJoins: string[] = [];
   const fetchMock = vi.fn(
@@ -251,8 +253,10 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
       if (url.includes("/speeches")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           content?: string;
+          channel?: string;
         };
         postedSpeeches.push(body.content ?? "");
+        postedSpeechChannels.push(body.channel ?? "");
         return new Response(JSON.stringify({ seq: 100 }), { status: 200 });
       }
       if (url.includes("/votes")) {
@@ -338,7 +342,7 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
     },
   );
   vi.stubGlobal("fetch", fetchMock);
-  return { postedSpeeches, postedVotes, postedJoins };
+  return { postedSpeeches, postedSpeechChannels, postedVotes, postedJoins };
 }
 
 beforeEach(() => {
@@ -405,6 +409,43 @@ describe("MobileVillage (real village)", () => {
       await screen.findByText("今日はミオを精査します"),
     ).toBeInTheDocument();
     expect(api.postedSpeeches).toContain("今日はミオを精査します");
+  });
+
+  it("lets a recruiting participant post a public speech on mobile", async () => {
+    const base = makeState();
+    const state: TrustedSystemState = {
+      ...makeRecruitingState(),
+      you: base.you,
+    };
+    const api = stubFetch({ state });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+
+    const input = screen.getByLabelText("発言を入力…");
+    fireEvent.change(input, { target: { value: "よろしくお願いします！" } });
+    fireEvent.click(screen.getByRole("button", { name: "発言を送信" }));
+    expect(await screen.findByText("よろしくお願いします！")).toBeInTheDocument();
+    expect(api.postedSpeechChannels).toContain("public");
+  });
+
+  it("lets a dead epilogue participant post as public (not grave) on mobile", async () => {
+    const base = makeEndedState();
+    const state: TrustedSystemState = {
+      ...base,
+      you: { ...base.you, alive: false },
+      players: base.players.map((p) =>
+        p.playerId === REN ? { ...p, alive: false } : p,
+      ),
+    };
+    const api = stubFetch({ state });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+
+    const input = screen.getByLabelText("発言を入力…");
+    fireEvent.change(input, { target: { value: "お疲れさまでした！" } });
+    fireEvent.click(screen.getByRole("button", { name: "発言を送信" }));
+    expect(await screen.findByText("お疲れさまでした！")).toBeInTheDocument();
+    expect(api.postedSpeechChannels).toEqual(["public"]);
   });
 
   it("shows participants and opens the speaker extraction log", async () => {
