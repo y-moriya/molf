@@ -401,7 +401,7 @@ function NavBar(props: {
 const SETTINGS_KEY = "molf-mobile-settings-v1";
 const DEFAULT_SETTINGS: MvSettings = {
   autoDark: true,
-  notifications: true,
+  notifications: false,
 };
 
 export function MobileVillage(props: MobileVillageProps) {
@@ -604,24 +604,6 @@ export function MobileVillage(props: MobileVillageProps) {
     const remainMs = Math.max(0, Date.parse(phaseEndsAtIso) - nowMs);
     return Math.min(1, remainMs / total);
   })();
-  const notifiedRef = useRef<string>("");
-  useEffect(() => {
-    if (!isWarn || !settings.notifications) return;
-    const key = phaseEndsAtIso ?? "";
-    if (notifiedRef.current === key) return;
-    notifiedRef.current = key;
-    try {
-      if (
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted"
-      ) {
-        new Notification("霧の村", { body: "締切まで1分を切りました。" });
-      }
-    } catch {
-      // notification unavailable
-    }
-  }, [isWarn, settings.notifications, phaseEndsAtIso]);
-
   const dayNumber = state?.dayNumber ?? 2;
   const phaseShort =
     state?.status === "epilogue"
@@ -645,6 +627,31 @@ export function MobileVillage(props: MobileVillageProps) {
     createdEvent.payload.kind === "village_created"
       ? createdEvent.payload.name
       : (state?.villageId ?? villageId);
+
+  // Notify when a village the user participates in starts
+  const prevStatusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const status = state?.status ?? null;
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = status;
+    if (prev !== "recruiting" || status !== "playing") return;
+    const you = state?.you;
+    if (!settings.notifications || you == null || you.playerId == null) {
+      return;
+    }
+    try {
+      if (
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        new Notification("霧の村", {
+          body: `「${villageTitle}」が開始しました。`,
+        });
+      }
+    } catch {
+      // notification unavailable
+    }
+  }, [state, settings.notifications, villageTitle]);
   const appBarTitle =
     screen === "log"
       ? state !== null && state.status !== "playing"
@@ -2038,7 +2045,7 @@ export function MobileVillage(props: MobileVillageProps) {
         // permission request unavailable
       }
       showSnackbar(
-        "更新通知を受け取ります。締切5分前と日付更新でお知らせします。",
+        "更新通知を受け取ります。参加中の村が開始したらお知らせします。",
       );
     } else {
       showSnackbar("更新通知をオフにしました。");
@@ -2076,36 +2083,9 @@ export function MobileVillage(props: MobileVillageProps) {
           </li>
           <li>
             <ListRow
-              icon="dark_mode"
-              title="ダークモード"
-              sub="夜間の長時間プレイ向け配色"
-              trailing="switch"
-              switchOn={settings.autoDark}
-              switchLabel="ダークモード（システム設定に従う）"
-              onSwitchChange={(on) => {
-                updateSettings({ autoDark: on });
-                showSnackbar(
-                  on
-                    ? "ダークモードをオンにしました。端末のシステム設定に従って切り替えます。"
-                    : "ダークモードをオフにしました。ライトモードで表示します。",
-                );
-              }}
-              onClick={() => {
-                const next = !settings.autoDark;
-                updateSettings({ autoDark: next });
-                showSnackbar(
-                  next
-                    ? "ダークモードをオンにしました。端末のシステム設定に従って切り替えます。"
-                    : "ダークモードをオフにしました。ライトモードで表示します。",
-                );
-              }}
-            />
-          </li>
-          <li>
-            <ListRow
               icon="notifications"
               title="更新通知を受け取る"
-              sub="日付更新・締切5分前にプッシュ通知"
+              sub="参加中の村の開始時にプッシュ通知"
               trailing="switch"
               switchOn={settings.notifications}
               switchLabel="更新通知を受け取る"

@@ -713,10 +713,14 @@ describe("MobileVillage (real village)", () => {
       screen.getByText(/9人村・配役（狼2 占1 霊1 狩1 狂1 村3）/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("switch", {
+      screen.queryByRole("switch", {
         name: "ダークモード（システム設定に従う）",
       }),
-    ).toHaveAttribute("aria-checked", "true");
+    ).toBeNull();
+    expect(screen.queryByText("ダークモード")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "更新通知を受け取る" }),
+    ).toHaveAttribute("aria-checked", "false");
 
     fireEvent.click(screen.getByLabelText("前の画面に戻る"));
     await waitFor(() => {
