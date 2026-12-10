@@ -37,8 +37,12 @@ export {
   type MolfRunnerServerEntryOptions,
   type RunInitCliOptions,
   type RunInitCliResult,
+  type RunUninstallCliOptions,
+  type RunUninstallCliResult,
   registerRunnerInClaudeJsonFile,
   runInitCli,
+  runUninstallCli,
+  unregisterRunnerFromClaudeJsonFile,
 } from "./init-cli";
 export {
   DeterministicRuleLlmAdapter,

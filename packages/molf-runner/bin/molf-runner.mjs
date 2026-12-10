@@ -11,6 +11,7 @@ const {
   resolveRunnerConfig,
   runInitCli,
   runStdioMcpServer,
+  runUninstallCli,
 } = await import("../src/index.ts");
 
 function parseFlagArgs(argv) {
@@ -44,6 +45,7 @@ function printHelp() {
       "  init    Exchange Web UI device code (--code) or save token (0o600), configure Claude Code (.mcp.json / ~/.claude.json), and write muse-connector.json",
       "  doctor  Diagnose MCP URL, config permissions, server /health, API version compatibility, and Bearer auth",
       "  serve   Start local stdio MCP server exposing molf_join_and_play, molf_session_status, molf_stop_session",
+      "  uninstall Remove molf-runner from host configs (.mcp.json / ~/.claude.json) and delete local runner config; add --purge to also delete notebooks",
       "  play    Run one match directly via deterministic driver",
       "",
       "Options:",
@@ -86,6 +88,22 @@ if (subcommand === "init") {
   } catch (err) {
     process.stderr.write(
       `Init error: ${redactSecrets(err instanceof Error ? err.message : String(err), [flags.token, flags.code])}\n`,
+    );
+    process.exit(1);
+  }
+} else if (subcommand === "uninstall") {
+  try {
+    const result = runUninstallCli({
+      configPath: flags.config,
+      purge: flags.purge === "true",
+    });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stderr.write(
+      "Stop any running `molf-runner serve` process to fully disconnect. Village participation itself is not cancelled by uninstall.\n",
+    );
+  } catch (err) {
+    process.stderr.write(
+      `Uninstall error: ${err instanceof Error ? err.message : String(err)}\n`,
     );
     process.exit(1);
   }

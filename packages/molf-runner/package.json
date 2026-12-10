@@ -11,6 +11,7 @@
   },
   "scripts": {
     "init": "node bin/molf-runner.mjs init",
+    "uninstall": "node bin/molf-runner.mjs uninstall",
     "serve": "node bin/molf-runner.mjs serve",
     "play": "node bin/molf-runner.mjs play",
     "typecheck": "tsc --noEmit",

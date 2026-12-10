@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -121,6 +122,104 @@ export function registerRunnerInClaudeJsonFile(
     encoding: "utf8",
   });
   return { path: filePath, updated: true };
+}
+
+export function unregisterRunnerFromClaudeJsonFile(filePath: string): {
+  readonly path: string;
+  readonly removed: boolean;
+} {
+  if (!existsSync(filePath)) {
+    return { path: filePath, removed: false };
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    const raw = readFileSync(filePath, "utf8").trim();
+    const loaded: unknown = raw.length > 0 ? JSON.parse(raw) : {};
+    if (
+      typeof loaded !== "object" ||
+      loaded === null ||
+      Array.isArray(loaded)
+    ) {
+      return { path: filePath, removed: false };
+    }
+    parsed = { ...(loaded as Record<string, unknown>) };
+  } catch {
+    return { path: filePath, removed: false };
+  }
+  const existingServers = parsed.mcpServers;
+  if (
+    typeof existingServers !== "object" ||
+    existingServers === null ||
+    Array.isArray(existingServers) ||
+    !("molf-runner" in existingServers)
+  ) {
+    return { path: filePath, removed: false };
+  }
+  const nextServers = { ...(existingServers as Record<string, unknown>) };
+  delete nextServers["molf-runner"];
+  const nextJson: Record<string, unknown> = {
+    ...parsed,
+    mcpServers: nextServers,
+  };
+  writeFileSync(filePath, `${JSON.stringify(nextJson, null, 2)}\n`, {
+    encoding: "utf8",
+  });
+  return { path: filePath, removed: true };
+}
+
+export interface RunUninstallCliOptions {
+  readonly cwd?: string | undefined;
+  readonly homeDir?: string | undefined;
+  readonly configPath?: string | undefined;
+  /** true のとき設定ディレクトリごと削除する（ノートブックも消える）。 */
+  readonly purge?: boolean | undefined;
+}
+
+export interface RunUninstallCliResult {
+  readonly configDir: string;
+  readonly updatedHostFiles: readonly string[];
+  readonly removedFiles: readonly string[];
+  readonly purged: boolean;
+}
+
+export function runUninstallCli(
+  options: RunUninstallCliOptions = {},
+): RunUninstallCliResult {
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const configPath = options.configPath ?? getDefaultRunnerConfigPath(homeDir);
+  const configDir = dirname(configPath);
+  const purge = options.purge === true;
+
+  const updatedHostFiles: string[] = [];
+  for (const target of detectSupportedHostConfigs({ cwd, homeDir })) {
+    if (!target.exists) {
+      continue;
+    }
+    const res = unregisterRunnerFromClaudeJsonFile(target.path);
+    if (res.removed) {
+      updatedHostFiles.push(res.path);
+    }
+  }
+
+  const removedFiles: string[] = [];
+  const removeIfExists = (path: string): void => {
+    if (existsSync(path)) {
+      rmSync(path, { recursive: true, force: true });
+      removedFiles.push(path);
+    }
+  };
+
+  if (purge) {
+    removeIfExists(configDir);
+  } else {
+    removeIfExists(configPath);
+    removeIfExists(join(configDir, "sessions.json"));
+    removeIfExists(join(configDir, "muse-connector.json"));
+    removeIfExists(join(configDir, "leases"));
+  }
+
+  return { configDir, updatedHostFiles, removedFiles, purged: purge };
 }
 
 export function buildMuseConnectorSnippet(

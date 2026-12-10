@@ -69,6 +69,7 @@ import {
   redactSecrets,
   resolveRunnerConfig,
   runInitCli,
+  runUninstallCli,
   saveNotebook,
   saveRunnerConfig,
   saveStoredSessions,
@@ -1201,6 +1202,54 @@ describe("@molf/runner driver, fallback, stdio MCP, and init CLI", () => {
     expect(userClaude).toContain('"molf-runner"');
     expect(userClaude).not.toContain("molf_tok_init_secret_7890");
     expect(existsSync(initRes.configPath)).toBe(true);
+  });
+
+  it("uninstall removes runner entries and local config, purge also removes notebooks", () => {
+    const tempRoot = createTempDir();
+    const projectDir = join(tempRoot, "proj");
+    const homeDir = join(tempRoot, "home");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(homeDir, { recursive: true });
+    writeFileSync(
+      join(projectDir, ".mcp.json"),
+      `${JSON.stringify({ mcpServers: { "molf-runner": { command: "node" }, other: { command: "other" } } })}\n`,
+    );
+    writeFileSync(
+      join(homeDir, ".claude.json"),
+      `${JSON.stringify({ mcpServers: { "molf-runner": { command: "node" } } })}\n`,
+    );
+    const configDir = join(homeDir, ".config", "molf-runner");
+    mkdirSync(join(configDir, "notebooks"), { recursive: true });
+    writeFileSync(
+      join(configDir, "config.json"),
+      `${JSON.stringify({ token: "molf_tok_uninstall_secret" })}\n`,
+    );
+    writeFileSync(join(configDir, "sessions.json"), "[]\n");
+    writeFileSync(join(configDir, "notebooks", "v_1.json"), "{}\n");
+
+    const res = runUninstallCli({ cwd: projectDir, homeDir });
+    expect(res.updatedHostFiles).toHaveLength(2);
+    expect(
+      JSON.parse(readFileSync(join(projectDir, ".mcp.json"), "utf8"))
+        .mcpServers,
+    ).toEqual({ other: { command: "other" } });
+    expect(
+      JSON.parse(readFileSync(join(homeDir, ".claude.json"), "utf8"))
+        .mcpServers,
+    ).toEqual({});
+    expect(existsSync(join(configDir, "config.json"))).toBe(false);
+    expect(existsSync(join(configDir, "sessions.json"))).toBe(false);
+    expect(existsSync(join(configDir, "notebooks", "v_1.json"))).toBe(true);
+    expect(JSON.stringify(res)).not.toContain("molf_tok_uninstall_secret");
+
+    const purged = runUninstallCli({
+      cwd: projectDir,
+      homeDir,
+      purge: true,
+    });
+    expect(purged.purged).toBe(true);
+    expect(existsSync(configDir)).toBe(false);
+    expect(purged.updatedHostFiles).toHaveLength(0);
   });
 
   it("exchanges Web UI device code via init CLI, writes 0o600 config & muse-connector.json without leaking tokens, and defaults to node + bin path", async () => {

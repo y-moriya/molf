@@ -1594,6 +1594,20 @@ describe("UI improvements from playtest feedback", () => {
     expect(promptEl).toHaveTextContent("build_persona");
     expect(promptEl).toHaveTextContent("list_villages");
 
+    // 対局後の切断方法（無効化・トークン取り消し・停止時の参加状態）の説明がある
+    expect(screen.getByText("対局後の切断方法")).toBeInTheDocument();
+    expect(
+      screen.getByText(/pnpm --filter @molf\/runner uninstall/),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).toContain(
+      "取り消し」ボタンで無効化できます",
+    );
+    expect(
+      screen.getByText(
+        /取り消されません。参加はサーバー側の村の名簿に残ります/,
+      ),
+    ).toBeInTheDocument();
+
     // ペルソナはカテゴリ別アコーディオンで、初期表示は基本カテゴリだけ開く
     expect(
       screen.queryByRole("radio", { name: /牛男爵/ }),
