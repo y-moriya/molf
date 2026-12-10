@@ -1550,6 +1550,26 @@ function parseGameEvent(raw: unknown): GameEvent | null {
         alivePlayerIds,
       };
     }
+    case "system_message": {
+      if (
+        typeof raw.messageId !== "string" ||
+        raw.messageId.length === 0 ||
+        typeof raw.title !== "string" ||
+        raw.title.length === 0 ||
+        typeof raw.body !== "string" ||
+        raw.body.length === 0 ||
+        (raw.expiresAt !== null && typeof raw.expiresAt !== "string")
+      ) {
+        return null;
+      }
+      return {
+        kind: "system_message",
+        messageId: raw.messageId,
+        title: raw.title,
+        body: raw.body,
+        expiresAt: raw.expiresAt,
+      };
+    }
     default:
       return null;
   }

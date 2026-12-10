@@ -200,6 +200,8 @@ class MockD1Database implements D1Database {
   readonly villages: MockVillageRow[] = [];
   readonly villagePlayers: MockVillagePlayerRow[] = [];
   readonly personas: MockPersonaRow[] = [];
+  readonly systemBroadcasts: Record<string, unknown>[] = [];
+  readonly systemDeliveries: Record<string, unknown>[] = [];
   failOnUpdateLastUsed = false;
 
   prepare(query: string): D1PreparedStatement {
@@ -352,6 +354,29 @@ class MockD1Database implements D1Database {
   }
 
   executeAll(query: string, bindings: unknown[]): Record<string, unknown>[] {
+    if (
+      query.includes(
+        "FROM villages_index WHERE status IN ('recruiting', 'playing')",
+      )
+    ) {
+      return this.villages
+        .filter((v) => v.status === "recruiting" || v.status === "playing")
+        .map((v) => ({ id: v.id, title: v.title, status: v.status }));
+    }
+    if (query.includes("FROM system_broadcasts")) {
+      return [...this.systemBroadcasts]
+        .sort((a, b) =>
+          String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+        )
+        .slice(0, 50)
+        .map((r) => ({ ...r }));
+    }
+    if (query.includes("FROM system_deliveries WHERE broadcast_id = ?")) {
+      const broadcastId = bindings[0];
+      return this.systemDeliveries
+        .filter((d) => d.broadcast_id === broadcastId)
+        .map((d) => ({ ...d }));
+    }
     if (query.includes("SELECT id, avatar_url FROM users WHERE id IN")) {
       const idSet = new Set(bindings);
       return this.users
@@ -873,6 +898,84 @@ class MockD1Database implements D1Database {
         return 1;
       }
     }
+
+    if (query.includes("INSERT INTO system_broadcasts")) {
+      const [
+        id,
+        title,
+        body,
+        scope,
+        villageId,
+        expiresAt,
+        createdBy,
+        createdAt,
+      ] = bindings;
+      if (
+        typeof id === "string" &&
+        typeof title === "string" &&
+        typeof body === "string" &&
+        typeof scope === "string" &&
+        (villageId === null || typeof villageId === "string") &&
+        (expiresAt === null || typeof expiresAt === "string") &&
+        typeof createdBy === "string" &&
+        typeof createdAt === "string"
+      ) {
+        this.systemBroadcasts.push({
+          id,
+          title,
+          body,
+          scope,
+          village_id: villageId,
+          expires_at: expiresAt,
+          created_by_user_id: createdBy,
+          created_at: createdAt,
+        });
+        return 1;
+      }
+      return 0;
+    }
+
+    if (query.includes("INSERT INTO system_deliveries")) {
+      if (query.includes("'skipped'")) {
+        const [broadcastId, villageId, detail, deliveredAt] = bindings;
+        if (
+          typeof broadcastId === "string" &&
+          typeof villageId === "string" &&
+          typeof deliveredAt === "string"
+        ) {
+          this.systemDeliveries.push({
+            broadcast_id: broadcastId,
+            village_id: villageId,
+            event_seq: null,
+            status: "skipped",
+            detail: typeof detail === "string" ? detail : null,
+            delivered_at: deliveredAt,
+          });
+          return 1;
+        }
+        return 0;
+      }
+      const [broadcastId, villageId, seq, status, detail, deliveredAt] =
+        bindings;
+      if (
+        typeof broadcastId === "string" &&
+        typeof villageId === "string" &&
+        (seq === null || typeof seq === "number") &&
+        typeof status === "string" &&
+        typeof deliveredAt === "string"
+      ) {
+        this.systemDeliveries.push({
+          broadcast_id: broadcastId,
+          village_id: villageId,
+          event_seq: seq,
+          status,
+          detail: typeof detail === "string" ? detail : null,
+          delivered_at: deliveredAt,
+        });
+        return 1;
+      }
+      return 0;
+    }
     return 0;
   }
 }
@@ -1060,6 +1163,17 @@ function createTestEnv(options?: {
             status: 201,
             headers: { "Content-Type": "application/json" },
           },
+        );
+      }
+      if (url.pathname === "/internal/system-message") {
+        const body: unknown = JSON.parse(await request.text());
+        const record =
+          typeof body === "object" && body !== null
+            ? (body as Record<string, unknown>)
+            : {};
+        return new Response(
+          JSON.stringify({ ok: true, seq: 99, villageId: _id, echo: record }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -1891,6 +2005,168 @@ describe("app.ts", () => {
       env,
     );
     expect(allowed.status).toBe(200);
+  });
+
+  it("broadcasts system messages only for admins, with preview, audit, and scope checks", async () => {
+    const doCalls: { id: string; body: unknown }[] = [];
+    const { env: baseEnv, db } = createTestEnv({
+      doHandler: async (id, request) => {
+        const url = new URL(request.url);
+        if (url.pathname === "/internal/system-message") {
+          const body: unknown = JSON.parse(await request.text());
+          doCalls.push({ id, body });
+          return new Response(JSON.stringify({ ok: true, seq: 99 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    const env: Env = {
+      ...baseEnv,
+      ARCHIVE_ADMIN_DISCORD_USER_ID: "999000111222",
+    };
+    db.users.push({
+      id: "u_sys_admin",
+      discord_user_id: "999000111222",
+      display_name: "Admin",
+      avatar_url: null,
+      role: "player",
+      created_at: "2026-01-01T00:00:00.000Z",
+    });
+    const adminToken = "molf_tok_sys_admin";
+    const userToken = "molf_tok_sys_user";
+    await seedValidToken(db, adminToken, { user_id: "u_sys_admin" });
+    await seedValidToken(db, userToken, { user_id: "u_sys_user" });
+    const mk = (id: string, status: string) => ({
+      id,
+      title: id,
+      status,
+      player_count: 3,
+      max_players: 8,
+      created_by: "u_sys_admin",
+      r2_prefix: null,
+      created_at: "2026-12-01T00:00:00.000Z",
+      archived_at: null,
+    });
+    db.villages.push(
+      mk("v_sys_recruiting", "recruiting"),
+      mk("v_sys_playing", "playing"),
+      mk("v_sys_epilogue", "epilogue"),
+      mk("v_sys_archived", "archived"),
+    );
+    const payload = {
+      scope: "all",
+      title: "ランナー更新のお願い（参加中の方へ）",
+      body: "git pull して pnpm install し、ランナーを再起動してください。",
+    };
+    const post = (
+      path: string,
+      token?: string,
+      body: unknown = payload,
+    ): ReturnType<typeof app.fetch> =>
+      app.fetch(
+        new Request(`https://api.test${path}`, {
+          method: "POST",
+          headers: {
+            ...(token !== undefined
+              ? { Authorization: `Bearer ${token}` }
+              : {}),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+        env,
+      );
+
+    expect((await post("/admin/system-messages")).status).toBe(401);
+    expect((await post("/admin/system-messages", userToken)).status).toBe(403);
+    expect(
+      (await post("/admin/system-messages/preview", userToken)).status,
+    ).toBe(403);
+
+    const preview = await post("/admin/system-messages/preview", adminToken);
+    expect(preview.status).toBe(200);
+    const previewBody = (await preview.json()) as {
+      recipientCount: number;
+      recipients: { villageId: string; status: string }[];
+    };
+    expect(previewBody.recipientCount).toBe(2);
+    expect(previewBody.recipients.map((r) => r.villageId).sort()).toEqual([
+      "v_sys_playing",
+      "v_sys_recruiting",
+    ]);
+
+    const expired = await post("/admin/system-messages", adminToken, {
+      ...payload,
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    expect(expired.status).toBe(400);
+
+    const created = await post("/admin/system-messages", adminToken);
+    expect(created.status).toBe(200);
+    const createdBody = (await created.json()) as {
+      broadcastId: string;
+      deliveredCount: number;
+      deliveries: { villageId: string; status: string; seq: number | null }[];
+    };
+    expect(createdBody.deliveredCount).toBe(2);
+    expect(doCalls.map((c) => c.id).sort()).toEqual([
+      "v_sys_playing",
+      "v_sys_recruiting",
+    ]);
+    const firstCallBody = doCalls[0]?.body as {
+      messageId?: unknown;
+      title?: unknown;
+    };
+    expect(firstCallBody.messageId).toBe(createdBody.broadcastId);
+    expect(firstCallBody.title).toContain("ランナー更新のお願い");
+    expect(db.systemBroadcasts).toHaveLength(1);
+    expect(
+      db.systemDeliveries.filter((d) => d.status === "delivered"),
+    ).toHaveLength(2);
+
+    const epiRes = await post("/admin/system-messages", adminToken, {
+      scope: "village",
+      villageId: "v_sys_epilogue",
+      title: "t",
+      body: "b",
+    });
+    expect(epiRes.status).toBe(200);
+    const epiBody = (await epiRes.json()) as { deliveredCount: number };
+    expect(epiBody.deliveredCount).toBe(1);
+
+    const archRes = await post("/admin/system-messages", adminToken, {
+      scope: "village",
+      villageId: "v_sys_archived",
+      title: "t",
+      body: "b",
+    });
+    expect(archRes.status).toBe(200);
+    const archBody = (await archRes.json()) as {
+      deliveredCount: number;
+      skippedCount: number;
+    };
+    expect(archBody.deliveredCount).toBe(0);
+    expect(archBody.skippedCount).toBe(1);
+    expect(doCalls).toHaveLength(3);
+
+    const list = await app.fetch(
+      new Request("https://api.test/admin/system-messages", {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      env,
+    );
+    expect(list.status).toBe(200);
+    const listBody = (await list.json()) as {
+      broadcasts: { id: string; deliveries: unknown[] }[];
+    };
+    expect(listBody.broadcasts).toHaveLength(3);
+    const firstBroadcast = listBody.broadcasts.find(
+      (b) => b.id === createdBody.broadcastId,
+    );
+    expect(firstBroadcast?.deliveries).toHaveLength(2);
   });
 
   function buildTestPersona(id: string, name = "鋭い村人"): PersonaDocument {

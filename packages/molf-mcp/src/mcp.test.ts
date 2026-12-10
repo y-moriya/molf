@@ -52,7 +52,11 @@ import { createMolfMcpFetchHandler } from "./handler";
 import { runExternalAgentMatch } from "./runner";
 import { buildTurnContextPacket } from "./turn-context";
 import { estimateTokens, McpUsageRecorder } from "./usage";
-import { isHighPriorityEvent, waitForVillageEvents } from "./wait";
+import {
+  evaluateWakeCondition,
+  isHighPriorityEvent,
+  waitForVillageEvents,
+} from "./wait";
 
 function mustUserId(raw: string): UserId {
   const parsed = parseUserId(raw);
@@ -958,6 +962,142 @@ describe("waitForVillageEvents two-stage wakeup & progress", () => {
         [selfSpeech],
       ),
     ).toBe(false);
+  });
+
+  it("wakes immediately on system_message regardless of wakeOn, and surfaces it as trusted", async () => {
+    const villageId = mustVillageId("v_wait_sys_01");
+    const state = makeBaseState({ villageId, phase: "day", dayNumber: 2 });
+    const sysEvent = makeTestEvent(
+      21,
+      2,
+      "day",
+      {
+        kind: "system_message",
+        messageId: "broadcast-1",
+        title: "ランナー更新のお願い（参加中の方へ）",
+        body: "git pull して pnpm install し、ランナーを再起動してください。",
+        expiresAt: null,
+      },
+      villageId,
+    );
+    const expiredEvent = makeTestEvent(
+      22,
+      2,
+      "day",
+      {
+        kind: "system_message",
+        messageId: "broadcast-expired",
+        title: "期限切れ",
+        body: "古い連絡",
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      },
+      villageId,
+    );
+
+    const wake = evaluateWakeCondition({
+      wakeOnSet: new Set(),
+      newEvents: [sysEvent],
+      fetched: {
+        latestSeq: 21,
+        trustedSystemState: state,
+        events: [sysEvent],
+        truncated: false,
+      },
+      currentNowMs: Date.parse("2026-01-01T00:01:00.000Z"),
+      deadlineLeadMs: 25_000,
+      firstNewSpeechAtMs: null,
+      lastNewSpeechAtMs: null,
+      timing: {
+        debounceMs: 300,
+        maxWaitMs: 2_000,
+        minBatchEvents: 4,
+        pollIntervalMs: 350,
+        progressIntervalMs: 2_000,
+      },
+    });
+    expect(wake).toBe("system_message");
+
+    const mockApiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async () => ({
+        latestSeq: 22,
+        hasMoreEvents: false,
+        trustedSystemState: state,
+        events: [sysEvent, expiredEvent],
+      }),
+      getEvents: async (_vId, input) => ({
+        latestSeq: 22,
+        hasMoreEvents: false,
+        trustedSystemState: state,
+        events: [sysEvent, expiredEvent].filter(
+          (e) => e.seq > (input?.afterSeq ?? 0),
+        ),
+      }),
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getPersona: async () => {
+        throw new Error("unused");
+      },
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const result = await waitForVillageEvents({
+      apiClient: mockApiClient,
+      villageId,
+      afterSeq: 0,
+      timeoutSeconds: 5,
+      wakeOn: [],
+    });
+    expect(result.structuredContent.wakeReason).toBe("system_message");
+    expect(result.structuredContent.timedOut).toBe(false);
+    expect(result.structuredContent.systemMessages).toEqual([
+      {
+        seq: sysEvent.seq,
+        messageId: "broadcast-1",
+        channel: "system",
+        speaker: "system",
+        title: "ランナー更新のお願い（参加中の方へ）",
+        body: "git pull して pnpm install し、ランナーを再起動してください。",
+        expiresAt: null,
+      },
+    ]);
+    expect(result.isolatedText).toContain("TRUSTED - from operators");
+    expect(result.isolatedText).toContain("channel=system speaker=system");
   });
 
   it("debounces normal speeches into batches and returns normal timeout with progress updates", async () => {

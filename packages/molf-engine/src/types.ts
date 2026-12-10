@@ -305,6 +305,14 @@ export type GameEvent =
         readonly targetPlayerId: PlayerId;
       }[];
       readonly alivePlayerIds: readonly PlayerId[];
+    }
+  | {
+      // 運営からのシステムメッセージ。プレイヤーは作成できず、内部経路でのみ追加される。
+      readonly kind: "system_message";
+      readonly messageId: string;
+      readonly title: string;
+      readonly body: string;
+      readonly expiresAt: string | null;
     };
 
 export interface GameEventEnvelope {

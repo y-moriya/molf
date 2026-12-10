@@ -844,11 +844,12 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                     <li
                       key={item.seq}
                       className={
-                        item.category === "speech"
+                        (item.category === "speech"
                           ? `log-item log-speech channel-${item.channel ?? "public"}`
                           : item.category === "secret"
                             ? "log-item log-secret"
-                            : "log-item log-system"
+                            : "log-item log-system") +
+                        (item.systemMessage === true ? " log-operator" : "")
                       }
                     >
                       <div className="log-item-head">

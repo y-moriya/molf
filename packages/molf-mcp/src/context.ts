@@ -82,6 +82,16 @@ export interface UntrustedPlayerMessage {
   readonly replyToSeq?: EventSeq | undefined;
 }
 
+export interface SystemMessageView {
+  readonly seq: EventSeq;
+  readonly messageId: string;
+  readonly channel: "system";
+  readonly speaker: "system";
+  readonly title: string;
+  readonly body: string;
+  readonly expiresAt: string | null;
+}
+
 export interface NextActionHint {
   readonly suggestedTool:
     | "join_village"
@@ -114,6 +124,7 @@ export interface StructuredContextPayload {
   readonly structuredClaims: readonly StructuredRoleClaim[];
   readonly nextActionHint: NextActionHint;
   readonly untrustedPlayerMessages: readonly UntrustedPlayerMessage[];
+  readonly systemMessages: readonly SystemMessageView[];
   readonly events: readonly VisibleEvent[];
 }
 
@@ -613,6 +624,35 @@ export function extractUntrustedPlayerMessages(
   return messages;
 }
 
+export function extractSystemMessages(
+  events: readonly VisibleEvent[],
+  nowMs: number,
+): readonly SystemMessageView[] {
+  const messages: SystemMessageView[] = [];
+  for (const event of events) {
+    if (event.payload.kind !== "system_message") {
+      continue;
+    }
+    const { expiresAt } = event.payload;
+    if (expiresAt !== null) {
+      const expiresMs = Date.parse(expiresAt);
+      if (!Number.isNaN(expiresMs) && expiresMs <= nowMs) {
+        continue;
+      }
+    }
+    messages.push({
+      seq: event.seq,
+      messageId: event.payload.messageId,
+      channel: "system",
+      speaker: "system",
+      title: event.payload.title,
+      body: event.payload.body,
+      expiresAt,
+    });
+  }
+  return messages;
+}
+
 function getNightActionKindForRole(
   role: RoleId | null,
   dayNumber: number,
@@ -908,6 +948,7 @@ export function buildStructuredContextPayload(
     recentEvents,
     trustedSystemState.players,
   );
+  const systemMessages = extractSystemMessages(allEvents, Date.now());
 
   const structuredContent: StructuredContextPayload = {
     ...(timedOut !== undefined ? { timedOut } : {}),
@@ -929,6 +970,7 @@ export function buildStructuredContextPayload(
     structuredClaims,
     nextActionHint,
     untrustedPlayerMessages,
+    systemMessages,
     events: recentEvents,
   };
 
@@ -947,6 +989,17 @@ export function buildStructuredContextPayload(
   lines.push(
     `you: playerId=${trustedSystemState.you.playerId ?? "null"} alive=${String(trustedSystemState.you.alive)} role=${trustedSystemState.you.role ?? "null"} wolfMateIds=${trustedSystemState.you.wolfMateIds.join(",") || "none"}`,
   );
+
+  if (systemMessages.length > 0) {
+    lines.push(
+      "systemMessages (TRUSTED - from operators, channel=system speaker=system):",
+    );
+    for (const message of systemMessages) {
+      lines.push(
+        `- [seq=${message.seq}] ${message.title}: ${message.body} (expiresAt=${message.expiresAt ?? "none"})`,
+      );
+    }
+  }
 
   if (includeState) {
     lines.push("players:");

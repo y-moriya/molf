@@ -491,6 +491,7 @@ export interface RenderedEventItem {
   readonly title: string;
   readonly body: string;
   readonly voteTable?: VoteTalliedTableData | undefined;
+  readonly systemMessage?: boolean | undefined;
 }
 
 export function formatPlayerNameWithId(
@@ -732,6 +733,14 @@ export function formatVisibleEvent(
         category: "system",
         title: "遠吠え",
         body: "どこからか人狼の遠吠えが聞こえた…。",
+      };
+    case "system_message":
+      return {
+        ...base,
+        category: "system",
+        title: p.title,
+        body: p.body,
+        systemMessage: true,
       };
   }
 }

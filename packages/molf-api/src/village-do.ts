@@ -6,6 +6,7 @@ import {
   type CampId,
   type CreateVillageInput,
   createVillage,
+  type EventPhase,
   type EventSeq,
   type GameEventEnvelope,
   type GamePhase,
@@ -1370,6 +1371,96 @@ export class VillageDO extends DurableObject<Env> {
     });
   }
 
+  private async handleInternalSystemMessage(
+    request: Request,
+  ): Promise<Response> {
+    let rawBody: unknown;
+    try {
+      rawBody = parseJsonUnknown(await request.text());
+    } catch {
+      return validationErrorResponse("Invalid JSON body");
+    }
+    if (!isPlainObject(rawBody)) {
+      return validationErrorResponse("Request body must be an object");
+    }
+    const { messageId, title, body, expiresAt } = rawBody;
+    if (
+      typeof messageId !== "string" ||
+      messageId.length === 0 ||
+      messageId.length > 128 ||
+      typeof title !== "string" ||
+      title.length === 0 ||
+      title.length > 200 ||
+      typeof body !== "string" ||
+      body.length === 0 ||
+      body.length > 4000 ||
+      !(
+        expiresAt === null ||
+        expiresAt === undefined ||
+        typeof expiresAt === "string"
+      )
+    ) {
+      return validationErrorResponse("Invalid system message payload");
+    }
+    const expiresAtValue = typeof expiresAt === "string" ? expiresAt : null;
+    if (expiresAtValue !== null && Number.isNaN(Date.parse(expiresAtValue))) {
+      return validationErrorResponse("Invalid expiresAt");
+    }
+
+    const loaded = this.loadVillageState();
+    if (loaded === null) {
+      return errorResponse({
+        code: "NOT_FOUND",
+        message: "Village not found",
+        retryable: false,
+      });
+    }
+    const state = loaded.state;
+    const seq = parseEventSeq(state.nextSeq);
+    if (seq === null) {
+      return validationErrorResponse("Invalid village state");
+    }
+    const phase: EventPhase =
+      state.status === "recruiting"
+        ? "recruiting"
+        : state.status === "epilogue" || state.status === "archived"
+          ? "epilogue"
+          : state.phase;
+    const nowMs = Date.now();
+    const envelope: GameEventEnvelope = {
+      seq,
+      villageId: state.villageId,
+      occurredAt: new Date(nowMs).toISOString(),
+      phase,
+      dayNumber: state.dayNumber,
+      visibility: { kind: "public" },
+      payload: {
+        kind: "system_message",
+        messageId,
+        title,
+        body,
+        expiresAt: expiresAtValue,
+      },
+    };
+    const nextState: VillageState = {
+      ...state,
+      nextSeq: state.nextSeq + 1,
+      events: [...state.events, envelope],
+    };
+    this.persistTransition(
+      nextState,
+      [envelope],
+      loaded.epilogueDurationMs,
+      nowMs,
+    );
+    this.broadcastEvents([envelope], nextState);
+    return jsonResponse({
+      ok: true,
+      seq: envelope.seq,
+      villageId: state.villageId,
+    });
+  }
+
   private async handleInternalArchive(): Promise<Response> {
     const result = await this.archiveVillage(Date.now());
     if (!result.ok) {
@@ -1401,6 +1492,12 @@ export class VillageDO extends DurableObject<Env> {
     }
     if (request.method === "POST" && url.pathname === "/internal/archive") {
       return this.handleInternalArchive();
+    }
+    if (
+      request.method === "POST" &&
+      url.pathname === "/internal/system-message"
+    ) {
+      return this.handleInternalSystemMessage(request);
     }
     return errorResponse({
       code: "NOT_FOUND",

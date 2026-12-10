@@ -19,6 +19,7 @@ import type { RunnerLlmAdapter } from "./llm-adapter";
 import {
   applyNotebookPatch,
   loadNotebook,
+  type NotebookSystemMessage,
   recordUsageInNotebook,
   saveNotebook,
   summarizeNotebookUsage,
@@ -60,6 +61,22 @@ export interface DriverSessionStatus {
   readonly totalOutputTokens: number;
   readonly totalPacketBytes: number;
   readonly lastError?: string | undefined;
+  readonly lastSystemMessage?: NotebookSystemMessage | null | undefined;
+}
+
+function latestSystemMessage(
+  notebook: VillageNotebookState,
+): NotebookSystemMessage | null {
+  const nowMs = Date.now();
+  const messages = notebook.systemMessages ?? [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message === undefined) continue;
+    if (message.expiresAt === null) return message;
+    const expiresMs = Date.parse(message.expiresAt);
+    if (Number.isNaN(expiresMs) || expiresMs > nowMs) return message;
+  }
+  return null;
 }
 
 export interface MolfGameDriverResult {
@@ -84,6 +101,7 @@ const DEFAULT_WAKE_ON: readonly WakeOnCondition[] = [
   "deadline_approaching",
   "speech_batch",
   "mention_or_question",
+  "system_message",
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -308,6 +326,9 @@ export class MolfGameDriver {
     const executeDecisionTurn = async (wakeReason: string): Promise<void> => {
       const packet = await fetchTurnContextPacket();
       notebook = syncNotebookWithPacket(notebook, packet);
+      this.updateStatus({
+        lastSystemMessage: latestSystemMessage(notebook),
+      });
 
       const status = packet.phaseInfo.status;
       if (status !== "playing") {
@@ -529,6 +550,7 @@ export class MolfGameDriver {
         currentPhase: initialPacket.phaseInfo.phase,
         dayNumber: initialPacket.phaseInfo.dayNumber,
         lastSeq: notebook.lastSeq,
+        lastSystemMessage: latestSystemMessage(notebook),
       });
 
       if (
@@ -724,6 +746,7 @@ export class MolfGameDriver {
           lastSeq: notebook.lastSeq,
           waitCalls,
           decisionTurns,
+          lastSystemMessage: latestSystemMessage(notebook),
         });
 
         let resolvedWakeReason: string | null = wakeReason;
@@ -736,6 +759,7 @@ export class MolfGameDriver {
                 e.payload?.kind === "phase_changed" ||
                 e.payload?.kind === "game_started" ||
                 e.payload?.kind === "player_executed" ||
+                e.payload?.kind === "system_message" ||
                 e.payload?.kind === "night_victims_revealed",
             )
           ) {

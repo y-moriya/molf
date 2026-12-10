@@ -2005,4 +2005,74 @@ describe("@molf/engine visibility & security", () => {
       }
     });
   });
+
+  describe("7. 運営システムメッセージの公開投影", () => {
+    it("projects system_message to spectators and participants unchanged", () => {
+      const clock = new TestClock();
+      const creatorId = mustUserId("u_sys_creator");
+      const villageId = mustVillageId("v_sys_msg_01");
+      const state = mustCreateVillage(
+        {
+          villageId,
+          creatorUserId: creatorId,
+          name: "システムメッセージ村",
+          rngSeed: 42,
+          roleComposition: {
+            villager: 3,
+            werewolf: 1,
+            madman: 0,
+            seer: 1,
+            medium: 0,
+            bodyguard: 0,
+          },
+        },
+        clock.now(),
+      );
+      const envelope: VillageState["events"][number] = {
+        seq: mustEventSeq(state.nextSeq),
+        villageId,
+        occurredAt: new Date(clock.now()).toISOString(),
+        phase: "recruiting",
+        dayNumber: 0,
+        visibility: { kind: "public" },
+        payload: {
+          kind: "system_message",
+          messageId: "broadcast-1",
+          title: "ランナー更新のお願い（参加中の方へ）",
+          body: "cloneしたリポジトリで git pull し、pnpm install してランナーを再起動してください。",
+          expiresAt: null,
+        },
+      };
+      const withMessage: VillageState = {
+        ...state,
+        events: [...state.events, envelope],
+        nextSeq: state.nextSeq + 1,
+      };
+
+      const viewers: Viewer[] = [
+        { kind: "unauthenticated" },
+        { kind: "user", userId: creatorId },
+        { kind: "user", userId: mustUserId("u_sys_other") },
+      ];
+      for (const viewer of viewers) {
+        const projected = projectEventsForViewer(
+          withMessage.events,
+          viewer,
+          withMessage,
+        );
+        const found = projected.find(
+          (e) => e.payload.kind === "system_message",
+        );
+        expect(found).toBeDefined();
+        if (found?.payload.kind === "system_message") {
+          expect(found.payload.messageId).toBe("broadcast-1");
+          expect(found.payload.title).toBe(
+            "ランナー更新のお願い（参加中の方へ）",
+          );
+          expect(found.payload.body).toContain("git pull");
+          expect(found.payload.expiresAt).toBeNull();
+        }
+      }
+    });
+  });
 });

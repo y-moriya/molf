@@ -309,6 +309,52 @@ describe("VillageRoomPage", () => {
     expect(document.querySelector(".role-tag")).toBeNull();
   });
 
+  it("displays operator system messages in the village log", async () => {
+    const state = makePlayingState();
+    const systemEvents: VisibleEvent[] = [
+      {
+        seq: 7 as EventSeq,
+        villageId: V_ID,
+        occurredAt: "2026-12-06T10:05:00.000Z",
+        phase: "day",
+        dayNumber: 2,
+        payload: {
+          kind: "system_message",
+          messageId: "broadcast-1",
+          title: "ランナー更新のお願い（参加中の方へ）",
+          body: "git pull して pnpm install し、ランナーを再起動してください。",
+          expiresAt: null,
+        },
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 7,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: systemEvents,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage villageId={V_ID} user={null} onBackToList={() => {}} />,
+    );
+
+    expect(
+      await screen.findByText("ランナー更新のお願い（参加中の方へ）"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/pnpm install し、ランナーを再起動/),
+    ).toBeInTheDocument();
+    expect(document.querySelector(".log-operator")).not.toBeNull();
+  });
+
   it("lets the creator edit village settings while recruiting on PC", async () => {
     const postedSettings: Record<string, unknown>[] = [];
     const players = Array.from({ length: 6 }, (_, i) => ({

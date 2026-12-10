@@ -88,6 +88,7 @@ export {
   escapeUntrustedMessage,
   extractClaimedResults,
   extractRoleClaims,
+  extractSystemMessages,
   extractUntrustedPlayerMessages,
   extractVoteHistory,
   type FetchedVisibleEvents,
@@ -99,6 +100,7 @@ export {
   type StructuredVoteBallot,
   type StructuredVoteCount,
   type StructuredVoteDay,
+  type SystemMessageView,
   type UntrustedPlayerMessage,
 } from "./context";
 export {

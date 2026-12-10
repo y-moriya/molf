@@ -28,6 +28,15 @@ export interface RunnerTurnUsageLog {
   readonly recordedAt: string;
 }
 
+export interface NotebookSystemMessage {
+  readonly seq: number;
+  readonly messageId: string;
+  readonly title: string;
+  readonly body: string;
+  readonly expiresAt: string | null;
+  readonly receivedAt: string;
+}
+
 export interface VillageNotebookState {
   readonly schemaVersion: 1;
   readonly villageId: string;
@@ -51,6 +60,7 @@ export interface VillageNotebookState {
     readonly content: string;
   }[];
   readonly usageLogs: readonly RunnerTurnUsageLog[];
+  readonly systemMessages: readonly NotebookSystemMessage[];
   readonly updatedAt: string;
 }
 
@@ -81,6 +91,7 @@ export function createEmptyNotebook(villageId: string): VillageNotebookState {
     suspicions: {},
     todaySpeeches: [],
     usageLogs: [],
+    systemMessages: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -102,7 +113,19 @@ export function loadNotebook(
   ) {
     return createEmptyNotebook(villageId);
   }
-  return parsed as VillageNotebookState;
+  const notebook = parsed as VillageNotebookState;
+  const rawMessages: unknown = notebook.systemMessages;
+  const systemMessages = Array.isArray(rawMessages)
+    ? rawMessages.filter(
+        (m): m is NotebookSystemMessage =>
+          typeof m === "object" &&
+          m !== null &&
+          typeof (m as NotebookSystemMessage).seq === "number" &&
+          typeof (m as NotebookSystemMessage).title === "string" &&
+          typeof (m as NotebookSystemMessage).body === "string",
+      )
+    : [];
+  return { ...notebook, systemMessages };
 }
 
 export function saveNotebook(
@@ -131,6 +154,26 @@ export function syncNotebookWithPacket(
       speakerName: s.speakerName,
       content: s.content,
     }));
+  const receivedAt = new Date().toISOString();
+  const bySeq = new Map<number, NotebookSystemMessage>();
+  for (const existing of notebook.systemMessages ?? []) {
+    bySeq.set(existing.seq, existing);
+  }
+  for (const message of packet.systemMessages) {
+    if (!bySeq.has(message.seq)) {
+      bySeq.set(message.seq, {
+        seq: message.seq,
+        messageId: message.messageId,
+        title: message.title,
+        body: message.body,
+        expiresAt: message.expiresAt,
+        receivedAt,
+      });
+    }
+  }
+  const mergedSystemMessages = [...bySeq.values()]
+    .sort((a, b) => a.seq - b.seq)
+    .slice(-10);
 
   return {
     ...notebook,
@@ -147,6 +190,7 @@ export function syncNotebookWithPacket(
       claimedResults: packet.fixedLedger.claimedResults,
     },
     todaySpeeches: dayChanged ? trimmedSpeeches : trimmedSpeeches,
+    systemMessages: mergedSystemMessages,
     updatedAt: new Date().toISOString(),
   };
 }

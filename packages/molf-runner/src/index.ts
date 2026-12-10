@@ -63,6 +63,7 @@ export {
   getNotebookFilePath,
   loadNotebook,
   NOTEBOOK_LIMITS,
+  type NotebookSystemMessage,
   type RunnerTurnUsageLog,
   recordUsageInNotebook,
   type SuspicionMemoEntry,

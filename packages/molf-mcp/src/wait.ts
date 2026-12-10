@@ -33,6 +33,7 @@ export const WAKE_ON_CONDITIONS = [
   "deadline_approaching",
   "speech_batch",
   "day_digest",
+  "system_message",
 ] as const;
 
 export type WakeOnCondition = (typeof WAKE_ON_CONDITIONS)[number];
@@ -288,6 +289,9 @@ function shouldWakeImmediatelyLegacy(
   if (newEvents.length === 0) {
     return false;
   }
+  if (newEvents.some((event) => event.payload.kind === "system_message")) {
+    return true;
+  }
   if (newEvents.length >= minBatchEvents) {
     return true;
   }
@@ -360,6 +364,11 @@ export function evaluateWakeCondition(params: {
         null)
       : null;
   const nextActionHint = computeNextActionHint(state, fetched.events);
+
+  // 運営のシステムメッセージは wakeOn の指定によらず即時ウェイクする。
+  if (newEvents.some((event) => event.payload.kind === "system_message")) {
+    return "system_message";
+  }
 
   if (
     wakeOnSet.has("game_end") &&

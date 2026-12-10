@@ -2788,34 +2788,20 @@ app.post("/villages/:villageId/night-actions", async (c) => {
 // Env の ARCHIVE_ADMIN_DISCORD_USER_ID で上書きできる。
 const DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID = "278096992876494849";
 
-app.post("/villages/:villageId/archive", async (c) => {
-  const rawVillageId = c.req.param("villageId");
-  const villageId =
-    typeof rawVillageId === "string" ? parseVillageId(rawVillageId) : null;
-  if (villageId === null) {
-    return errorJson(c, {
-      code: "VALIDATION_ERROR",
-      message: "Invalid villageId",
-      retryable: false,
-    });
+async function requireAdminPrincipal(
+  c: Context<{ Bindings: Env }>,
+  forbiddenMessage: string,
+): Promise<
+  | {
+      readonly ok: true;
+      readonly principal: AuthenticatedAuthResult["principal"];
+    }
+  | { readonly ok: false; readonly response: Response }
+> {
+  const auth = await requireAuthenticatedPrincipal(c);
+  if (!auth.ok) {
+    return auth;
   }
-
-  const auth = await authenticateRequest(c.req.raw, c.env.DB, {
-    uiOrigin: c.env.UI_ORIGIN,
-  });
-  if (auth.kind !== "authenticated") {
-    return unauthorizedJson(
-      c,
-      auth.kind === "unauthorized"
-        ? auth.error
-        : {
-            code: "UNAUTHORIZED",
-            message: "Authentication required",
-            retryable: false,
-          },
-    );
-  }
-
   const adminDiscordUserId =
     c.env.ARCHIVE_ADMIN_DISCORD_USER_ID ??
     DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID;
@@ -2829,11 +2815,36 @@ app.post("/villages/:villageId/archive", async (c) => {
       ? userRow.discord_user_id
       : null;
   if (discordUserId !== adminDiscordUserId) {
+    return {
+      ok: false,
+      response: errorJson(c, {
+        code: "FORBIDDEN_ROLE",
+        message: forbiddenMessage,
+        retryable: false,
+      }),
+    };
+  }
+  return { ok: true, principal: auth.principal };
+}
+
+app.post("/villages/:villageId/archive", async (c) => {
+  const rawVillageId = c.req.param("villageId");
+  const villageId =
+    typeof rawVillageId === "string" ? parseVillageId(rawVillageId) : null;
+  if (villageId === null) {
     return errorJson(c, {
-      code: "FORBIDDEN_ROLE",
-      message: "Village archive is restricted to the administrator",
+      code: "VALIDATION_ERROR",
+      message: "Invalid villageId",
       retryable: false,
     });
+  }
+
+  const admin = await requireAdminPrincipal(
+    c,
+    "Village archive is restricted to the administrator",
+  );
+  if (!admin.ok) {
+    return admin.response;
   }
 
   const indexRow = await findVillageIndexRow(c.env.DB, villageId);
@@ -2858,6 +2869,327 @@ app.post("/villages/:villageId/archive", async (c) => {
     method: "POST",
   });
   return forwardDoJsonResponse(doRes);
+});
+
+// 運営からのシステムメッセージ配信（管理者のみ）。
+// 村スコープはその村のイベント列へ system_message として流し、全村スコープは
+// 募集中・対戦中の村すべてへ同じイベントを配信する。配信と監査記録を残す。
+
+interface SystemMessageRecipient {
+  readonly villageId: string;
+  readonly title: string;
+  readonly status: string;
+  readonly deliverable: boolean;
+}
+
+interface SystemMessageInput {
+  readonly scope: "all" | "village";
+  readonly villageId: VillageId | null;
+  readonly title: string;
+  readonly body: string;
+  readonly expiresAt: string | null;
+}
+
+async function parseSystemMessageInput(
+  c: Context<{ Bindings: Env }>,
+): Promise<
+  | { readonly ok: true; readonly value: SystemMessageInput }
+  | { readonly ok: false; readonly response: Response }
+> {
+  const fail = (message: string) => ({
+    ok: false as const,
+    response: errorJson(c, {
+      code: "VALIDATION_ERROR",
+      message,
+      retryable: false,
+    }),
+  });
+  let raw: unknown;
+  try {
+    raw = await c.req.json();
+  } catch {
+    return fail("Invalid JSON body");
+  }
+  if (!isPlainObject(raw)) {
+    return fail("Request body must be an object");
+  }
+  const scope = raw.scope;
+  if (scope !== "all" && scope !== "village") {
+    return fail("scope must be 'all' or 'village'");
+  }
+  if (
+    typeof raw.title !== "string" ||
+    raw.title.length === 0 ||
+    raw.title.length > 200
+  ) {
+    return fail("title must be a non-empty string of at most 200 characters");
+  }
+  if (
+    typeof raw.body !== "string" ||
+    raw.body.length === 0 ||
+    raw.body.length > 4000
+  ) {
+    return fail("body must be a non-empty string of at most 4000 characters");
+  }
+  let villageId: VillageId | null = null;
+  if (scope === "village") {
+    if (typeof raw.villageId !== "string") {
+      return fail("villageId is required for village scope");
+    }
+    villageId = parseVillageId(raw.villageId);
+    if (villageId === null) {
+      return fail("Invalid villageId");
+    }
+  }
+  let expiresAt: string | null = null;
+  if (raw.expiresAt !== undefined && raw.expiresAt !== null) {
+    if (typeof raw.expiresAt !== "string") {
+      return fail("expiresAt must be an ISO string or null");
+    }
+    const expiresMs = Date.parse(raw.expiresAt);
+    if (Number.isNaN(expiresMs)) {
+      return fail("Invalid expiresAt");
+    }
+    if (expiresMs <= Date.now()) {
+      return fail("expiresAt must be in the future");
+    }
+    expiresAt = raw.expiresAt;
+  }
+  return {
+    ok: true,
+    value: { scope, villageId, title: raw.title, body: raw.body, expiresAt },
+  };
+}
+
+async function listSystemMessageRecipients(
+  db: D1Database,
+  input: SystemMessageInput,
+): Promise<readonly SystemMessageRecipient[] | null> {
+  if (input.scope === "all") {
+    const { results } = await db
+      .prepare(
+        "SELECT id, title, status FROM villages_index WHERE status IN ('recruiting', 'playing') ORDER BY created_at ASC LIMIT 1000",
+      )
+      .all();
+    const recipients: SystemMessageRecipient[] = [];
+    for (const row of results) {
+      if (
+        isPlainObject(row) &&
+        typeof row.id === "string" &&
+        typeof row.title === "string" &&
+        typeof row.status === "string"
+      ) {
+        recipients.push({
+          villageId: row.id,
+          title: row.title,
+          status: row.status,
+          deliverable: true,
+        });
+      }
+    }
+    return recipients;
+  }
+  if (input.villageId === null) {
+    return [];
+  }
+  const row = await findVillageIndexRow(db, input.villageId);
+  if (row === null) {
+    return null;
+  }
+  return [
+    {
+      villageId: row.id,
+      title: row.title,
+      status: row.status,
+      deliverable:
+        row.status === "recruiting" ||
+        row.status === "playing" ||
+        row.status === "epilogue",
+    },
+  ];
+}
+
+app.post("/admin/system-messages/preview", async (c) => {
+  const admin = await requireAdminPrincipal(
+    c,
+    "System message broadcast is restricted to the administrator",
+  );
+  if (!admin.ok) {
+    return admin.response;
+  }
+  const parsed = await parseSystemMessageInput(c);
+  if (!parsed.ok) {
+    return parsed.response;
+  }
+  const recipients = await listSystemMessageRecipients(c.env.DB, parsed.value);
+  if (recipients === null) {
+    return errorJson(c, {
+      code: "NOT_FOUND",
+      message: "Village not found",
+      retryable: false,
+    });
+  }
+  return c.json({
+    scope: parsed.value.scope,
+    villageId: parsed.value.villageId,
+    title: parsed.value.title,
+    expiresAt: parsed.value.expiresAt,
+    recipientCount: recipients.length,
+    recipients,
+  });
+});
+
+app.post("/admin/system-messages", async (c) => {
+  const admin = await requireAdminPrincipal(
+    c,
+    "System message broadcast is restricted to the administrator",
+  );
+  if (!admin.ok) {
+    return admin.response;
+  }
+  const parsed = await parseSystemMessageInput(c);
+  if (!parsed.ok) {
+    return parsed.response;
+  }
+  const input = parsed.value;
+  const recipients = await listSystemMessageRecipients(c.env.DB, input);
+  if (recipients === null) {
+    return errorJson(c, {
+      code: "NOT_FOUND",
+      message: "Village not found",
+      retryable: false,
+    });
+  }
+
+  const broadcastId = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare(
+    "INSERT INTO system_broadcasts (id, title, body, scope, village_id, expires_at, created_by_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      broadcastId,
+      input.title,
+      input.body,
+      input.scope,
+      input.villageId,
+      input.expiresAt,
+      admin.principal.userId,
+      nowIso,
+    )
+    .run();
+
+  const deliveries: {
+    villageId: string;
+    status: string;
+    seq: number | null;
+  }[] = [];
+  for (const recipient of recipients) {
+    const recipientVillageId = parseVillageId(recipient.villageId);
+    if (!recipient.deliverable || recipientVillageId === null) {
+      await c.env.DB.prepare(
+        "INSERT INTO system_deliveries (broadcast_id, village_id, event_seq, status, detail, delivered_at) VALUES (?, ?, NULL, 'skipped', ?, ?)",
+      )
+        .bind(
+          broadcastId,
+          recipient.villageId,
+          `Village status ${recipient.status} is not deliverable`,
+          nowIso,
+        )
+        .run();
+      deliveries.push({
+        villageId: recipient.villageId,
+        status: "skipped",
+        seq: null,
+      });
+      continue;
+    }
+    let status = "failed";
+    let seq: number | null = null;
+    let detail: string | null = null;
+    try {
+      const stub = getVillageStub(c.env, recipientVillageId);
+      const doRes = await stub.fetch(
+        "https://village-do/internal/system-message",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            messageId: broadcastId,
+            title: input.title,
+            body: input.body,
+            expiresAt: input.expiresAt,
+          }),
+        },
+      );
+      if (doRes.ok) {
+        const doBody: unknown = await doRes.json().catch(() => null);
+        if (isPlainObject(doBody) && typeof doBody.seq === "number") {
+          status = "delivered";
+          seq = doBody.seq;
+        } else {
+          detail = "Invalid Durable Object response";
+        }
+      } else {
+        detail = `Durable Object responded HTTP ${doRes.status}`;
+      }
+    } catch {
+      detail = "Durable Object request failed";
+    }
+    await c.env.DB.prepare(
+      "INSERT INTO system_deliveries (broadcast_id, village_id, event_seq, status, detail, delivered_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+      .bind(broadcastId, recipient.villageId, seq, status, detail, nowIso)
+      .run();
+    deliveries.push({ villageId: recipient.villageId, status, seq });
+  }
+
+  return c.json({
+    ok: true,
+    broadcastId,
+    scope: input.scope,
+    villageId: input.villageId,
+    createdAt: nowIso,
+    deliveredCount: deliveries.filter((d) => d.status === "delivered").length,
+    failedCount: deliveries.filter((d) => d.status === "failed").length,
+    skippedCount: deliveries.filter((d) => d.status === "skipped").length,
+    deliveries,
+  });
+});
+
+app.get("/admin/system-messages", async (c) => {
+  const admin = await requireAdminPrincipal(
+    c,
+    "System message broadcast is restricted to the administrator",
+  );
+  if (!admin.ok) {
+    return admin.response;
+  }
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, title, body, scope, village_id, expires_at, created_by_user_id, created_at FROM system_broadcasts ORDER BY created_at DESC LIMIT 50",
+  ).all();
+  const broadcasts: Record<string, unknown>[] = [];
+  for (const row of results) {
+    if (!isPlainObject(row) || typeof row.id !== "string") {
+      continue;
+    }
+    const { results: deliveryRows } = await c.env.DB.prepare(
+      "SELECT village_id, event_seq, status, detail, delivered_at FROM system_deliveries WHERE broadcast_id = ? ORDER BY village_id ASC",
+    )
+      .bind(row.id)
+      .all();
+    broadcasts.push({
+      id: row.id,
+      title: row.title,
+      body: row.body,
+      scope: row.scope,
+      villageId: row.village_id,
+      expiresAt: row.expires_at,
+      createdByUserId: row.created_by_user_id,
+      createdAt: row.created_at,
+      deliveries: deliveryRows,
+    });
+  }
+  return c.json({ broadcasts });
 });
 
 export default app;
