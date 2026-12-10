@@ -33,6 +33,7 @@ import {
   parseAfterSeqQuery,
   parseCreateVillageBody,
   parseEventsLimitQuery,
+  parseGameEventEnvelope,
   parseJoinVillageBody,
   parseLeaveBody,
   parseNightActionBody,
@@ -1298,6 +1299,31 @@ describe("validation.ts", () => {
       parseVillageStatusListQuery("recruiting, playing ,epilogue,playing"),
     ).toEqual({ ok: true, value: ["recruiting", "playing", "epilogue"] });
     expect(parseVillageStatusListQuery("playing,bogus").ok).toBe(false);
+
+    const settingsEnvelope = parseGameEventEnvelope({
+      seq: 2,
+      villageId: "v_test_01",
+      occurredAt: "2026-12-10T00:00:00.000Z",
+      phase: "recruiting",
+      dayNumber: 0,
+      visibility: { kind: "public" },
+      payload: {
+        kind: "village_settings_updated",
+        dayDurationMs: 240000,
+        voteDurationMs: 30000,
+        nightDurationMs: 45000,
+        openVote: false,
+        roleComposition: {
+          villager: 3,
+          werewolf: 2,
+          madman: 0,
+          seer: 1,
+          medium: 1,
+          bodyguard: 1,
+        },
+      },
+    });
+    expect(settingsEnvelope?.payload.kind).toBe("village_settings_updated");
 
     expect(errorCodeToHttpStatus("UNAUTHORIZED")).toBe(401);
     expect(errorCodeToHttpStatus("FORBIDDEN_ROLE")).toBe(403);

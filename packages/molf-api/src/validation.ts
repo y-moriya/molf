@@ -1184,6 +1184,28 @@ function parseGameEvent(raw: unknown): GameEvent | null {
         roleComposition,
       };
     }
+    case "village_settings_updated": {
+      if (
+        !isPositiveSafeInt(raw.dayDurationMs) ||
+        !isPositiveSafeInt(raw.voteDurationMs) ||
+        !isPositiveSafeInt(raw.nightDurationMs) ||
+        typeof raw.openVote !== "boolean"
+      ) {
+        return null;
+      }
+      const roleComposition = parseRawRoleComposition(raw.roleComposition);
+      if (roleComposition === null) {
+        return null;
+      }
+      return {
+        kind: "village_settings_updated",
+        dayDurationMs: raw.dayDurationMs,
+        voteDurationMs: raw.voteDurationMs,
+        nightDurationMs: raw.nightDurationMs,
+        openVote: raw.openVote,
+        roleComposition,
+      };
+    }
     case "player_joined": {
       if (
         typeof raw.playerId !== "string" ||
