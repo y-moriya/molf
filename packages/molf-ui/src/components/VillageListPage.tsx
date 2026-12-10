@@ -8,6 +8,7 @@ import type {
   VillageIndexItem,
   VillageStatus,
 } from "../types";
+import { ACTIVE_VILLAGE_STATUSES } from "../types";
 
 interface VillageListPageProps {
   readonly user: AuthUser | null;
@@ -16,9 +17,10 @@ interface VillageListPageProps {
 }
 
 const STATUS_FILTERS: readonly {
-  readonly value: "all" | VillageStatus;
+  readonly value: "all" | "active" | VillageStatus;
   readonly label: string;
 }[] = [
+  { value: "active", label: "アクティブ" },
   { value: "all", label: "すべて" },
   { value: "recruiting", label: "募集中" },
   { value: "playing", label: "進行中" },
@@ -37,7 +39,9 @@ const DEFAULT_COMPOSITION: Readonly<Record<RoleId, number>> = {
 
 export function VillageListPage(props: VillageListPageProps) {
   const { user, onOpenVillage, onOpenMuseSetup } = props;
-  const [filter, setFilter] = useState<"all" | VillageStatus>("all");
+  const [filter, setFilter] = useState<"all" | "active" | VillageStatus>(
+    "active",
+  );
   const [villages, setVillages] = useState<readonly VillageIndexItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,12 +63,16 @@ export function VillageListPage(props: VillageListPageProps) {
   const nameInputId = useId();
 
   const loadVillages = useCallback(
-    async (targetFilter: "all" | VillageStatus) => {
+    async (targetFilter: "all" | "active" | VillageStatus) => {
       setLoading(true);
       setError(null);
       try {
         const list = await fetchVillages(
-          targetFilter === "all" ? undefined : targetFilter,
+          targetFilter === "all"
+            ? undefined
+            : targetFilter === "active"
+              ? ACTIVE_VILLAGE_STATUSES
+              : targetFilter,
         );
         setVillages(list);
       } catch (err) {

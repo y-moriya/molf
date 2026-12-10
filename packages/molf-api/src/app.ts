@@ -68,7 +68,7 @@ import {
   parseSpeechBody,
   parseStartBody,
   parseStoredPersonaDocument,
-  parseVillageStatusQuery,
+  parseVillageStatusListQuery,
   parseVoteBody,
   reconstructStateFromArchive,
 } from "./validation";
@@ -1766,7 +1766,9 @@ app.get("/villages", async (c) => {
     return unauthorizedJson(c, auth.error);
   }
 
-  const statusResult = parseVillageStatusQuery(c.req.query("status") ?? null);
+  const statusResult = parseVillageStatusListQuery(
+    c.req.query("status") ?? null,
+  );
   if (!statusResult.ok) {
     return errorJson(c, statusResult.error);
   }
@@ -1775,11 +1777,12 @@ app.get("/villages", async (c) => {
     return errorJson(c, limitResult.error);
   }
 
+  const statuses = statusResult.value;
   const query =
-    statusResult.value !== null
+    statuses !== null && statuses.length > 0
       ? c.env.DB.prepare(
-          "SELECT id, title, status, player_count, max_players, created_by, r2_prefix, created_at, archived_at FROM villages_index WHERE status = ? ORDER BY created_at DESC LIMIT ?",
-        ).bind(statusResult.value, limitResult.value)
+          `SELECT id, title, status, player_count, max_players, created_by, r2_prefix, created_at, archived_at FROM villages_index WHERE status IN (${statuses.map(() => "?").join(", ")}) ORDER BY created_at DESC LIMIT ?`,
+        ).bind(...statuses, limitResult.value)
       : c.env.DB.prepare(
           "SELECT id, title, status, player_count, max_players, created_by, r2_prefix, created_at, archived_at FROM villages_index ORDER BY created_at DESC LIMIT ?",
         ).bind(limitResult.value);

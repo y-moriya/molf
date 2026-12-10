@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Header } from "./components/Header";
 import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
+import { VillageListPage } from "./components/VillageListPage";
 import { VillageRoomPage } from "./components/VillageRoomPage";
 import { deriveActionGuide } from "./format";
 import { buildMuseSideChatPrompt, MUSE_PERSONA_PRESETS } from "./muse-prompt";
@@ -792,6 +793,49 @@ describe("TokensPage", () => {
     await waitFor(() => {
       expect(screen.getByText("取消済み")).toBeInTheDocument();
     });
+  });
+});
+
+describe("VillageListPage", () => {
+  it("defaults to the active filter (recruiting, playing, epilogue)", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            villages: [
+              {
+                id: "v_active_01",
+                title: "朝の村",
+                status: "recruiting",
+                playerCount: 3,
+                maxPlayers: 8,
+                createdBy: "u_discord_100",
+                r2Prefix: null,
+                createdAt: "2026-12-07T00:00:00.000Z",
+                archivedAt: null,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+    render(<VillageListPage user={makeAuthUser()} onOpenVillage={vi.fn()} />);
+    expect(await screen.findByText("朝の村")).toBeInTheDocument();
+    expect(urls).toContain(
+      "/api/villages?status=recruiting%2Cplaying%2Cepilogue&limit=50",
+    );
+    expect(screen.getByRole("tab", { name: "アクティブ" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "すべて" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
   });
 });
 

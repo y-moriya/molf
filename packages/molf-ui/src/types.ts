@@ -37,6 +37,13 @@ export type {
 // 村アーカイブ操作を許可する運営者のDiscordユーザーID（API側の認可と一致させる）
 export const ARCHIVE_ADMIN_DISCORD_USER_ID = "278096992876494849";
 
+// 村一覧の初期表示「アクティブ」に含めるステータス（廃村とアーカイブ済みを除く）
+export const ACTIVE_VILLAGE_STATUSES: readonly VillageStatus[] = [
+  "recruiting",
+  "playing",
+  "epilogue",
+];
+
 export interface AuthUser {
   readonly userId: string;
   readonly discordUserId: string | null;

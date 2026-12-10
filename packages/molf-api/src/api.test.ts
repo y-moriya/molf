@@ -39,6 +39,7 @@ import {
   parseSavePersonaBody,
   parseSpeechBody,
   parseStartBody,
+  parseVillageStatusListQuery,
   parseVoteBody,
 } from "./validation";
 
@@ -378,6 +379,15 @@ class MockD1Database implements D1Database {
         .map((c) => ({ ...c }));
     }
     if (query.includes("FROM villages_index")) {
+      if (query.includes("WHERE status IN")) {
+        const last = bindings[bindings.length - 1];
+        const limit = typeof last === "number" ? last : 50;
+        const wanted = new Set(bindings.slice(0, -1));
+        return this.villages
+          .filter((v) => wanted.has(v.status))
+          .slice(0, limit)
+          .map((v) => ({ ...v }));
+      }
       if (query.includes("WHERE status = ?")) {
         const status = bindings[0];
         const limit = typeof bindings[1] === "number" ? bindings[1] : 50;
@@ -1271,6 +1281,19 @@ describe("validation.ts", () => {
     expect(parseEventsLimitQuery("200")).toEqual({ ok: true, value: 50 });
     expect(parseEventsLimitQuery("0").ok).toBe(false);
 
+    expect(parseVillageStatusListQuery(null)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(parseVillageStatusListQuery("playing")).toEqual({
+      ok: true,
+      value: ["playing"],
+    });
+    expect(
+      parseVillageStatusListQuery("recruiting, playing ,epilogue,playing"),
+    ).toEqual({ ok: true, value: ["recruiting", "playing", "epilogue"] });
+    expect(parseVillageStatusListQuery("playing,bogus").ok).toBe(false);
+
     expect(errorCodeToHttpStatus("UNAUTHORIZED")).toBe(401);
     expect(errorCodeToHttpStatus("FORBIDDEN_ROLE")).toBe(403);
     expect(errorCodeToHttpStatus("FORBIDDEN_PHASE")).toBe(403);
@@ -1396,6 +1419,48 @@ describe("app.ts", () => {
       env,
     );
     expect(invalidQuery.status).toBe(400);
+  });
+
+  it("lists villages filtered by comma-separated statuses, excluding archived and abandoned", async () => {
+    const { env, db } = createTestEnv();
+    const mk = (id: string, status: string, createdAt: string) => ({
+      id,
+      title: id,
+      status,
+      player_count: 3,
+      max_players: 8,
+      created_by: "u_writer",
+      r2_prefix: null,
+      created_at: createdAt,
+      archived_at: null,
+    });
+    db.villages.push(
+      mk("v_recruiting", "recruiting", "2026-12-01T00:00:00.000Z"),
+      mk("v_playing", "playing", "2026-12-02T00:00:00.000Z"),
+      mk("v_epilogue", "epilogue", "2026-12-03T00:00:00.000Z"),
+      mk("v_archived", "archived", "2026-12-04T00:00:00.000Z"),
+      mk("v_abandoned", "abandoned", "2026-12-05T00:00:00.000Z"),
+    );
+
+    const res = await app.fetch(
+      new Request(
+        "https://api.test/villages?status=recruiting,playing,epilogue",
+      ),
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { villages: { id: string }[] };
+    expect(body.villages.map((v) => v.id).sort()).toEqual([
+      "v_epilogue",
+      "v_playing",
+      "v_recruiting",
+    ]);
+
+    const bad = await app.fetch(
+      new Request("https://api.test/villages?status=playing,bogus"),
+      env,
+    );
+    expect(bad.status).toBe(400);
   });
 
   it("creates a village and serves archived replay from R2 while blocking non-archived archive endpoint", async () => {

@@ -7,6 +7,7 @@ import type {
   VillageIndexItem,
   VillageStatus,
 } from "../types";
+import { ACTIVE_VILLAGE_STATUSES } from "../types";
 import { ChipGroup, Icon, ListRow, loadJson } from "./MobileVillage";
 import "./mobile.css";
 
@@ -17,8 +18,9 @@ export interface MobileVillageListProps {
   readonly onOpenMuse?: (() => void) | undefined;
 }
 
-type StatusFilter = "all" | VillageStatus;
+type StatusFilter = "all" | "active" | VillageStatus;
 const STATUS_FILTERS: readonly { value: StatusFilter; label: string }[] = [
+  { value: "active", label: "アクティブ" },
   { value: "all", label: "すべて" },
   { value: "recruiting", label: "募集中" },
   { value: "playing", label: "進行中" },
@@ -27,7 +29,7 @@ const STATUS_FILTERS: readonly { value: StatusFilter; label: string }[] = [
 ];
 
 export function MobileVillageList(props: MobileVillageListProps) {
-  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [filter, setFilter] = useState<StatusFilter>("active");
   const [villages, setVillages] = useState<readonly VillageIndexItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +62,13 @@ export function MobileVillageList(props: MobileVillageListProps) {
     setLoading(true);
     setError(null);
     try {
-      const list = await fetchVillages(target === "all" ? undefined : target);
+      const list = await fetchVillages(
+        target === "all"
+          ? undefined
+          : target === "active"
+            ? ACTIVE_VILLAGE_STATUSES
+            : target,
+      );
       setVillages(list);
     } catch (e) {
       setError(e instanceof Error ? e.message : "村一覧の取得に失敗しました");

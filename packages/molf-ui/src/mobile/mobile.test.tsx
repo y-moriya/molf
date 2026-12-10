@@ -362,6 +362,9 @@ describe("MobileVillageList", () => {
     const onOpenVillage = vi.fn();
     render(<MobileVillageList user={null} onOpenVillage={onOpenVillage} />);
     expect(await screen.findByText("霧の村")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /アクティブ/ }),
+    ).toBeInTheDocument();
     expect(screen.getByText("進行中｜8/9 人")).toBeInTheDocument();
     expect(screen.getByText("募集中｜3/9 人")).toBeInTheDocument();
     fireEvent.click(screen.getByText("霧の村"));

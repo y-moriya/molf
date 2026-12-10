@@ -781,6 +781,35 @@ export function parseVillageStatusQuery(
   }
 }
 
+export function parseVillageStatusListQuery(
+  raw: string | null,
+): ValidationResult<readonly VillageStatus[] | null> {
+  if (raw === null || raw.trim() === "") {
+    return { ok: true, value: null };
+  }
+  const tokens = raw
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token.length > 0);
+  const statuses: VillageStatus[] = [];
+  for (const token of tokens) {
+    switch (token) {
+      case "recruiting":
+      case "playing":
+      case "epilogue":
+      case "archived":
+      case "abandoned":
+        if (!statuses.includes(token)) {
+          statuses.push(token);
+        }
+        break;
+      default:
+        return validationError("status is invalid");
+    }
+  }
+  return { ok: true, value: statuses.length > 0 ? statuses : null };
+}
+
 export function errorCodeToHttpStatus(code: ErrorCode): number {
   switch (code) {
     case "UNAUTHORIZED":

@@ -161,10 +161,11 @@ export async function revokeDeviceAuthCode(
 }
 
 export async function fetchVillages(
-  status?: VillageStatus,
+  status?: VillageStatus | readonly VillageStatus[],
 ): Promise<readonly VillageIndexItem[]> {
-  const qs = status
-    ? `?status=${encodeURIComponent(status)}&limit=50`
+  const statusParam = Array.isArray(status) ? status.join(",") : status;
+  const qs = statusParam
+    ? `?status=${encodeURIComponent(statusParam)}&limit=50`
     : "?limit=50";
   const res = await requestJson<{ villages: VillageIndexItem[] }>(
     `/villages${qs}`,
