@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -60,6 +62,7 @@ import {
   getConfigFileMode,
   loadNotebook,
   loadRunnerConfigFile,
+  loadStoredSessions,
   MolfGameDriver,
   NOTEBOOK_LIMITS,
   parseValidatedLlmDecision,
@@ -68,6 +71,7 @@ import {
   runInitCli,
   saveNotebook,
   saveRunnerConfig,
+  saveStoredSessions,
   syncNotebookWithPacket,
 } from "./index";
 
@@ -201,6 +205,37 @@ class MockMolfApiBackend {
           archivedAt: null,
         }));
         return { villages };
+      },
+      listJoinedVillages: async (input) => {
+        const villages = Array.from(this.villages.values())
+          .filter(
+            (s) =>
+              input?.status === undefined ||
+              input.status.length === 0 ||
+              input.status.includes(s.status),
+          )
+          .flatMap((s) => {
+            const me = s.players.find((p) => p.userId === userId);
+            if (me === undefined) return [];
+            return [
+              {
+                id: s.villageId,
+                title: s.config.name,
+                status: s.status,
+                playerCount: s.players.length,
+                maxPlayers: 8,
+                createdBy: s.creatorUserId,
+                r2Prefix: null,
+                createdAt: new Date(this.nowMs).toISOString(),
+                archivedAt: null,
+                playerId: me.playerId,
+                playerDisplayName: me.displayName,
+                personaId: me.personaId ?? null,
+                participantKind: me.participantKind ?? null,
+              },
+            ];
+          });
+        return { villages: villages.slice(0, input?.limit ?? villages.length) };
       },
       createVillage: async () => {
         throw new Error("unused");
@@ -1465,4 +1500,426 @@ describe("@molf/runner driver, fallback, stdio MCP, and init CLI", () => {
     ).toBe("error");
     expect(JSON.stringify(unreachableReport)).not.toContain(token);
   });
+});
+
+describe("auto-resume, absence warnings, and village lease", () => {
+  function toolText(res: unknown): string {
+    const content =
+      typeof res === "object" && res !== null && "content" in res
+        ? res.content
+        : undefined;
+    const first = Array.isArray(content) ? content[0] : undefined;
+    return first !== undefined &&
+      typeof first === "object" &&
+      first !== null &&
+      "type" in first &&
+      first.type === "text" &&
+      "text" in first &&
+      typeof first.text === "string"
+      ? first.text
+      : "{}";
+  }
+
+  function storedEntry(villageId: string) {
+    return {
+      villageId,
+      playerId: "p_01",
+      displayName: "IdlePlayer",
+      personaId: null,
+      participantKind: "ai_agent",
+      origin: "discovered" as const,
+      enabled: true,
+      lastKnownStatus: "recruiting",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+  }
+
+  async function connectPair(
+    server: ReturnType<typeof createRunnerStdioMcpServer>,
+    clientName: string,
+    capabilities: Record<string, unknown>,
+  ): Promise<Client> {
+    const client = new Client(
+      { name: clientName, version: "0.1.0" },
+      { capabilities },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+    return client;
+  }
+
+  it("persists stored sessions at 0600 and tolerates corrupt files", () => {
+    const dir = createTempDir();
+    const storePath = join(dir, "sessions.json");
+    saveStoredSessions([storedEntry("v_store_01")], storePath);
+    expect(getConfigFileMode(storePath)).toBe(0o600);
+    expect(loadStoredSessions(storePath)).toHaveLength(1);
+    expect(loadStoredSessions(storePath)[0]?.villageId).toBe("v_store_01");
+
+    writeFileSync(storePath, "{broken json");
+    expect(loadStoredSessions(storePath)).toEqual([]);
+
+    writeFileSync(
+      storePath,
+      JSON.stringify([{ villageId: "v_incomplete" }, 42, null]),
+    );
+    expect(loadStoredSessions(storePath)).toEqual([]);
+    expect(loadStoredSessions(join(dir, "missing.json"))).toEqual([]);
+  });
+
+  it("warns about joined-but-not-running villages in status", async () => {
+    const dir = createTempDir();
+    const storePath = join(dir, "sessions.json");
+    saveStoredSessions([storedEntry("v_idle_01")], storePath);
+    const server = createRunnerStdioMcpServer({
+      config: {
+        mcpUrl: "http://localhost/mcp",
+        token: "molf_tok_idle_warn_123456",
+      },
+      sessionStorePath: storePath,
+      autoResume: false,
+    });
+    const client = await connectPair(server, "idle-warn-host", {});
+    try {
+      const all = await client.callTool({
+        name: "molf_session_status",
+        arguments: {},
+      });
+      const allBody = JSON.parse(toolText(all)) as {
+        warnings: { villageId: string | null; kind: string }[];
+      };
+      expect(
+        allBody.warnings.some(
+          (w) => w.villageId === "v_idle_01" && w.kind === "not_running",
+        ),
+      ).toBe(true);
+
+      const single = await client.callTool({
+        name: "molf_session_status",
+        arguments: { villageId: "v_idle_01" },
+      });
+      expect(single.isError).not.toBe(true);
+      const singleBody = JSON.parse(toolText(single)) as {
+        running: boolean;
+        warning: { kind: string };
+      };
+      expect(singleBody.running).toBe(false);
+      expect(singleBody.warning.kind).toBe("not_running");
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  });
+
+  it("reports llm_unavailable instead of silently staying absent", async () => {
+    const dir = createTempDir();
+    const server = createRunnerStdioMcpServer({
+      config: {
+        mcpUrl: "http://localhost/mcp",
+        token: "molf_tok_llm_warn_123456",
+      },
+      sessionStorePath: join(dir, "sessions.json"),
+      listJoinedVillages: async () => [
+        {
+          id: "v_llm_01",
+          title: "LLMなし村",
+          status: "recruiting",
+          playerCount: 1,
+          maxPlayers: 8,
+          createdBy: "u_llm_warn",
+          r2Prefix: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          archivedAt: null,
+          playerId: "p_01",
+          playerDisplayName: "LLMなし",
+          personaId: null,
+          participantKind: "ai_agent",
+        },
+      ],
+    });
+    const client = await connectPair(server, "llm-warn-host", {});
+    try {
+      const all = await client.callTool({
+        name: "molf_session_status",
+        arguments: {},
+      });
+      const allBody = JSON.parse(toolText(all)) as {
+        sessions: unknown[];
+        warnings: { villageId: string | null; kind: string }[];
+      };
+      expect(allBody.sessions).toHaveLength(0);
+      expect(
+        allBody.warnings.some(
+          (w) => w.villageId === "v_llm_01" && w.kind === "llm_unavailable",
+        ),
+      ).toBe(true);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  });
+
+  it("does not start a second driver when another process holds the village lease", async () => {
+    const dir = createTempDir();
+    const storePath = join(dir, "sessions.json");
+    const leasesDir = join(dir, "leases");
+    mkdirSync(leasesDir, { recursive: true });
+    const villageId = "v_lease_01";
+    const hash = createHash("sha256")
+      .update(villageId)
+      .digest("hex")
+      .slice(0, 16);
+    const child = spawn("sleep", ["30"], { stdio: "ignore" });
+    try {
+      expect(child.pid).toBeDefined();
+      writeFileSync(
+        join(leasesDir, `${hash}.lease`),
+        `${JSON.stringify({ pid: child.pid, villageId, acquiredAt: new Date().toISOString() })}\n`,
+      );
+      const server = createRunnerStdioMcpServer({
+        config: {
+          mcpUrl: "http://localhost/mcp",
+          token: "molf_tok_lease_warn_1234",
+        },
+        sessionStorePath: storePath,
+        llmAdapterFactory: () => new DeterministicRuleLlmAdapter({ seed: 5 }),
+        listJoinedVillages: async () => [
+          {
+            id: villageId,
+            title: "リース村",
+            status: "recruiting",
+            playerCount: 1,
+            maxPlayers: 8,
+            createdBy: "u_lease_warn",
+            r2Prefix: null,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            archivedAt: null,
+            playerId: "p_01",
+            playerDisplayName: "リース持ち",
+            personaId: null,
+            participantKind: "ai_agent",
+          },
+        ],
+      });
+      const client = await connectPair(server, "lease-host", {
+        sampling: {},
+      });
+      try {
+        const all = await client.callTool({
+          name: "molf_session_status",
+          arguments: {},
+        });
+        const allBody = JSON.parse(toolText(all)) as {
+          sessions: unknown[];
+          warnings: { villageId: string | null; kind: string }[];
+        };
+        expect(allBody.sessions).toHaveLength(0);
+        expect(
+          allBody.warnings.some(
+            (w) => w.villageId === villageId && w.kind === "not_running",
+          ),
+        ).toBe(true);
+      } finally {
+        await Promise.all([client.close(), server.close()]);
+      }
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+
+  it("auto-resumes a plain-join village and plays after the village starts", async () => {
+    const backend = new MockMolfApiBackend();
+    const aliceToken = "molf_tok_resume_alice";
+    const bobToken = "molf_tok_resume_bob";
+    const carolToken = "molf_tok_resume_carol";
+    const daveToken = "molf_tok_resume_dave";
+    backend.registerToken(aliceToken, "u_resume_alice");
+    backend.registerToken(bobToken, "u_resume_bob");
+    backend.registerToken(carolToken, "u_resume_carol");
+    backend.registerToken(daveToken, "u_resume_dave");
+
+    const villageId = backend.seedVillage({
+      villageId: "v_resume_01",
+      creatorUserId: "u_resume_alice",
+      roleComposition: {
+        villager: 3,
+        werewolf: 1,
+        madman: 0,
+        seer: 1,
+        medium: 0,
+        bodyguard: 0,
+      },
+    });
+    const aliceClient = backend.createClient(aliceToken);
+    await aliceClient.joinVillage(villageId, {
+      displayName: "AliceResume",
+      participantKind: "ai_agent",
+      clientActionId: requireParsed(
+        parseClientActionId("j_resume_alice"),
+        "clientActionId",
+      ),
+    });
+    for (const [tok, name] of [
+      [bobToken, "Bob"],
+      [carolToken, "Carol"],
+      [daveToken, "Dave"],
+    ] as const) {
+      await backend.createClient(tok).joinVillage(villageId, {
+        displayName: name,
+        participantKind: "bot",
+        clientActionId: requireParsed(
+          parseClientActionId(`j_resume_${name}`),
+          "clientActionId",
+        ),
+      });
+    }
+
+    const handler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://localhost",
+      apiClientFactory: (t) => backend.createClient(t),
+      usageRecorder: new McpUsageRecorder(),
+      waitTiming: { pollIntervalMs: 10, debounceMs: 20, maxWaitMs: 60 },
+    });
+    const dir = createTempDir();
+    const storePath = join(dir, "sessions.json");
+    const server = createRunnerStdioMcpServer({
+      config: { mcpUrl: "http://localhost/mcp", token: aliceToken },
+      sessionStorePath: storePath,
+      notebookDir: join(dir, "notebooks"),
+      driverClientFetch: (u, init) => handler(new Request(u, init)),
+      llmAdapterFactory: () => new DeterministicRuleLlmAdapter({ seed: 3 }),
+      listJoinedVillages: async () =>
+        (
+          await backend
+            .createClient(aliceToken)
+            .listJoinedVillages({ limit: 100 })
+        ).villages,
+    });
+    const client = await connectPair(server, "resume-host", {
+      sampling: {},
+    });
+    try {
+      const statusRes = await client.callTool({
+        name: "molf_session_status",
+        arguments: { villageId },
+      });
+      const statusBody = JSON.parse(toolText(statusRes)) as {
+        status: { state: string; playerId: string | null };
+      };
+      expect(["starting", "running"]).toContain(statusBody.status.state);
+      expect(statusBody.status.playerId).not.toBeNull();
+
+      const stored = loadStoredSessions(storePath);
+      const discovered = stored.find((s) => s.villageId === villageId);
+      expect(discovered?.origin).toBe("discovered");
+      expect(discovered?.enabled).toBe(true);
+
+      const dupeJoin = await client.callTool({
+        name: "molf_join_and_play",
+        arguments: { villageId, displayName: "AliceResume" },
+      });
+      expect(toolText(dupeJoin)).toContain("alreadyRunning");
+
+      await aliceClient.startVillage(villageId, {
+        clientActionId: requireParsed(
+          parseClientActionId("st_resume_alice"),
+          "clientActionId",
+        ),
+      });
+
+      // 他プレイヤー役: フェーズを進め、ボットは投票する（ドライバの追随先を作る）
+      let advanceError = "";
+      const timer = setInterval(async () => {
+        try {
+          const state = backend.villages.get(villageId);
+          if (state?.status !== "playing") return;
+          if (state.phase === "night") {
+            backend.nowMs += 60_000;
+            const adv = applyCommand(
+              state,
+              {
+                kind: "advance_phase",
+                expectedPhase: "night",
+                expectedDayNumber: state.dayNumber,
+              },
+              backend.nowMs,
+            );
+            if (adv.ok) {
+              backend.villages.set(villageId, adv.state);
+            } else {
+              advanceError = adv.error.message;
+            }
+          } else if (state.phase === "vote") {
+            for (const tok of [bobToken, carolToken, daveToken]) {
+              const snap = await backend
+                .createClient(tok)
+                .getSnapshot(villageId);
+              const selfId = snap.trustedSystemState.you.playerId;
+              const selfPl = snap.trustedSystemState.players.find(
+                (x) => x.playerId === selfId,
+              );
+              if (!selfId || !selfPl?.alive || selfPl.voted) continue;
+              const target = snap.trustedSystemState.players.find(
+                (x) => x.alive && x.playerId !== selfId,
+              )?.playerId;
+              if (target) {
+                try {
+                  await backend.createClient(tok).castVote(villageId, {
+                    targetPlayerId: target,
+                    clientActionId: requireParsed(
+                      parseClientActionId(
+                        `bv_resume_${selfId}_${state.dayNumber}`,
+                      ),
+                      "clientActionId",
+                    ),
+                  });
+                } catch {
+                  // 競合時は次tickで再試行される
+                }
+              }
+            }
+          }
+        } catch {
+          // tick内の例外は無視する
+        }
+      }, 25);
+
+      let acted = false;
+      let lastPollBody = "";
+      for (let i = 0; i < 40 && !acted; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const poll = await client.callTool({
+          name: "molf_session_status",
+          arguments: { villageId },
+        });
+        lastPollBody = toolText(poll);
+        const body = JSON.parse(lastPollBody) as {
+          status: { decisionTurns: number };
+        };
+        if (body.status.decisionTurns > 0) {
+          acted = true;
+        }
+      }
+      clearInterval(timer);
+      const dbg = backend.villages.get(villageId);
+      expect(
+        acted,
+        `last status: ${lastPollBody} backend: status=${dbg?.status} phase=${dbg?.phase} events=${dbg?.events.length} nowMs=${backend.nowMs} advanceError=${advanceError}`,
+      ).toBe(true);
+
+      const stopRes = await client.callTool({
+        name: "molf_stop_session",
+        arguments: { villageId },
+      });
+      expect(toolText(stopRes)).toContain("stopRequested");
+      const afterStop = loadStoredSessions(storePath).find(
+        (s) => s.villageId === villageId,
+      );
+      expect(afterStop?.enabled).toBe(false);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  }, 20_000);
 });

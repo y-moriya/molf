@@ -434,6 +434,57 @@ describe("VillageRoomPage", () => {
     expect(screen.queryByText("村の設定を変更")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["ai_agent", true],
+    ["human", false],
+  ] as const)(
+    "shows the runner notice while recruiting for participantKind=%s: %s",
+    async (kind, shouldShow) => {
+      const base = makePlayingState({
+        status: "recruiting",
+        phase: "recruiting",
+        dayNumber: 0,
+        phaseEndsAt: null,
+      });
+      const state: TrustedSystemState = {
+        ...base,
+        players: base.players.map((p, i) =>
+          i === 0 ? { ...p, participantKind: kind } : p,
+        ),
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          return new Response(
+            JSON.stringify({
+              latestSeq: 1,
+              hasMoreEvents: false,
+              trustedSystemState: state,
+              events: [],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }),
+      );
+
+      render(
+        <VillageRoomPage
+          villageId={V_ID}
+          user={makeAuthUser()}
+          onBackToList={() => {}}
+        />,
+      );
+
+      expect(await screen.findByLabelText("村の設定")).toBeInTheDocument();
+      const notice = screen.queryByText(/ランナーを起動したまま/);
+      if (shouldShow) {
+        expect(notice).toBeInTheDocument();
+      } else {
+        expect(notice).not.toBeInTheDocument();
+      }
+    },
+  );
+
   it("displays village settings (capacity, phase durations, role composition) on PC room page", async () => {
     const state = makePlayingState();
     vi.stubGlobal(

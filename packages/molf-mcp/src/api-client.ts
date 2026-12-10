@@ -54,6 +54,22 @@ export interface ListVillagesResult {
   readonly villages: readonly VillageSummary[];
 }
 
+export interface ListJoinedVillagesInput {
+  readonly status?: readonly VillageStatus[] | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface JoinedVillageSummary extends VillageSummary {
+  readonly playerId: string;
+  readonly playerDisplayName?: string | undefined;
+  readonly personaId?: string | null | undefined;
+  readonly participantKind?: string | null | undefined;
+}
+
+export interface ListJoinedVillagesResult {
+  readonly villages: readonly JoinedVillageSummary[];
+}
+
 export interface CreateVillageInput {
   readonly name: string;
   readonly roleComposition: Readonly<Record<RoleId, number>>;
@@ -265,6 +281,9 @@ export interface DeletePersonaResult {
 
 export interface MolfApiClient {
   listVillages(input?: ListVillagesInput): Promise<ListVillagesResult>;
+  listJoinedVillages(
+    input?: ListJoinedVillagesInput,
+  ): Promise<ListJoinedVillagesResult>;
   createVillage(input: CreateVillageInput): Promise<CreateVillageResult>;
   getSnapshot(
     villageId: VillageId,
@@ -858,6 +877,21 @@ export function createHttpMolfApiClient(
       return requestJson<ListVillagesResult>(
         "GET",
         query.length > 0 ? `/villages?${query}` : "/villages",
+      );
+    },
+
+    async listJoinedVillages(input) {
+      const params = new URLSearchParams();
+      params.set("participant", "me");
+      if (input?.status !== undefined && input.status.length > 0) {
+        params.set("status", input.status.join(","));
+      }
+      if (input?.limit !== undefined) {
+        params.set("limit", String(input.limit));
+      }
+      return requestJson<ListJoinedVillagesResult>(
+        "GET",
+        `/villages?${params.toString()}`,
       );
     },
 

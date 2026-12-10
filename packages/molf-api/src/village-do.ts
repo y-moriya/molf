@@ -658,6 +658,34 @@ export class VillageDO extends DurableObject<Env> {
     }
   }
 
+  private async syncVillagePlayersBestEffort(
+    state: VillageState,
+  ): Promise<void> {
+    try {
+      await this.env.DB.prepare(
+        "DELETE FROM village_players WHERE village_id = ?",
+      )
+        .bind(state.villageId)
+        .run();
+      for (const player of state.players) {
+        await this.env.DB.prepare(
+          "INSERT INTO village_players (village_id, player_id, user_id, display_name, persona_id, participant_kind) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+          .bind(
+            state.villageId,
+            player.playerId,
+            player.userId,
+            player.displayName,
+            player.personaId ?? null,
+            player.participantKind,
+          )
+          .run();
+      }
+    } catch {
+      return;
+    }
+  }
+
   private async syncD1VillageIndexBestEffort(
     state: VillageState,
   ): Promise<void> {
@@ -977,6 +1005,7 @@ export class VillageDO extends DurableObject<Env> {
 
     if (stateChanged) {
       await this.syncD1VillageIndexBestEffort(currentState);
+      await this.syncVillagePlayersBestEffort(currentState);
     }
 
     if (shouldArchive) {
@@ -1091,6 +1120,7 @@ export class VillageDO extends DurableObject<Env> {
       parsed.epilogueDurationMs,
       nowMs,
     );
+    await this.syncVillagePlayersBestEffort(result.state);
 
     const creatorViewer: Viewer = {
       kind: "user",
@@ -1206,6 +1236,7 @@ export class VillageDO extends DurableObject<Env> {
     );
 
     await this.syncNextAlarm();
+    await this.syncVillagePlayersBestEffort(finalState);
     this.broadcastEvents(allEmitted, finalState);
 
     return jsonResponse({

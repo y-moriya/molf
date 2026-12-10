@@ -35,6 +35,7 @@ import {
   type VillageId,
 } from "../types";
 import { Avatar } from "./Avatar";
+import { RunnerNotice } from "./RunnerNotice";
 
 interface VillageRoomPageProps {
   readonly villageId: VillageId;
@@ -972,6 +973,11 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                   </form>
                 </section>
               )}
+
+              {state?.status === "recruiting" &&
+                state.you.playerId !== null &&
+                state.players.find((p) => p.playerId === state.you.playerId)
+                  ?.participantKind !== "human" && <RunnerNotice />}
 
               {state?.status === "recruiting" &&
                 (guide.canStart || guide.canLeave) && (

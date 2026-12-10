@@ -36,6 +36,8 @@ export interface MolfGameDriverOptions {
   readonly hopeRole?: RoleId | undefined;
   readonly avatarUrl?: string | undefined;
   readonly notebookDir?: string | undefined;
+  /** 再開時にノートブックが無い場合の既存プレイヤーID（自動再開用）。 */
+  readonly resumePlayerId?: string | undefined;
   readonly waitTimeoutSeconds?: number | undefined;
   readonly deadlineLeadSeconds?: number | undefined;
   readonly speechCooldownMs?: number | undefined;
@@ -152,7 +154,7 @@ export class MolfGameDriver {
     this.status = {
       villageId: options.villageId,
       state: "starting",
-      playerId: null,
+      playerId: options.resumePlayerId ?? null,
       currentPhase: null,
       dayNumber: 0,
       lastSeq: 0,
@@ -205,6 +207,13 @@ export class MolfGameDriver {
       this.options.villageId,
       this.options.notebookDir,
     );
+    if (
+      notebook.playerId === null &&
+      this.options.resumePlayerId !== undefined &&
+      this.options.resumePlayerId.length > 0
+    ) {
+      notebook = { ...notebook, playerId: this.options.resumePlayerId };
+    }
 
     const callTool = async (
       name: string,

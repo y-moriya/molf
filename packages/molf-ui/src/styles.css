@@ -1602,3 +1602,12 @@ dialog::backdrop {
     transition: none;
   }
 }
+
+.runner-notice {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #8884);
+  border-radius: 6px;
+  font-size: 0.85em;
+  opacity: 0.85;
+}

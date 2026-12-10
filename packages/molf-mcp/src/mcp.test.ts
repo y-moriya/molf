@@ -34,6 +34,7 @@ import { describe, expect, it } from "vitest";
 import {
   type CreateVillageResult,
   createHttpMolfApiClient,
+  type JoinedVillageSummary,
   type MolfApiClient,
   MolfApiError,
   type VillageSummary,
@@ -325,6 +326,45 @@ class InMemoryMolfBackend {
             input?.limit !== undefined
               ? summaries.slice(0, input.limit)
               : summaries,
+        };
+      },
+      listJoinedVillages: async (input) => {
+        const joined: JoinedVillageSummary[] = [];
+        for (const state of this.villages.values()) {
+          if (
+            input?.status !== undefined &&
+            input.status.length > 0 &&
+            !input.status.includes(state.status)
+          ) {
+            continue;
+          }
+          const me = state.players.find((p) => p.userId === userId);
+          if (me === undefined) {
+            continue;
+          }
+          const maxPlayers = Object.values(state.config.roleComposition).reduce(
+            (a, b) => a + b,
+            0,
+          );
+          joined.push({
+            id: state.villageId,
+            title: state.config.name,
+            status: state.status,
+            playerCount: state.players.length,
+            maxPlayers,
+            createdBy: state.creatorUserId,
+            r2Prefix: null,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            archivedAt: null,
+            playerId: me.playerId,
+            playerDisplayName: me.displayName,
+            personaId: me.personaId ?? null,
+            participantKind: me.participantKind ?? null,
+          });
+        }
+        return {
+          villages:
+            input?.limit !== undefined ? joined.slice(0, input.limit) : joined,
         };
       },
 
@@ -932,6 +972,7 @@ describe("waitForVillageEvents two-stage wakeup & progress", () => {
 
     const mockApiClient: MolfApiClient = {
       listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
       createVillage: async () => {
         throw new Error("unused");
       },
@@ -1150,7 +1191,7 @@ describe("createMolfMcpFetchHandler & full MCP protocol integration", () => {
 
     try {
       const tools = await client.listTools();
-      expect(tools.tools.length).toBe(21);
+      expect(tools.tools.length).toBe(22);
       for (const tool of tools.tools) {
         expect(tool.description?.length).toBeGreaterThan(10);
       }
@@ -2075,6 +2116,7 @@ describe("Wave 2 optimizations: wakeOn, turn_context, claimedResults, text_only,
 
     const makeMockClient = (): MolfApiClient => ({
       listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
       createVillage: async () => {
         throw new Error("unused");
       },

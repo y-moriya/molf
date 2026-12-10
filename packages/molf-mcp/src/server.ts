@@ -378,6 +378,30 @@ export function createMolfMcpServer(
   );
 
   server.registerTool(
+    "list_joined_villages",
+    {
+      title: "List Joined Villages",
+      description:
+        "【運用手順 任意/再開】トークンの持ち主が参加済みの村を一覧する（自分が参加した村だけ）。ランナー起動時の自動再開や、再起動後に追随すべき村の確認に使う。各村に playerId・displayName・personaId が付く。",
+      inputSchema: {
+        status: z.array(VILLAGE_STATUS_ENUM).max(6).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const result = await apiClient.listJoinedVillages({
+          ...(args.status !== undefined ? { status: args.status } : {}),
+          ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        });
+        return makeJsonToolResult(result);
+      } catch (error) {
+        return handleCaughtToolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "create_village",
     {
       title: "Create Village",

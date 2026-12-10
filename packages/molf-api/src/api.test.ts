@@ -100,6 +100,15 @@ interface MockDeviceAuthCodeRow {
   created_at: string;
 }
 
+interface MockVillagePlayerRow {
+  village_id: string;
+  player_id: string;
+  user_id: string | null;
+  display_name: string;
+  persona_id: string | null;
+  participant_kind: string;
+}
+
 interface MockVillageRow {
   id: string;
   title: string;
@@ -189,6 +198,7 @@ class MockD1Database implements D1Database {
   readonly users: MockUserRow[] = [];
   readonly sessions: MockSessionRow[] = [];
   readonly villages: MockVillageRow[] = [];
+  readonly villagePlayers: MockVillagePlayerRow[] = [];
   readonly personas: MockPersonaRow[] = [];
   failOnUpdateLastUsed = false;
 
@@ -384,6 +394,42 @@ class MockD1Database implements D1Database {
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
         .slice(0, 50)
         .map((c) => ({ ...c }));
+    }
+    if (query.includes("FROM village_players vp JOIN villages_index")) {
+      const userId = bindings[0];
+      const hasStatusFilter = query.includes("vi.status IN");
+      const statuses = hasStatusFilter ? bindings.slice(1, -1) : null;
+      const lastBind = bindings[bindings.length - 1];
+      const limit = typeof lastBind === "number" ? lastBind : 50;
+      const rows: Record<string, unknown>[] = [];
+      for (const vp of this.villagePlayers) {
+        if (vp.user_id !== userId) {
+          continue;
+        }
+        const village = this.villages.find((v) => v.id === vp.village_id);
+        if (village === undefined) {
+          continue;
+        }
+        if (statuses !== null && !statuses.includes(village.status)) {
+          continue;
+        }
+        rows.push({
+          id: village.id,
+          title: village.title,
+          status: village.status,
+          player_count: village.player_count,
+          max_players: village.max_players,
+          created_by: village.created_by,
+          r2_prefix: village.r2_prefix,
+          created_at: village.created_at,
+          archived_at: village.archived_at,
+          player_id: vp.player_id,
+          display_name: vp.display_name,
+          persona_id: vp.persona_id,
+          participant_kind: vp.participant_kind,
+        });
+      }
+      return rows.slice(0, limit);
     }
     if (query.includes("FROM villages_index")) {
       if (query.includes("WHERE status IN")) {
@@ -741,6 +787,43 @@ class MockD1Database implements D1Database {
       return 1;
     }
 
+    if (query.includes("DELETE FROM village_players")) {
+      const villageId = bindings[0];
+      for (let i = this.villagePlayers.length - 1; i >= 0; i -= 1) {
+        if (this.villagePlayers[i]?.village_id === villageId) {
+          this.villagePlayers.splice(i, 1);
+        }
+      }
+      return 1;
+    }
+    if (query.includes("INSERT INTO village_players")) {
+      const [
+        villageId,
+        playerId,
+        userId,
+        displayName,
+        personaId,
+        participantKind,
+      ] = bindings;
+      if (
+        typeof villageId === "string" &&
+        typeof playerId === "string" &&
+        (typeof userId === "string" || userId === null) &&
+        typeof displayName === "string" &&
+        (typeof personaId === "string" || personaId === null) &&
+        typeof participantKind === "string"
+      ) {
+        this.villagePlayers.push({
+          village_id: villageId,
+          player_id: playerId,
+          user_id: userId,
+          display_name: displayName,
+          persona_id: personaId,
+          participant_kind: participantKind,
+        });
+      }
+      return 1;
+    }
     if (query.includes("INSERT INTO villages_index")) {
       const [id, title, status, playerCount, maxPlayers, createdBy, createdAt] =
         bindings;
@@ -1498,6 +1581,106 @@ describe("app.ts", () => {
       env,
     );
     expect(bad.status).toBe(400);
+  });
+
+  it("lists only the authenticated user's joined villages for participant=me", async () => {
+    const { env, db } = createTestEnv();
+    const rawToken = `${TOKEN_PREFIX}joined_lister`;
+    await seedValidToken(db, rawToken, { user_id: "u_joined_lister" });
+    const mkVillage = (id: string, status: string) => ({
+      id,
+      title: id,
+      status,
+      player_count: 3,
+      max_players: 8,
+      created_by: "u_joined_lister",
+      r2_prefix: null,
+      created_at: "2026-12-01T00:00:00.000Z",
+      archived_at: null,
+    });
+    db.villages.push(
+      mkVillage("v_joined_recruiting", "recruiting"),
+      mkVillage("v_joined_playing", "playing"),
+      mkVillage("v_joined_epilogue", "epilogue"),
+      mkVillage("v_not_joined", "recruiting"),
+    );
+    db.villagePlayers.push(
+      {
+        village_id: "v_joined_recruiting",
+        player_id: "p_01",
+        user_id: "u_joined_lister",
+        display_name: "参加者A",
+        persona_id: "log-euro-01",
+        participant_kind: "ai_agent",
+      },
+      {
+        village_id: "v_joined_playing",
+        player_id: "p_02",
+        user_id: "u_joined_lister",
+        display_name: "参加者A",
+        persona_id: null,
+        participant_kind: "human",
+      },
+      {
+        village_id: "v_joined_epilogue",
+        player_id: "p_03",
+        user_id: "u_joined_lister",
+        display_name: "参加者A",
+        persona_id: "vanilla-standard-01",
+        participant_kind: "ai_agent",
+      },
+      {
+        village_id: "v_not_joined",
+        player_id: "p_01",
+        user_id: "u_someone_else",
+        display_name: "他人",
+        persona_id: null,
+        participant_kind: "human",
+      },
+    );
+
+    const res = await app.fetch(
+      new Request(
+        "https://api.test/villages?participant=me&status=recruiting,playing",
+        { headers: { Authorization: `Bearer ${rawToken}` } },
+      ),
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      villages: {
+        id: string;
+        playerId?: string;
+        playerDisplayName?: string;
+        personaId?: string | null;
+        participantKind?: string | null;
+      }[];
+    };
+    expect(body.villages.map((v) => v.id).sort()).toEqual([
+      "v_joined_playing",
+      "v_joined_recruiting",
+    ]);
+    const recruiting = body.villages.find(
+      (v) => v.id === "v_joined_recruiting",
+    );
+    expect(recruiting?.playerId).toBe("p_01");
+    expect(recruiting?.playerDisplayName).toBe("参加者A");
+    expect(recruiting?.personaId).toBe("log-euro-01");
+    expect(recruiting?.participantKind).toBe("ai_agent");
+
+    const anonymous = await app.fetch(
+      new Request("https://api.test/villages?participant=me"),
+      env,
+    );
+    expect(anonymous.status).toBe(401);
+
+    const invalid = await app.fetch(
+      new Request("https://api.test/villages?participant=you", {
+        headers: { Authorization: `Bearer ${rawToken}` },
+      }),
+      env,
+    );
+    expect(invalid.status).toBe(400);
   });
 
   it("creates a village and serves archived replay from R2 while blocking non-archived archive endpoint", async () => {

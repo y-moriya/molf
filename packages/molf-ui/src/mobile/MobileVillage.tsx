@@ -20,6 +20,7 @@ import {
   updateVillageSettings,
 } from "../api";
 import { Avatar } from "../components/Avatar";
+import { RunnerNotice } from "../components/RunnerNotice";
 import {
   deriveActionGuide,
   formatPersonaName,
@@ -1592,6 +1593,10 @@ export function MobileVillage(props: MobileVillageProps) {
               <div className="mv-card__body">
                 参加済みです。他のプレイヤーの参加を待っています。
                 {`参加者 ${state?.players.length ?? 0} 名（定員到達後に開始可能）`}
+                {state !== null &&
+                  state.you.playerId !== null &&
+                  state.players.find((p) => p.playerId === state.you.playerId)
+                    ?.participantKind !== "human" && <RunnerNotice />}
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {guide.canStart && (

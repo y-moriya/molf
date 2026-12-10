@@ -87,6 +87,11 @@ interface VillageIndexRow {
   readonly r2Prefix: string | null;
   readonly createdAt: string;
   readonly archivedAt: string | null;
+  // participant=me 一覧でのみ付く、自分の参加情報
+  readonly playerId?: string | undefined;
+  readonly playerDisplayName?: string | undefined;
+  readonly personaId?: string | null | undefined;
+  readonly participantKind?: string | null | undefined;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -136,7 +141,7 @@ function parseVillageIndexRow(
     return null;
   }
 
-  return {
+  const joined: VillageIndexRow = {
     id,
     title,
     status,
@@ -147,6 +152,18 @@ function parseVillageIndexRow(
     createdAt,
     archivedAt,
   };
+  if (typeof row.player_id === "string") {
+    return {
+      ...joined,
+      playerId: row.player_id,
+      playerDisplayName:
+        typeof row.display_name === "string" ? row.display_name : undefined,
+      personaId: typeof row.persona_id === "string" ? row.persona_id : null,
+      participantKind:
+        typeof row.participant_kind === "string" ? row.participant_kind : null,
+    };
+  }
+  return joined;
 }
 
 async function findVillageIndexRow(
@@ -1823,7 +1840,43 @@ app.get("/villages", async (c) => {
     return errorJson(c, limitResult.error);
   }
 
+  const participantParam = c.req.query("participant") ?? null;
+  if (participantParam !== null && participantParam !== "me") {
+    return errorJson(c, {
+      code: "VALIDATION_ERROR",
+      message: "participant is invalid",
+      retryable: false,
+    });
+  }
+
   const statuses = statusResult.value;
+
+  if (participantParam === "me") {
+    if (auth.kind !== "authenticated") {
+      return unauthorizedJson(c, {
+        code: "UNAUTHORIZED",
+        message: "Authentication required",
+        retryable: false,
+      });
+    }
+    const joinedQuery =
+      statuses !== null && statuses.length > 0
+        ? c.env.DB.prepare(
+            `SELECT vi.id, vi.title, vi.status, vi.player_count, vi.max_players, vi.created_by, vi.r2_prefix, vi.created_at, vi.archived_at, vp.player_id, vp.display_name, vp.persona_id, vp.participant_kind FROM village_players vp JOIN villages_index vi ON vi.id = vp.village_id WHERE vp.user_id = ? AND vi.status IN (${statuses.map(() => "?").join(", ")}) ORDER BY vi.created_at DESC LIMIT ?`,
+          ).bind(auth.principal.userId, ...statuses, limitResult.value)
+        : c.env.DB.prepare(
+            "SELECT vi.id, vi.title, vi.status, vi.player_count, vi.max_players, vi.created_by, vi.r2_prefix, vi.created_at, vi.archived_at, vp.player_id, vp.display_name, vp.persona_id, vp.participant_kind FROM village_players vp JOIN villages_index vi ON vi.id = vp.village_id WHERE vp.user_id = ? ORDER BY vi.created_at DESC LIMIT ?",
+          ).bind(auth.principal.userId, limitResult.value);
+    const joinedResult = await joinedQuery.all();
+    const joinedVillages: VillageIndexRow[] = [];
+    for (const rawRow of joinedResult.results) {
+      const parsed = parseVillageIndexRow(rawRow);
+      if (parsed !== null) {
+        joinedVillages.push(parsed);
+      }
+    }
+    return c.json({ villages: joinedVillages });
+  }
   const query =
     statuses !== null && statuses.length > 0
       ? c.env.DB.prepare(

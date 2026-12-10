@@ -71,3 +71,12 @@ export {
   syncNotebookWithPacket,
   type VillageNotebookState,
 } from "./notebook";
+export {
+  getDefaultSessionStorePath,
+  loadStoredSessions,
+  type ManagedSessionOrigin,
+  removeStoredSession,
+  type StoredVillageSession,
+  saveStoredSessions,
+  upsertStoredSession,
+} from "./session-store";
