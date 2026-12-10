@@ -651,13 +651,8 @@ function handlePostSpeech(
       retryable: false,
     });
   }
-  if (state.status === "recruiting") {
-    return errorResult({
-      code: "FORBIDDEN_PHASE",
-      message: "Cannot post speech while recruiting",
-      retryable: false,
-    });
-  }
+  // 募集中は参加者の公開チャットだけ許可する（他チャンネルは下の
+  // チャンネル別検証で playing 条件により拒否される）。
 
   const player = findPlayerByUserId(state.players, command.actor.userId);
   if (player === null) {

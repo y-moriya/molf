@@ -418,13 +418,15 @@ describe("MobileVillage (real village)", () => {
       you: base.you,
     };
     const api = stubFetch({ state });
-    render(<MobileVillage villageId={V_ID} user={null} />);
+    render(<MobileVillage villageId={V_ID} user={makeAuthUser()} />);
     expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
 
     const input = screen.getByLabelText("発言を入力…");
     fireEvent.change(input, { target: { value: "よろしくお願いします！" } });
     fireEvent.click(screen.getByRole("button", { name: "発言を送信" }));
-    expect(await screen.findByText("よろしくお願いします！")).toBeInTheDocument();
+    expect(
+      await screen.findByText("よろしくお願いします！"),
+    ).toBeInTheDocument();
     expect(api.postedSpeechChannels).toContain("public");
   });
 
@@ -787,7 +789,8 @@ describe("MobileVillage (status modes)", () => {
       screen.getByRole("button", { name: "退出する" }),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("村内での表示名")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("発言を入力…")).not.toBeInTheDocument();
+    // 募集中でも参加者は公開発言できる
+    expect(screen.getByLabelText("発言を入力…")).toBeInTheDocument();
   });
 
   it("shows vote history only on the vote screen after the game ends", async () => {

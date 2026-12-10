@@ -421,6 +421,19 @@ export function MobileVillage(props: MobileVillageProps) {
           ? "ended"
           : "playing";
 
+  const showSpeechComposer =
+    mode === "playing" ||
+    state?.status === "epilogue" ||
+    (mode === "recruiting" && (guide.canLeave || guide.canStart));
+  const speechKindOptions =
+    mode === "playing"
+      ? [
+          { value: "public" as const, label: "通常発言" },
+          { value: "monologue" as const, label: "独り言" },
+          { value: "wolf" as const, label: "囁き" },
+        ]
+      : [{ value: "public" as const, label: "通常発言" }];
+
   const [settings, setSettings] = useState<MvSettings>(() =>
     loadJson<MvSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
   );
@@ -1026,7 +1039,13 @@ export function MobileVillage(props: MobileVillageProps) {
     setSending(true);
     try {
       const channel: SpeechChannel =
-        speechKind === "public" ? (selfAlive ? "public" : "grave") : speechKind;
+        mode !== "playing"
+          ? "public"
+          : speechKind === "public"
+            ? selfAlive
+              ? "public"
+              : "grave"
+            : speechKind;
       await postSpeech(villageId, channel, text);
       setSpeechText("");
       await stream.refreshNow();
@@ -1318,7 +1337,7 @@ export function MobileVillage(props: MobileVillageProps) {
           </ul>
         )}
       </div>
-      {mode === "recruiting" ? (
+      {mode === "recruiting" && (
         <div className="mv-card mv-card--secondary">
           {props.user === null ? (
             <div className="mv-card__body">
@@ -1397,18 +1416,15 @@ export function MobileVillage(props: MobileVillageProps) {
             <div className="mv-card__body">{guide.headline}</div>
           )}
         </div>
-      ) : (
+      )}
+      {showSpeechComposer && (
         <>
           <div className="mv-composer__kind">
             <ChipGroup
               label="発言種別"
               value={speechKind}
               onChange={(v) => setSpeechKind(v)}
-              options={[
-                { value: "public", label: "通常発言" },
-                { value: "monologue", label: "独り言" },
-                { value: "wolf", label: "囁き" },
-              ]}
+              options={speechKindOptions}
             />
             <span className="mv-composer__count">{speechText.length}/200</span>
           </div>

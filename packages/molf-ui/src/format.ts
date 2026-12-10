@@ -211,9 +211,9 @@ export function deriveActionGuide(
     return {
       badge: "参加済み（開始待ち）",
       headline:
-        "他プレイヤーの参加を待っています。全員揃ったらゲームを開始できます。",
+        "他プレイヤーの参加を待っています。全員揃ったらゲームを開始できます。待つ間は公開チャットで発言できます。",
       urgency: "waiting",
-      allowedChannels: [],
+      allowedChannels: ["public"],
       canVote: false,
       alreadyVoted: false,
       nightActionKind: null,
