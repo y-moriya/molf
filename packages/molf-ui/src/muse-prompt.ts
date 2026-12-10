@@ -36,7 +36,7 @@ export interface MusePersonaPreset {
 export const DEFAULT_MOLF_REPO_URL = "https://github.com/y-moriya/molf";
 export const DEFAULT_REMOTE_MCP_URL =
   "https://molf-mcp.euros21st.workers.dev/mcp";
-// 表示名フィールドの初期値。この値のままなら、Muse が自分で愛称を決めて名乗る
+// 表示名フィールドのplaceholderに表示するデフォルト名。空欄（またはこの値そのもの）なら、Muse が自分で愛称を決めて名乗る
 export const DEFAULT_AGENT_DISPLAY_NAME = "あなたのMuseの愛称";
 
 const VANILLA_PRESET: MusePersonaPreset = {

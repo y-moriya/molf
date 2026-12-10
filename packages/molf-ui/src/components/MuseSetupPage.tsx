@@ -27,9 +27,7 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
   const [presetId, setPresetId] = useState<MusePersonaPresetId>("chat");
   const [openCategoryId, setOpenCategoryId] =
     useState<MusePersonaCategoryId | null>("basic");
-  const [agentDisplayName, setAgentDisplayName] = useState(
-    DEFAULT_AGENT_DISPLAY_NAME,
-  );
+  const [agentDisplayName, setAgentDisplayName] = useState("");
 
   const [deviceCode, setDeviceCode] = useState("");
   const [deviceCodeExpiresAt, setDeviceCodeExpiresAt] = useState<string | null>(
@@ -440,7 +438,7 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
               onChange={(e) => {
                 setAgentDisplayName(e.target.value);
               }}
-              placeholder="例: ゆーろAI"
+              placeholder={`デフォルト: ${DEFAULT_AGENT_DISPLAY_NAME}`}
             />
           </div>
 

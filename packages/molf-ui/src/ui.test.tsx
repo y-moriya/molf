@@ -1311,8 +1311,10 @@ describe("UI improvements from playtest feedback", () => {
     });
     expect(chatRadio).toBeChecked();
     expect(screen.getAllByRole("radio")[0]).toBe(chatRadio);
-    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
-      "あなたのMuseの愛称",
+    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue("");
+    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveAttribute(
+      "placeholder",
+      "デフォルト: あなたのMuseの愛称",
     );
     const villageSelect = screen.getByLabelText("参加させたい村（募集中）");
     expect(villageSelect).toHaveValue("");
@@ -1328,10 +1330,8 @@ describe("UI improvements from playtest feedback", () => {
     const gimletRadio = screen.getByRole("radio", { name: /牛男爵/ });
     fireEvent.click(gimletRadio);
     expect(screen.getByText(/選択中：牛男爵/)).toBeInTheDocument();
-    // ペルソナを選んでも表示名は初期値のまま変化しない
-    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
-      "あなたのMuseの愛称",
-    );
+    // ペルソナを選んでも表示名は空のまま変化しない
+    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue("");
     fireEvent.change(villageSelect, { target: { value: "v_muse_01" } });
 
     const issueBtn = screen.getByRole("button", {
