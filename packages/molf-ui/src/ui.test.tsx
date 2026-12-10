@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminPage } from "./components/AdminPage";
 import { Header } from "./components/Header";
 import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
@@ -1735,5 +1736,138 @@ describe("UI improvements from playtest feedback", () => {
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
     expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AdminPage", () => {
+  const adminUser: AuthUser = {
+    ...makeAuthUser(),
+    discordUserId: ARCHIVE_ADMIN_DISCORD_USER_ID,
+  };
+
+  it("blocks non-admin users", () => {
+    render(<AdminPage user={makeAuthUser()} />);
+    expect(
+      screen.getByText("管理者だけがアクセスできます。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("タイトル")).not.toBeInTheDocument();
+  });
+
+  it("previews recipients and broadcasts after two-step confirmation", async () => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requested.push(`${init?.method ?? "GET"} ${url}`);
+        const jsonResponse = (body: unknown): Response =>
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        if (url.includes("/admin/system-messages/preview")) {
+          return jsonResponse({
+            scope: "all",
+            villageId: null,
+            title: "お知らせ",
+            expiresAt: null,
+            recipientCount: 2,
+            recipients: [
+              {
+                villageId: "v_a",
+                title: "村A",
+                status: "recruiting",
+                deliverable: true,
+              },
+              {
+                villageId: "v_b",
+                title: "村B",
+                status: "playing",
+                deliverable: true,
+              },
+            ],
+          });
+        }
+        if (
+          url.includes("/admin/system-messages") &&
+          (init?.method ?? "GET") === "GET"
+        ) {
+          return jsonResponse({ broadcasts: [] });
+        }
+        if (url.includes("/admin/system-messages")) {
+          return jsonResponse({
+            ok: true,
+            broadcastId: "b_1",
+            scope: "all",
+            villageId: null,
+            createdAt: "2026-12-10T00:00:00.000Z",
+            deliveredCount: 2,
+            failedCount: 0,
+            skippedCount: 0,
+            deliveries: [],
+          });
+        }
+        if (url.includes("/villages")) {
+          return jsonResponse({ villages: [] });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    render(<AdminPage user={adminUser} />);
+
+    fireEvent.change(screen.getByLabelText("タイトル"), {
+      target: { value: "お知らせ" },
+    });
+    fireEvent.change(screen.getByLabelText("本文"), {
+      target: { value: "本文です" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "プレビュー" }));
+
+    expect(await screen.findByText(/配信先: 2 村/)).toBeInTheDocument();
+    expect(screen.getByText(/村A/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "配信する" }));
+    expect(
+      await screen.findByRole("button", { name: "本当に配信する" }),
+    ).toBeInTheDocument();
+    expect(requested.some((r) => r.includes("preview"))).toBe(true);
+    expect(
+      requested.filter(
+        (r) => r.startsWith("POST") && r.endsWith("/admin/system-messages"),
+      ),
+    ).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "本当に配信する" }));
+    expect(
+      await screen.findByText(/配信しました。成功 2 村/),
+    ).toBeInTheDocument();
+    expect(
+      requested.some(
+        (r) => r.startsWith("POST") && r.endsWith("/admin/system-messages"),
+      ),
+    ).toBe(true);
+  });
+
+  it("fills the runner-update preset", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(JSON.stringify({ broadcasts: [], villages: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    render(<AdminPage user={adminUser} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "ランナー更新のお願いを入力" }),
+    );
+    expect((screen.getByLabelText("タイトル") as HTMLInputElement).value).toBe(
+      "ランナー更新のお願い（参加中の方へ）",
+    );
+    expect(
+      (screen.getByLabelText("本文") as HTMLTextAreaElement).value,
+    ).toContain("git pull");
   });
 });

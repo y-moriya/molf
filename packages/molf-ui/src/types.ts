@@ -116,6 +116,66 @@ export interface CreateDeviceAuthCodeResponse {
   readonly metadata: DeviceAuthCodeMetadata;
 }
 
+export interface SystemMessageInput {
+  readonly scope: "all" | "village";
+  readonly villageId?: string | undefined;
+  readonly title: string;
+  readonly body: string;
+  readonly expiresAt?: string | null | undefined;
+}
+
+export interface SystemMessageRecipientPreview {
+  readonly villageId: string;
+  readonly title: string;
+  readonly status: string;
+  readonly deliverable: boolean;
+}
+
+export interface SystemMessagePreview {
+  readonly scope: string;
+  readonly villageId: string | null;
+  readonly title: string;
+  readonly expiresAt: string | null;
+  readonly recipientCount: number;
+  readonly recipients: readonly SystemMessageRecipientPreview[];
+}
+
+export interface SystemMessageDeliveryResult {
+  readonly villageId: string;
+  readonly status: string;
+  readonly seq: number | null;
+}
+
+export interface SystemMessageCreateResult {
+  readonly ok: boolean;
+  readonly broadcastId: string;
+  readonly scope: string;
+  readonly villageId: string | null;
+  readonly createdAt: string;
+  readonly deliveredCount: number;
+  readonly failedCount: number;
+  readonly skippedCount: number;
+  readonly deliveries: readonly SystemMessageDeliveryResult[];
+}
+
+export interface SystemBroadcastRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  readonly scope: string;
+  readonly villageId: string | null;
+  readonly expiresAt: string | null;
+  readonly createdByUserId: string;
+  readonly createdAt: string;
+  readonly deliveries: readonly {
+    readonly village_id: string;
+    readonly event_seq: number | null;
+    readonly status: string;
+    readonly detail: string | null;
+    readonly delivered_at: string;
+  }[];
+}
+
 export interface VillageArchiveSummary {
   readonly villageId: VillageId;
   readonly winner: CampId | null;

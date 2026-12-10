@@ -8,6 +8,10 @@ import type {
   PlayerId,
   RoleId,
   SpeechChannel,
+  SystemBroadcastRecord,
+  SystemMessageCreateResult,
+  SystemMessageInput,
+  SystemMessagePreview,
   VillageArchiveSummary,
   VillageId,
   VillageIndexItem,
@@ -404,6 +408,33 @@ export async function submitNightAction(
       }),
     },
   );
+}
+
+export async function previewSystemMessage(
+  input: SystemMessageInput,
+): Promise<SystemMessagePreview> {
+  return requestJson<SystemMessagePreview>("/admin/system-messages/preview", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function createSystemMessage(
+  input: SystemMessageInput,
+): Promise<SystemMessageCreateResult> {
+  return requestJson<SystemMessageCreateResult>("/admin/system-messages", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function listSystemMessages(): Promise<
+  readonly SystemBroadcastRecord[]
+> {
+  const res = await requestJson<{ broadcasts: SystemBroadcastRecord[] }>(
+    "/admin/system-messages",
+  );
+  return res.broadcasts ?? [];
 }
 
 export function buildVillageWsUrl(

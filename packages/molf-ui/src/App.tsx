@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchMe, logout } from "./api";
+import { AdminPage } from "./components/AdminPage";
 import { type AppRoute, Header } from "./components/Header";
 import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
@@ -41,6 +42,9 @@ function parseRouteFromLocation(): AppRoute {
   if (pathname === "/muse") {
     return { kind: "muse" };
   }
+  if (pathname === "/admin") {
+    return { kind: "admin" };
+  }
   const match = pathname.match(/^\/villages\/([^/]+)$/);
   if (match !== null && match[1] !== undefined) {
     return {
@@ -57,6 +61,9 @@ function routeToPath(route: AppRoute): string {
   }
   if (route.kind === "muse") {
     return "/muse";
+  }
+  if (route.kind === "admin") {
+    return "/admin";
   }
   if (route.kind === "village") {
     return `/villages/${encodeURIComponent(route.villageId)}`;
@@ -126,7 +133,7 @@ export function App() {
   const handleLogout = async () => {
     await logout();
     setUser(null);
-    if (route.kind === "tokens") {
+    if (route.kind === "tokens" || route.kind === "admin") {
       navigate({ kind: "list" });
     }
   };
@@ -190,6 +197,8 @@ export function App() {
       {route.kind === "tokens" && <TokensPage user={user} />}
 
       {route.kind === "muse" && <MuseSetupPage user={user} />}
+
+      {route.kind === "admin" && <AdminPage user={user} />}
     </div>
   );
 }

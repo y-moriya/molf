@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { buildDiscordLoginUrl } from "../api";
-import type { AuthUser } from "../types";
+import { ARCHIVE_ADMIN_DISCORD_USER_ID, type AuthUser } from "../types";
 import { Avatar } from "./Avatar";
 
 export type AppRoute =
   | { readonly kind: "list" }
   | { readonly kind: "village"; readonly villageId: string }
   | { readonly kind: "tokens" }
-  | { readonly kind: "muse" };
+  | { readonly kind: "muse" }
+  | { readonly kind: "admin" };
 
 interface HeaderProps {
   readonly user: AuthUser | null;
@@ -83,7 +84,9 @@ export function Header(props: HeaderProps) {
         ? "/tokens"
         : route.kind === "muse"
           ? "/muse"
-          : "/";
+          : route.kind === "admin"
+            ? "/admin"
+            : "/";
 
   return (
     <header className="site-header">
@@ -120,6 +123,20 @@ export function Header(props: HeaderProps) {
             >
               Museかんたん導入
             </a>
+            {user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID && (
+              <a
+                href="/admin"
+                className={
+                  route.kind === "admin" ? "nav-link active" : "nav-link"
+                }
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate({ kind: "admin" });
+                }}
+              >
+                管理画面
+              </a>
+            )}
           </nav>
         </div>
 
