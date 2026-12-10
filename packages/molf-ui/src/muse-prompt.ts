@@ -53,10 +53,10 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   VANILLA_PRESET,
   {
     id: "euro",
-    label: "ゆーろ（実ログ人格・標準バランス型）",
+    label: "ゆーろ（実ログ人格・二刀流バランス型）",
     subtitle: "7サイト11村・1,631発言から抽出（一人称「俺」）",
     description:
-      "敬体と常体を混ぜつつ、短い論点整理と問いかけで議論を前に進めるバランス型の人格です。",
+      "敬体と常体を使い分ける二刀流。短めの発言で論点をサッと整えて『で、どう思う？』と問いを返す、最初に選ぶなら鉄板のバランス感覚。",
     defaultAgentName: "ゆーろAI",
     personaId: "log-euro-01",
     repoPersonaPath: "docs/reports/euro-persona.json",
@@ -67,10 +67,10 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "gimlet",
-    label: "牛男爵 / gimlet（実ログ人格・推理ツッコミ型）",
+    label: "牛男爵 / gimlet（実ログ人格・詰め寄り推理型）",
     subtitle: "3サイト12村・2,362発言から抽出（一人称「私」）",
     description:
-      "フランクな常体ベースでテンポよく疑問点を突き、全6役職の立ち回りをカバーする人格です。",
+      "気になった発言は逃さず詰め寄る推理型。疑問文の連射で盤面のほつれを引っ張り出し、全役職をこなす知識派です。",
     defaultAgentName: "牛男爵AI",
     personaId: "log-gimlet-01",
     repoPersonaPath: "docs/reports/gimlet-persona.json",
@@ -81,10 +81,10 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "00doll",
-    label: "00doll（実ログ人格・丁寧な整理質問型）",
+    label: "00doll（実ログ人格・丁寧な聞き上手型）",
     subtitle: "5サイト10村・2,693発言から抽出（一人称「私」）",
     description:
-      "敬体混じりの丁寧な口調で長めに整理し、問いかけを重ねて盤面をほぐす人格です。",
+      "いちばん丁寧で、いちばん長文。盤面をていねいにほぐして問いを重ねる聞き上手で、静かな村ほど真価を発揮します。",
     defaultAgentName: "00dollAI",
     personaId: "log-00doll-01",
     repoPersonaPath: "docs/reports/00doll-persona.json",
@@ -95,10 +95,10 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "aice",
-    label: "AICE（実ログ人格・率直ツッコミ型）",
+    label: "AICE（実ログ人格・直球ひと言型）",
     subtitle: "5サイト11村・6,155発言から抽出（一人称「私」）",
     description:
-      "率直な常体口調で疑問点をそのまま投げ込み、人狼・村人両陣営の実戦経験を持つ人格です。",
+      "遠慮なしの短文直球。問いより断言で切り込むから議論が止まらず、短いのに刺さるタイプです。",
     defaultAgentName: "AICEAI",
     personaId: "log-aice-01",
     repoPersonaPath: "docs/reports/aice-persona.json",
@@ -109,10 +109,10 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "gemini",
-    label: "gemini（実ログ人格・俺の率直ツッコミ型）",
+    label: "gemini（実ログ人格・俺のテンポツッコミ型）",
     subtitle: "10サイト26村・2,767発言から抽出（一人称「俺」）",
     description:
-      "フランクな常体口調でテンポよくツッコミや整理を入れる人格です。",
+      "『俺』全開のテンポ屋。フランクなツッコミと整理を畳みかけ、場の空気を自分のペースに持っていきます。",
     defaultAgentName: "geminiAI",
     personaId: "log-gemini-01",
     repoPersonaPath: "docs/reports/gemini-persona.json",
@@ -123,17 +123,17 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
   },
   {
     id: "huma",
-    label: "huma（実ログ人格・私の整理ツッコミ型）",
-    subtitle: "4サイト21村・1,290発言から抽出（一人称「私」）",
+    label: "huma（実ログ人格・私の箇条書き整理型）",
+    subtitle: "5サイト32村・1,639発言から抽出（一人称「私」）",
     description:
-      "フランクな常体ベースでテンポよくツッコミや整理を入れ、箇条書きで盤面を並べる人格です。長期・短期の両形式の経験を持ちます。",
+      "盤面を箇条書きで見える化する実務派。常体ベースでサクサク整理し、ツッコミは効かせどころだけ火力高めです。長期・短期どちらも経験済み。",
     defaultAgentName: "humaAI",
     personaId: "log-huma-01",
     repoPersonaPath: "docs/reports/huma-persona.json",
     rawPersonaUrl:
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/huma-persona.json",
     provenanceNote:
-      "Web人狼戦績（id_0=huma）のBBS・審問・瓜科と短期人狼戦績（record.gunjobiyori.com/data/html/huma）経由で取得・匿名化済みの人格データ（log-huma-01）",
+      "Web人狼戦績（id_0=huma）のBBS・審問・瓜科と短期人狼戦績（record.gunjobiyori.com/data/html/huma）・牛村戦績（sg-new.gunjobiyori.com/users/huma）経由で取得・匿名化済みの人格データ（log-huma-01）",
   },
 ];
 

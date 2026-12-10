@@ -172,8 +172,11 @@ const PLAYER_PROFILES = {
   huma: {
     playerId: "huma",
     recordUrl: "https://www.waoon.net/record/result.php?id_0=huma&perPage=500",
-    // 短期人狼の戦績（wolften 村へのリンク集）を追加の記録源にする
-    extraRecordUrls: ["https://record.gunjobiyori.com/data/html/huma"],
+    // 短期人狼の戦績（wolften 村へのリンク集）と牛村（sg-new）のユーザーページ
+    extraRecordUrls: [
+      "https://record.gunjobiyori.com/data/html/huma",
+      "https://sg-new.gunjobiyori.com/users/huma",
+    ],
     personaId: "log-huma-01",
     personaName: "huma（実ログ抽出）",
     targetCharacterName: "huma",
@@ -188,13 +191,17 @@ const PLAYER_PROFILES = {
       "asbntby-junalog",
       "ninjinix-bbs",
       "wolften-gunjobiyori",
+      "sgnew-gunjobiyori",
     ],
     includeAllRecordsForSiteIds: [
       "melon-cirrus",
       "asbntby-junalog",
       "ninjinix-bbs",
     ],
-    minVillagesPerSite: { "wolften-gunjobiyori": 10 },
+    minVillagesPerSite: {
+      "wolften-gunjobiyori": 10,
+      "sgnew-gunjobiyori": 12,
+    },
     // 短期ログは1発言が極端に短いため、文体統計から短文を除外して補正する
     minSpeechCharsForStyle: 18,
     requireAllNinjinixSubpaths: false,
