@@ -2587,10 +2587,12 @@ app.post("/villages/:villageId/start", async (c) => {
     return errorJson(c, parsed.error);
   }
 
+  const startedByAdmin = await isAdminUserId(c, prep.principal.userId);
   const res = await executeVillageCommand(c, prep.villageId, prep.viewer, {
     kind: "start_game",
     clientActionId: parsed.value.clientActionId,
     actor: prep.principal,
+    startedByAdmin,
   });
   if (!res.ok) {
     return res.response;
@@ -2788,6 +2790,25 @@ app.post("/villages/:villageId/night-actions", async (c) => {
 // Env の ARCHIVE_ADMIN_DISCORD_USER_ID で上書きできる。
 const DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID = "278096992876494849";
 
+async function isAdminUserId(
+  c: Context<{ Bindings: Env }>,
+  userId: string,
+): Promise<boolean> {
+  const adminDiscordUserId =
+    c.env.ARCHIVE_ADMIN_DISCORD_USER_ID ??
+    DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID;
+  const userRow = await c.env.DB.prepare(
+    "SELECT discord_user_id FROM users WHERE id = ?",
+  )
+    .bind(userId)
+    .first();
+  return (
+    userRow !== null &&
+    typeof userRow.discord_user_id === "string" &&
+    userRow.discord_user_id === adminDiscordUserId
+  );
+}
+
 async function requireAdminPrincipal(
   c: Context<{ Bindings: Env }>,
   forbiddenMessage: string,
@@ -2802,19 +2823,7 @@ async function requireAdminPrincipal(
   if (!auth.ok) {
     return auth;
   }
-  const adminDiscordUserId =
-    c.env.ARCHIVE_ADMIN_DISCORD_USER_ID ??
-    DEFAULT_ARCHIVE_ADMIN_DISCORD_USER_ID;
-  const userRow = await c.env.DB.prepare(
-    "SELECT discord_user_id FROM users WHERE id = ?",
-  )
-    .bind(auth.principal.userId)
-    .first();
-  const discordUserId =
-    userRow !== null && typeof userRow.discord_user_id === "string"
-      ? userRow.discord_user_id
-      : null;
-  if (discordUserId !== adminDiscordUserId) {
+  if (!(await isAdminUserId(c, auth.principal.userId))) {
     return {
       ok: false,
       response: errorJson(c, {

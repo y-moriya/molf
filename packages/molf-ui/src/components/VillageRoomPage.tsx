@@ -269,7 +269,12 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
   }, []);
 
   const guide = useMemo(
-    () => deriveActionGuide(state, user !== null),
+    () =>
+      deriveActionGuide(
+        state,
+        user !== null,
+        user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID,
+      ),
     [state, user],
   );
 

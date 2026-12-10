@@ -236,6 +236,41 @@ describe("deriveActionGuide", () => {
     );
     expect(epilogueGuide.allowedChannels).toEqual(["public"]);
   });
+
+  it("lets an admin start a full recruiting village they have not joined", () => {
+    const base = makePlayingState({
+      status: "recruiting",
+      phase: "recruiting",
+      dayNumber: 0,
+      phaseEndsAt: null,
+      you: { playerId: null, alive: null, role: null, wolfMateIds: [] },
+    });
+    const fullState: TrustedSystemState = {
+      ...base,
+      config: {
+        ...base.config,
+        roleComposition: {
+          villager: 2,
+          werewolf: 1,
+          madman: 0,
+          seer: 0,
+          medium: 0,
+          bodyguard: 0,
+        },
+      },
+    };
+
+    const adminGuide = deriveActionGuide(fullState, true, true);
+    expect(adminGuide.canStart).toBe(true);
+    expect(adminGuide.canJoin).toBe(false);
+
+    const userGuide = deriveActionGuide(fullState, true, false);
+    expect(userGuide.canStart).toBe(false);
+    expect(userGuide.canJoin).toBe(true);
+
+    const notFullAdminGuide = deriveActionGuide(base, true, true);
+    expect(notFullAdminGuide.canStart).toBe(false);
+  });
 });
 
 describe("VillageRoomPage", () => {

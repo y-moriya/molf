@@ -560,7 +560,12 @@ export function MobileVillage(props: MobileVillageProps) {
   const stream = useVillageStream(villageId, props.user?.userId ?? "guest");
   const state = stream.state;
   const guide = useMemo(
-    () => deriveActionGuide(state, props.user !== null),
+    () =>
+      deriveActionGuide(
+        state,
+        props.user !== null,
+        props.user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID,
+      ),
     [state, props.user],
   );
   const mode: MobileUiMode =

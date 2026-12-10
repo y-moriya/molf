@@ -187,6 +187,7 @@ export interface ActionGuide {
 export function deriveActionGuide(
   state: TrustedSystemState | null,
   isLoggedIn: boolean,
+  isAdmin = false,
 ): ActionGuide {
   if (state === null) {
     return {
@@ -224,6 +225,25 @@ export function deriveActionGuide(
         canJoin: false,
         canLeave: false,
         canStart: false,
+      };
+    }
+    const totalSeats = Object.values(state.config.roleComposition).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    if (selfPlayer === null && isAdmin && state.players.length >= totalSeats) {
+      return {
+        badge: "開始待ち（管理者）",
+        headline: "全員揃っています。管理者としてこの村を開始できます。",
+        urgency: "waiting",
+        allowedChannels: [],
+        canVote: false,
+        alreadyVoted: false,
+        nightActionKind: null,
+        alreadyActedNight: false,
+        canJoin: false,
+        canLeave: false,
+        canStart: true,
       };
     }
     if (selfPlayer === null) {

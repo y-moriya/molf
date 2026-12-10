@@ -1568,6 +1568,33 @@ describe("@molf/engine rules, voting, limits, idempotency, and seed reproducibil
       expect(error.code).toBe("FORBIDDEN_ROLE");
     });
 
+    it("lets an admin-flagged actor start the game, rejects non-creator without the flag", () => {
+      const { state, actionSeq } = setupRecruiting(7);
+      const outsider = makePrincipal("user-outsider");
+      const forbidden = mustFail(
+        state,
+        {
+          kind: "start_game",
+          clientActionId: nextActionId(actionSeq, "start"),
+          actor: outsider,
+        },
+        BASE_NOW_MS + 5000,
+      );
+      expect(forbidden.code).toBe("FORBIDDEN_ROLE");
+
+      const started = mustApply(
+        state,
+        {
+          kind: "start_game",
+          clientActionId: nextActionId(actionSeq, "start"),
+          actor: outsider,
+          startedByAdmin: true,
+        },
+        BASE_NOW_MS + 6000,
+      );
+      expect(started.state.status).toBe("playing");
+    });
+
     it("rejects a composition smaller than the current participant count", () => {
       const { state, creator, actionSeq } = setupRecruiting(5);
       const error = mustFail(

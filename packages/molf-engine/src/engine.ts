@@ -586,7 +586,10 @@ function handleStartGame(
     });
   }
 
-  if (command.actor.userId !== state.creatorUserId) {
+  if (
+    command.actor.userId !== state.creatorUserId &&
+    command.startedByAdmin !== true
+  ) {
     return errorResult({
       code: "FORBIDDEN_ROLE",
       message: "Only the village creator can start the game",

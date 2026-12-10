@@ -266,8 +266,7 @@ function parseVillageCommand(raw: unknown): VillageCommand | null {
         hopeRole,
       };
     }
-    case "leave_village":
-    case "start_game": {
+    case "leave_village": {
       if (typeof raw.clientActionId !== "string") {
         return null;
       }
@@ -277,9 +276,31 @@ function parseVillageCommand(raw: unknown): VillageCommand | null {
         return null;
       }
       return {
-        kind: raw.kind,
+        kind: "leave_village",
         clientActionId,
         actor,
+      };
+    }
+    case "start_game": {
+      if (typeof raw.clientActionId !== "string") {
+        return null;
+      }
+      if (
+        raw.startedByAdmin !== undefined &&
+        typeof raw.startedByAdmin !== "boolean"
+      ) {
+        return null;
+      }
+      const clientActionId = parseClientActionId(raw.clientActionId);
+      const actor = parsePrincipal(raw.actor);
+      if (clientActionId === null || actor === null) {
+        return null;
+      }
+      return {
+        kind: "start_game",
+        clientActionId,
+        actor,
+        startedByAdmin: raw.startedByAdmin === true,
       };
     }
     case "post_speech": {

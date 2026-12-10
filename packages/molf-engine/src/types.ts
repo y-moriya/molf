@@ -483,6 +483,8 @@ export type VillageCommand =
       readonly kind: "start_game";
       readonly clientActionId: ClientActionId;
       readonly actor: Principal;
+      // API境界でのみ設定される。運営管理者による開始を許可する内部フラグ。
+      readonly startedByAdmin?: boolean | undefined;
     }
   | {
       readonly kind: "update_village_settings";

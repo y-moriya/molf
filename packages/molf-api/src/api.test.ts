@@ -2169,6 +2169,140 @@ describe("app.ts", () => {
     expect(firstBroadcast?.deliveries).toHaveLength(2);
   });
 
+  it("lets an admin start a full village they did not create or join", async () => {
+    const commands: Record<string, unknown>[] = [];
+    const { env: baseEnv, db } = createTestEnv({
+      doHandler: async (_id, request) => {
+        const url = new URL(request.url);
+        if (url.pathname === "/internal/command") {
+          const body = JSON.parse(await request.text()) as {
+            command: Record<string, unknown> & {
+              actor?: { userId?: unknown };
+            };
+          };
+          commands.push(body.command);
+          if (
+            body.command.actor?.userId !== "u_start_creator" &&
+            body.command.startedByAdmin !== true
+          ) {
+            return new Response(
+              JSON.stringify({
+                code: "FORBIDDEN_ROLE",
+                message: "Only the village creator can start the game",
+                retryable: false,
+              }),
+              { status: 403, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              deduplicated: false,
+              status: "playing",
+              phase: "night",
+              dayNumber: 1,
+              phaseEndsAt: "2026-12-10T10:00:00.000Z",
+              playerCount: 4,
+              emittedEvents: [
+                {
+                  seq: 2,
+                  villageId: "v_start_admin_01",
+                  payload: { kind: "game_started" },
+                },
+              ],
+              trustedSystemState: {
+                villageId: "v_start_admin_01",
+                status: "playing",
+                phase: "night",
+                dayNumber: 1,
+                phaseEndsAt: "2026-12-10T10:00:00.000Z",
+                creatorUserId: "u_start_creator",
+                you: {
+                  playerId: null,
+                  alive: null,
+                  role: null,
+                  wolfMateIds: [],
+                },
+                players: [],
+                config: {
+                  roleComposition: {
+                    villager: 2,
+                    werewolf: 1,
+                    madman: 0,
+                    seer: 0,
+                    medium: 0,
+                    bodyguard: 0,
+                  },
+                  dayDurationMs: 300000,
+                  voteDurationMs: 60000,
+                  nightDurationMs: 60000,
+                  openVote: true,
+                },
+                dailyHistory: [],
+                privateAbilityHistory: [],
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    const env: Env = {
+      ...baseEnv,
+      ARCHIVE_ADMIN_DISCORD_USER_ID: "999000111222",
+    };
+    db.users.push({
+      id: "u_start_admin",
+      discord_user_id: "999000111222",
+      display_name: "Admin",
+      avatar_url: null,
+      role: "player",
+      created_at: "2026-01-01T00:00:00.000Z",
+    });
+    const creatorToken = "molf_tok_start_creator";
+    const adminToken = "molf_tok_start_admin";
+    const otherToken = "molf_tok_start_other";
+    await seedValidToken(db, creatorToken, { user_id: "u_start_creator" });
+    await seedValidToken(db, adminToken, { user_id: "u_start_admin" });
+    await seedValidToken(db, otherToken, { user_id: "u_start_other" });
+    db.villages.push({
+      id: "v_start_admin_01",
+      title: "開始テスト村",
+      status: "recruiting",
+      player_count: 3,
+      max_players: 3,
+      created_by: "u_start_creator",
+      r2_prefix: null,
+      created_at: "2026-12-01T00:00:00.000Z",
+      archived_at: null,
+    });
+
+    const start = (token: string, actionId: string) =>
+      app.fetch(
+        new Request("https://api.test/villages/v_start_admin_01/start", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ clientActionId: actionId }),
+        }),
+        env,
+      );
+
+    const forbidden = await start(otherToken, "act_start_other");
+    expect(forbidden.status).toBe(403);
+    expect(commands.at(-1)?.startedByAdmin).toBe(false);
+
+    const byAdmin = await start(adminToken, "act_start_admin");
+    expect(byAdmin.status).toBe(200);
+    expect(commands.at(-1)?.startedByAdmin).toBe(true);
+
+    const byCreator = await start(creatorToken, "act_start_creator");
+    expect(byCreator.status).toBe(200);
+    expect(commands.at(-1)?.startedByAdmin).toBe(false);
+  });
+
   function buildTestPersona(id: string, name = "鋭い村人"): PersonaDocument {
     const result = createPersonaDraftFromVanilla({
       id,
