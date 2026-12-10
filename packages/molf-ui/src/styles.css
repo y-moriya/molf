@@ -1587,8 +1587,18 @@ dialog::backdrop {
 
 .field--inline {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 0.5rem;
+  cursor: pointer;
+}
+
+.field--inline input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .field-warning {
