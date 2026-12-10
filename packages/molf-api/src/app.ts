@@ -420,40 +420,66 @@ async function loadUserAvatarsForState(
   if (!isPlainObject(stateObj) || !Array.isArray(stateObj.players)) {
     return {};
   }
-  const userIds: string[] = [];
+  // playerId -> userId の対応を取り、戻り値は playerId キーで返す。
+  // 投影で userId が伏せられている対戦中でも、DO が解決した場合は
+  // そちらを優先するため、ここは開示済みの場合のフォールバック。
+  const pairs: { playerId: string; userId: string }[] = [];
   const seen = new Set<string>();
   for (const player of stateObj.players) {
     if (
       isPlainObject(player) &&
+      typeof player.playerId === "string" &&
+      player.playerId.length > 0 &&
       typeof player.userId === "string" &&
       player.userId.length > 0 &&
       !seen.has(player.userId)
     ) {
       seen.add(player.userId);
-      userIds.push(player.userId);
+      pairs.push({ playerId: player.playerId, userId: player.userId });
     }
   }
-  if (userIds.length === 0) {
+  if (pairs.length === 0) {
     return {};
   }
 
+  const userIds = pairs.map((p) => p.userId);
   const placeholders = userIds.map(() => "?").join(", ");
   const dbRes = await db
     .prepare(`SELECT id, avatar_url FROM users WHERE id IN (${placeholders})`)
     .bind(...userIds)
     .all();
 
-  const avatars: Record<string, string> = {};
+  const byUserId: Record<string, string> = {};
   for (const row of dbRes.results) {
     if (
       typeof row.id === "string" &&
       typeof row.avatar_url === "string" &&
       row.avatar_url.length > 0
     ) {
-      avatars[row.id] = row.avatar_url;
+      byUserId[row.id] = row.avatar_url;
+    }
+  }
+  const avatars: Record<string, string> = {};
+  for (const pair of pairs) {
+    const url = byUserId[pair.userId];
+    if (url !== undefined) {
+      avatars[pair.playerId] = url;
     }
   }
   return avatars;
+}
+
+function pickStringRecord(value: unknown): Record<string, string> | null {
+  if (!isPlainObject(value)) {
+    return null;
+  }
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string" && entry.length > 0) {
+      out[key] = entry;
+    }
+  }
+  return out;
 }
 
 async function setUserAvatarUrl(
@@ -524,10 +550,9 @@ async function forwardDoSnapshotWithAvatars(
       headers: { "Content-Type": "application/json; charset=utf-8" },
     });
   }
-  const userAvatars = await loadUserAvatarsForState(
-    db,
-    parsed.trustedSystemState,
-  );
+  const userAvatars =
+    pickStringRecord(parsed.userAvatars) ??
+    (await loadUserAvatarsForState(db, parsed.trustedSystemState));
   const personaNames = await loadPersonaNamesForState(
     db,
     parsed.trustedSystemState,
@@ -979,8 +1004,7 @@ app.get("/auth/discord/callback", async (c) => {
     `INSERT INTO users (id, discord_user_id, display_name, avatar_url, role, created_at)
      VALUES (?, ?, ?, ?, 'player', ?)
      ON CONFLICT(discord_user_id) DO UPDATE SET
-       display_name = excluded.display_name,
-       avatar_url = excluded.avatar_url`,
+       display_name = excluded.display_name`,
   )
     .bind(userId, discordId, displayName, avatarUrl, nowIso)
     .run();
@@ -2067,10 +2091,7 @@ app.get("/villages/:villageId/snapshot", async (c) => {
     const sliced = filtered.slice(0, limitResult.value);
     const lastSliced = sliced[sliced.length - 1];
     const trustedSystemState = projectStateForViewer(state, auth.viewer);
-    const userAvatars = await loadUserAvatarsForState(
-      c.env.DB,
-      trustedSystemState,
-    );
+    const userAvatars = await loadUserAvatarsForState(c.env.DB, state);
     const personaNames = await loadPersonaNamesForState(
       c.env.DB,
       trustedSystemState,
@@ -2151,10 +2172,7 @@ app.get("/villages/:villageId/events", async (c) => {
     const sliced = filtered.slice(0, limitResult.value);
     const lastSliced = sliced[sliced.length - 1];
     const trustedSystemState = projectStateForViewer(state, auth.viewer);
-    const userAvatars = await loadUserAvatarsForState(
-      c.env.DB,
-      trustedSystemState,
-    );
+    const userAvatars = await loadUserAvatarsForState(c.env.DB, state);
     const personaNames = await loadPersonaNamesForState(
       c.env.DB,
       trustedSystemState,

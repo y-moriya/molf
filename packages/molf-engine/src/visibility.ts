@@ -42,7 +42,7 @@ function maskPayloadForPlaying(
       playerId: payload.playerId,
       userId: null,
       displayName: payload.displayName,
-      participantKind: null,
+      participantKind: payload.participantKind,
     };
   }
   if (payload.kind === "vote_tallied" && !state.config.openVote) {
@@ -302,7 +302,9 @@ export function projectStateForViewer(
       voted,
       acted,
       userId: fullReveal ? player.userId : null,
-      participantKind: fullReveal ? player.participantKind : null,
+      // 参加種別は対戦中も開示する（アイコンの一貫性のため）。個人を特定する
+      // userId と personaId は終局まで伏せる。
+      participantKind: player.participantKind,
       personaId: fullReveal ? player.personaId : null,
     };
   });

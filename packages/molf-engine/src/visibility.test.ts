@@ -823,7 +823,7 @@ describe("@molf/engine visibility & security", () => {
         expect(joinedEvents.length).toBeGreaterThan(0);
         for (const joined of joinedEvents) {
           expect(joined.payload.userId).toBeNull();
-          expect(joined.payload.participantKind).toBeNull();
+          expect(PARTICIPANT_KINDS).toContain(joined.payload.participantKind);
         }
 
         const talliedEvents = eventsOfKind(events, "vote_tallied");
@@ -838,7 +838,7 @@ describe("@molf/engine visibility & security", () => {
         const projectedState = projectStateForViewer(state, viewer);
         for (const p of projectedState.players) {
           expect(p.userId).toBeNull();
-          expect(p.participantKind).toBeNull();
+          expect(PARTICIPANT_KINDS).toContain(p.participantKind);
           expect(p.personaId ?? null).toBeNull();
         }
       }

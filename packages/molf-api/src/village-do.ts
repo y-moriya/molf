@@ -22,6 +22,7 @@ import {
   projectStateForViewer,
   ROLE_IDS,
   type RoleId,
+  type UserId,
   type Viewer,
   type VillageCommand,
   type VillageState,
@@ -646,14 +647,55 @@ export class VillageDO extends DurableObject<Env> {
     }
   }
 
-  private broadcastEvents(
+  private async loadPlayerAvatars(
+    state: VillageState,
+  ): Promise<Record<string, string>> {
+    const userIds = [
+      ...new Set(
+        state.players
+          .map((p) => p.userId)
+          .filter((id): id is UserId => id !== null),
+      ),
+    ];
+    if (userIds.length === 0) {
+      return {};
+    }
+    try {
+      const placeholders = userIds.map(() => "?").join(", ");
+      const res = await this.env.DB.prepare(
+        `SELECT id, avatar_url FROM users WHERE id IN (${placeholders})`,
+      )
+        .bind(...userIds)
+        .all<{ readonly id: string; readonly avatar_url: string | null }>();
+      const byUserId = new Map<string, string>();
+      for (const row of res.results ?? []) {
+        if (typeof row.avatar_url === "string" && row.avatar_url.length > 0) {
+          byUserId.set(row.id, row.avatar_url);
+        }
+      }
+      const avatars: Record<string, string> = {};
+      for (const player of state.players) {
+        const url =
+          player.userId !== null ? byUserId.get(player.userId) : undefined;
+        if (url !== undefined) {
+          avatars[player.playerId] = url;
+        }
+      }
+      return avatars;
+    } catch {
+      return {};
+    }
+  }
+
+  private async broadcastEvents(
     emittedEvents: readonly GameEventEnvelope[],
     nextState: VillageState,
-  ): void {
+  ): Promise<void> {
     if (emittedEvents.length === 0) {
       return;
     }
     const latestSeq = nextState.nextSeq - 1;
+    const userAvatars = await this.loadPlayerAvatars(nextState);
     for (const ws of this.ctx.getWebSockets()) {
       const attachment = parseWsAttachment(ws.deserializeAttachment());
       const visible = projectEventsForViewer(
@@ -670,6 +712,7 @@ export class VillageDO extends DurableObject<Env> {
             type: "events",
             events: visible,
             latestSeq,
+            userAvatars,
             trustedSystemState: projectStateForViewer(
               nextState,
               attachment.viewer,
@@ -821,7 +864,7 @@ export class VillageDO extends DurableObject<Env> {
         },
       );
       if (closeResult.emittedEvents.length > 0) {
-        this.broadcastEvents(closeResult.emittedEvents, archivedState);
+        await this.broadcastEvents(closeResult.emittedEvents, archivedState);
       }
     } else if (
       archivedState.status !== "archived" &&
@@ -853,7 +896,7 @@ export class VillageDO extends DurableObject<Env> {
         },
       );
       if (abandonResult.emittedEvents.length > 0) {
-        this.broadcastEvents(abandonResult.emittedEvents, archivedState);
+        await this.broadcastEvents(abandonResult.emittedEvents, archivedState);
       }
     }
 
@@ -1000,7 +1043,7 @@ export class VillageDO extends DurableObject<Env> {
         );
         currentState = result.state;
         stateChanged = true;
-        this.broadcastEvents(result.emittedEvents, currentState);
+        await this.broadcastEvents(result.emittedEvents, currentState);
         continue;
       }
 
@@ -1259,7 +1302,7 @@ export class VillageDO extends DurableObject<Env> {
 
     await this.syncNextAlarm();
     await this.syncVillagePlayersBestEffort(finalState);
-    this.broadcastEvents(allEmitted, finalState);
+    await this.broadcastEvents(allEmitted, finalState);
 
     return jsonResponse({
       deduplicated: false,
@@ -1276,7 +1319,10 @@ export class VillageDO extends DurableObject<Env> {
     });
   }
 
-  private handleInternalSnapshot(request: Request, url: URL): Response {
+  private async handleInternalSnapshot(
+    request: Request,
+    url: URL,
+  ): Promise<Response> {
     const loaded = this.loadVillageState();
     if (loaded === null) {
       return errorResponse({
@@ -1306,10 +1352,14 @@ export class VillageDO extends DurableObject<Env> {
       nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
       trustedSystemState: projectStateForViewer(loaded.state, viewer),
       events: projectEventsForViewer(sliced, viewer, loaded.state),
+      userAvatars: await this.loadPlayerAvatars(loaded.state),
     });
   }
 
-  private handleInternalEvents(request: Request, url: URL): Response {
+  private async handleInternalEvents(
+    request: Request,
+    url: URL,
+  ): Promise<Response> {
     const loaded = this.loadVillageState();
     if (loaded === null) {
       return errorResponse({
@@ -1339,10 +1389,14 @@ export class VillageDO extends DurableObject<Env> {
       nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
       trustedSystemState: projectStateForViewer(loaded.state, viewer),
       events: projectEventsForViewer(sliced, viewer, loaded.state),
+      userAvatars: await this.loadPlayerAvatars(loaded.state),
     });
   }
 
-  private handleInternalWs(request: Request, url: URL): Response {
+  private async handleInternalWs(
+    request: Request,
+    url: URL,
+  ): Promise<Response> {
     const upgradeHeader = request.headers.get("Upgrade");
     if (upgradeHeader?.toLowerCase() !== "websocket") {
       return jsonResponse(
@@ -1381,6 +1435,7 @@ export class VillageDO extends DurableObject<Env> {
           type: "events",
           events: visibleEvents,
           latestSeq: loaded.state.nextSeq - 1,
+          userAvatars: await this.loadPlayerAvatars(loaded.state),
           trustedSystemState: projectStateForViewer(loaded.state, viewer),
         }),
       );
@@ -1474,7 +1529,7 @@ export class VillageDO extends DurableObject<Env> {
       loaded.epilogueDurationMs,
       nowMs,
     );
-    this.broadcastEvents([envelope], nextState);
+    await this.broadcastEvents([envelope], nextState);
     return jsonResponse({
       ok: true,
       seq: envelope.seq,

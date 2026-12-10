@@ -385,7 +385,8 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     }
     const isSelf = player.playerId === state.you.playerId;
     const disclosedUserAvatar =
-      player.userId !== null ? (userAvatars[player.userId] ?? null) : null;
+      userAvatars[player.playerId] ??
+      (player.userId !== null ? (userAvatars[player.userId] ?? null) : null);
     const avatarUrl =
       disclosedUserAvatar ?? (isSelf ? (user?.avatarUrl ?? null) : null);
     const participantKind =

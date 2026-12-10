@@ -860,9 +860,9 @@ export function MobileVillage(props: MobileVillageProps) {
       }
       const isSelf = player.playerId === state.you.playerId;
       const disclosed =
-        player.userId !== null
-          ? (stream.userAvatars[player.userId] ?? null)
-          : null;
+        stream.userAvatars[player.playerId] ??
+        (player.userId !== null ? stream.userAvatars[player.userId] : null) ??
+        null;
       const avatarUrl =
         disclosed ?? (isSelf ? (props.user?.avatarUrl ?? null) : null);
       return { avatarUrl, participantKind: player.participantKind ?? null };
@@ -963,7 +963,9 @@ export function MobileVillage(props: MobileVillageProps) {
           : `死亡｜発言 ${count}`
       }${personaLabel !== null ? `｜人格: ${personaLabel}` : ""}`;
       const disclosed =
-        pl.userId !== null ? (stream.userAvatars[pl.userId] ?? null) : null;
+        stream.userAvatars[pl.playerId] ??
+        (pl.userId !== null ? stream.userAvatars[pl.userId] : null) ??
+        null;
       return {
         id: pl.playerId,
         name: pl.displayName,

@@ -612,7 +612,9 @@ class MockD1Database implements D1Database {
         );
         if (existing !== undefined) {
           existing.display_name = displayName;
-          existing.avatar_url = avatarUrl;
+          if (query.includes("avatar_url = excluded.avatar_url")) {
+            existing.avatar_url = avatarUrl;
+          }
         } else {
           this.users.push({
             id,
@@ -3214,16 +3216,117 @@ describe("app.ts", () => {
     }
   });
 
-  it("includes userAvatars only when player userIds are disclosed (epilogue/archived) and omits them during playing", async () => {
+  it("keeps a custom avatar URL across Discord re-login (upsert does not overwrite avatar_url)", async () => {
+    const { env: baseEnv, db } = createTestEnv();
+    const env: Env = {
+      ...baseEnv,
+      DISCORD_CLIENT_ID: "disc_client_123",
+      DISCORD_CLIENT_SECRET: "disc_secret_abc",
+      CORS_ORIGIN: "https://molf-ui.example",
+      UI_ORIGIN: "https://molf-ui.example",
+      DISCORD_AUTHORIZE_URL: "https://discord.example/api/v10/oauth2/authorize",
+      DISCORD_API_BASE_URL: "https://discord.example/api/v10",
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (url === "https://discord.example/api/v10/oauth2/token") {
+        return new Response(JSON.stringify({ access_token: "tok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "https://discord.example/api/v10/users/@me") {
+        return new Response(
+          JSON.stringify({
+            id: "777000111222",
+            username: "carol",
+            global_name: "キャロル",
+            avatar: "discord_hash",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    const login = async (): Promise<string> => {
+      const startRes = await app.fetch(
+        new Request("https://molf-api.example/auth/discord?returnTo=/me", {
+          method: "GET",
+        }),
+        env,
+      );
+      const txCookie =
+        startRes.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+      const state =
+        new URL(startRes.headers.get("Location") ?? "").searchParams.get(
+          "state",
+        ) ?? "";
+      const cbRes = await app.fetch(
+        new Request(
+          `https://molf-api.example/auth/discord/callback?code=c&state=${encodeURIComponent(state)}`,
+          { headers: { Cookie: txCookie } },
+        ),
+        env,
+      );
+      expect(cbRes.status).toBe(302);
+      const sessionCookie =
+        cbRes.headers.getSetCookie().find((v) => v.startsWith(`${SESSION_COOKIE_NAME}=`)) ?? "";
+      return sessionCookie.split(";")[0] ?? "";
+    };
+
+    try {
+      const first = await login();
+      const custom = "https://example.com/custom-avatar.png";
+      const setRes = await app.fetch(
+        new Request("https://molf-api.example/me/avatar-url", {
+          method: "POST",
+          headers: { Cookie: first, "Content-Type": "application/json" },
+          body: JSON.stringify({ avatarUrl: custom }),
+        }),
+        env,
+      );
+      expect(setRes.status).toBe(200);
+
+      const second = await login();
+      const meRes = await app.fetch(
+        new Request("https://molf-api.example/me", {
+          headers: { Cookie: second },
+        }),
+        env,
+      );
+      expect(meRes.status).toBe(200);
+      const meJson = (await meRes.json()) as {
+        user: { avatarUrl: string | null };
+      };
+      expect(meJson.user.avatarUrl).toBe(custom);
+      expect(db.users[0]?.avatar_url).toBe(custom);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("returns userAvatars keyed by playerId in every phase (DO-resolved maps are preferred)", async () => {
     const mockPlayingResponse = {
       latestSeq: 2,
       hasMoreEvents: false,
       nextAfterSeq: 2,
       trustedSystemState: {
         status: "playing",
-        players: [{ playerId: "p_01", userId: null }],
+        players: [
+          { playerId: "p_01", userId: null, participantKind: "human" },
+        ],
       },
       events: [],
+      userAvatars: {
+        p_01: "https://cdn.discordapp.com/avatars/100200300400/abc.png",
+      },
     };
     const mockEpilogueResponse = {
       latestSeq: 5,
@@ -3245,6 +3348,9 @@ describe("app.ts", () => {
         ],
       },
       events: [],
+      userAvatars: {
+        p_01: "https://cdn.discordapp.com/avatars/100200300400/abc.png",
+      },
     };
 
     let currentMode: "playing" | "epilogue" = "playing";
@@ -3300,7 +3406,9 @@ describe("app.ts", () => {
       userAvatars: Record<string, string>;
       personaNames: Record<string, string>;
     };
-    expect(playingJson.userAvatars).toEqual({});
+    expect(playingJson.userAvatars).toEqual({
+      p_01: "https://cdn.discordapp.com/avatars/100200300400/abc.png",
+    });
     expect(playingJson.personaNames).toEqual({});
 
     currentMode = "epilogue";
@@ -3314,8 +3422,7 @@ describe("app.ts", () => {
       personaNames: Record<string, string>;
     };
     expect(epilogueJson.userAvatars).toEqual({
-      u_discord_100200300400:
-        "https://cdn.discordapp.com/avatars/100200300400/abc.png",
+      p_01: "https://cdn.discordapp.com/avatars/100200300400/abc.png",
     });
     expect(epilogueJson.personaNames).toEqual({
       "log-euro-01": "ゆーろ（実ログ抽出）",

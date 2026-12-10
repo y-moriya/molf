@@ -164,11 +164,12 @@ function assertNonWolfPrivacyInvariant(
     );
   }
   for (const p of projectedState.players) {
-    if (p.userId !== null || p.participantKind !== null) {
+    if (p.userId !== null) {
       throw new Error(
-        `Privacy leak: userId/participantKind exposed while playing for ${p.playerId}`,
+        `Privacy leak: userId exposed while playing for ${p.playerId}`,
       );
     }
+    // participantKind はアイコン表示のため対戦中も開示する（意図した変更）。
     if (p.playerId !== observer.playerId) {
       if (p.role !== null || p.acted !== null) {
         throw new Error(
