@@ -5,6 +5,7 @@ export type MusePersonaPresetId =
   | "aice"
   | "gemini"
   | "huma"
+  | "mitsuhashi"
   | "vanilla"
   | "chat";
 
@@ -134,6 +135,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/huma-persona.json",
     provenanceNote:
       "Web人狼戦績（id_0=huma）のBBS・審問・瓜科と短期人狼戦績（record.gunjobiyori.com/data/html/huma）・牛村戦績（sg-new.gunjobiyori.com/users/huma）経由で取得・匿名化済みの人格データ（log-huma-01）",
+  },
+  {
+    id: "mitsuhashi",
+    label: "三橋（実ログ人格・俺の短文速射型）",
+    subtitle: "1サイト19村・1,192発言から抽出（一人称「俺」）",
+    description:
+      "『俺』の短文速射型。長い理屈より短い一言で切り込み、常体のテンポで場を動かすタイプです。短期村育ちの身軽さが持ち味。",
+    defaultAgentName: "三橋AI",
+    personaId: "log-mitsuhashi-01",
+    repoPersonaPath: "docs/reports/mitsuhashi-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/mitsuhashi-persona.json",
+    provenanceNote:
+      "短期人狼戦績（record.gunjobiyori.com/data/html/三橋.html・旧天国wolftenのみ）経由で取得・匿名化済みの人格データ（log-mitsuhashi-01）",
   },
 ];
 

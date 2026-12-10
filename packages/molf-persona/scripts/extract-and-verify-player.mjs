@@ -207,6 +207,27 @@ const PLAYER_PROFILES = {
     requireAllNinjinixSubpaths: false,
     minVillagesPerRole: 2,
   },
+  mitsuhashi: {
+    playerId: "mitsuhashi",
+    // とりあえず旧天国（wolften）の短期記録のみを記録源にする
+    extraRecordUrls: [
+      "https://record.gunjobiyori.com/data/html/%E4%B8%89%E6%A9%8B.html",
+    ],
+    personaId: "log-mitsuhashi-01",
+    personaName: "三橋（実ログ抽出）",
+    targetCharacterName: "三橋",
+    agentDisplayName: "三橋AI",
+    villageTitle: "三橋人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-mitsuhashi-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "mitsuhashi-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "mitsuhashi-persona-comparison.md"),
+    requiredSiteIds: ["wolften-gunjobiyori"],
+    minVillagesPerSite: { "wolften-gunjobiyori": 12 },
+    // 短期ログは1発言が極端に短いため、文体統計から短文を除外して補正する
+    minSpeechCharsForStyle: 18,
+    requireAllNinjinixSubpaths: false,
+    minVillagesPerRole: 3,
+  },
 };
 
 function findFreePort() {
@@ -883,10 +904,13 @@ export async function runPlayerExtractionAndVerification(playerKey) {
   const cacheDir = process.env.MOLF_LOG_CACHE_DIR ?? profile.defaultCacheDir;
   const fetchText = makeCachedPoliteFetcher(cacheDir);
   console.log(
-    `[phase6:${profile.playerId}] Fetching waoon record list (cache=${cacheDir})...`,
+    `[phase6:${profile.playerId}] Fetching record list (cache=${cacheDir})...`,
   );
-  const recordHtml = await fetchText(profile.recordUrl, "utf-8");
-  const allRecords = [...parseWaoonRecordHtml(recordHtml)];
+  const allRecords = [];
+  if (profile.recordUrl) {
+    const recordHtml = await fetchText(profile.recordUrl, "utf-8");
+    allRecords.push(...parseWaoonRecordHtml(recordHtml));
+  }
   for (const extraUrl of profile.extraRecordUrls ?? []) {
     const extraHtml = await fetchText(extraUrl, "utf-8");
     const extraHost = new URL(extraUrl).host;
@@ -965,10 +989,9 @@ export async function runPlayerExtractionAndVerification(playerKey) {
     targetCharacterName: profile.targetCharacterName,
     logs: extractedLogs,
     fetchedAt,
-    sourceIdentifier: [
-      profile.recordUrl,
-      ...(profile.extraRecordUrls ?? []),
-    ].join(", "),
+    sourceIdentifier: [profile.recordUrl, ...(profile.extraRecordUrls ?? [])]
+      .filter(Boolean)
+      .join(", "),
     minSpeechCharsForStyle: profile.minSpeechCharsForStyle,
   });
 
