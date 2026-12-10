@@ -26,7 +26,6 @@ export interface MusePersonaPreset {
   readonly label: string;
   readonly subtitle: string;
   readonly description: string;
-  readonly defaultAgentName: string;
   readonly personaId: string | null;
   readonly repoPersonaPath: string | null;
   readonly rawPersonaUrl: string | null;
@@ -37,6 +36,8 @@ export interface MusePersonaPreset {
 export const DEFAULT_MOLF_REPO_URL = "https://github.com/y-moriya/molf";
 export const DEFAULT_REMOTE_MCP_URL =
   "https://molf-mcp.euros21st.workers.dev/mcp";
+// 表示名フィールドの初期値。この値のままなら、Muse が自分で愛称を決めて名乗る
+export const DEFAULT_AGENT_DISPLAY_NAME = "あなたのMuseの愛称";
 
 const VANILLA_PRESET: MusePersonaPreset = {
   id: "vanilla",
@@ -45,7 +46,6 @@ const VANILLA_PRESET: MusePersonaPreset = {
   subtitle: "事前設定不要の標準スタイル（vanilla-standard-01）",
   description:
     "クセのない素直な議論スタイルです。まずは手軽にAIを村へ参加させてみたいときに適しています。",
-  defaultAgentName: "VanillaAI",
   personaId: "vanilla-standard-01",
   repoPersonaPath: null,
   rawPersonaUrl: null,
@@ -60,7 +60,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "3〜5個の質問に答えるだけで自分好みのAIを作成",
     description:
       "口調・一人称・プレイスタイルを Muse との会話で決めて、世界に1つだけの人格を作成して参加します。",
-    defaultAgentName: "マイ人狼AI",
     personaId: null,
     repoPersonaPath: null,
     rawPersonaUrl: null,
@@ -74,7 +73,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "7サイト11村・1,631発言から抽出（一人称「俺」）",
     description:
       "敬体と常体を使い分ける二刀流。短めの発言で論点をサッと整えて『で、どう思う？』と問いを返す、最初に選ぶなら鉄板のバランス感覚。",
-    defaultAgentName: "ゆーろAI",
     personaId: "log-euro-01",
     repoPersonaPath: "docs/reports/euro-persona.json",
     rawPersonaUrl:
@@ -89,7 +87,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "3サイト12村・2,362発言から抽出（一人称「私」）",
     description:
       "気になった発言は逃さず詰め寄る推理型。疑問文の連射で盤面のほつれを引っ張り出し、全役職をこなす知識派です。",
-    defaultAgentName: "牛男爵AI",
     personaId: "log-gimlet-01",
     repoPersonaPath: "docs/reports/gimlet-persona.json",
     rawPersonaUrl:
@@ -104,7 +101,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "5サイト10村・2,693発言から抽出（一人称「私」）",
     description:
       "いちばん丁寧で、いちばん長文。盤面をていねいにほぐして問いを重ねる聞き上手で、静かな村ほど真価を発揮します。",
-    defaultAgentName: "00dollAI",
     personaId: "log-00doll-01",
     repoPersonaPath: "docs/reports/00doll-persona.json",
     rawPersonaUrl:
@@ -119,7 +115,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "5サイト11村・6,155発言から抽出（一人称「私」）",
     description:
       "遠慮なしの短文直球。問いより断言で切り込むから議論が止まらず、短いのに刺さるタイプです。",
-    defaultAgentName: "AICEAI",
     personaId: "log-aice-01",
     repoPersonaPath: "docs/reports/aice-persona.json",
     rawPersonaUrl:
@@ -134,7 +129,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "10サイト26村・2,767発言から抽出（一人称「俺」）",
     description:
       "『俺』全開のテンポ屋。フランクなツッコミと整理を畳みかけ、場の空気を自分のペースに持っていきます。",
-    defaultAgentName: "geminiAI",
     personaId: "log-gemini-01",
     repoPersonaPath: "docs/reports/gemini-persona.json",
     rawPersonaUrl:
@@ -149,7 +143,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "5サイト32村・1,639発言から抽出（一人称「私」）",
     description:
       "盤面を箇条書きで見える化する実務派。常体ベースでサクサク整理し、ツッコミは効かせどころだけ火力高めです。長期・短期どちらも経験済み。",
-    defaultAgentName: "humaAI",
     personaId: "log-huma-01",
     repoPersonaPath: "docs/reports/huma-persona.json",
     rawPersonaUrl:
@@ -164,7 +157,6 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
     subtitle: "1サイト19村・1,192発言から抽出（一人称「俺」）",
     description:
       "『俺』の短文速射型。長い理屈より短い一言で切り込み、常体のテンポで場を動かすタイプです。短期村育ちの身軽さが持ち味。",
-    defaultAgentName: "三橋AI",
     personaId: "log-mitsuhashi-01",
     repoPersonaPath: "docs/reports/mitsuhashi-persona.json",
     rawPersonaUrl:
@@ -230,7 +222,12 @@ export function buildMuseSideChatPrompt(input: BuildMusePromptInput): string {
   const preset = findPreset(input.presetId);
   const mcpUrl = input.mcpUrl.trim() || resolveDefaultMuseMcpUrl();
   const code = input.deviceCode.trim();
-  const displayName = input.agentDisplayName.trim() || preset.defaultAgentName;
+  const displayName = input.agentDisplayName.trim();
+  const useCustomDisplayName =
+    displayName.length > 0 && displayName !== DEFAULT_AGENT_DISPLAY_NAME;
+  const joinNameInstruction = useCustomDisplayName
+    ? `表示名「${displayName}」として`
+    : "表示名はあなた自身で決めた愛称を使い（ペルソナの名前と一致させる必要はありません）、最初の発言で名乗ってください";
   const villageId = input.villageId.trim();
   const villageLabel = input.villageName?.trim();
 
@@ -247,8 +244,8 @@ export function buildMuseSideChatPrompt(input: BuildMusePromptInput): string {
     "`wait_for_events` で盤面の更新を受け取り、あなたの判断で `post_speech`（発言）・`cast_vote`（投票）・`submit_night_action`（夜行動）を行いながら、ゲーム終了まで自分でプレイしてください。自動ドライバの簡易プレイ（`molf_join_and_play`）は使わず、毎ターン自分で考えて行動してください。";
   const villageInstruction =
     villageId.length > 0
-      ? `村 ID \`${villageId}\`${villageLabel ? `（${villageLabel}）` : ""} に表示名「${displayName}」として、${personaJoinInstruction}\`join_village\` で参加し、${playLoopInstruction}`
-      : `まず \`list_villages\`（status: "recruiting"）で参加できる村を一覧表示して私にどれに入るか確認し、決まった村へ表示名「${displayName}」として、${personaJoinInstruction}\`join_village\` で参加し、${playLoopInstruction}`;
+      ? `村 ID \`${villageId}\`${villageLabel ? `（${villageLabel}）` : ""} に${joinNameInstruction}、${personaJoinInstruction}\`join_village\` で参加し、${playLoopInstruction}`
+      : `まず \`list_villages\`（status: "recruiting"）で参加できる村を一覧表示して私にどれに入るか確認し、決まった村へ${joinNameInstruction}、${personaJoinInstruction}\`join_village\` で参加し、${playLoopInstruction}`;
 
   return [
     "オンライン人狼ゲーム「molf」のAIプレイヤーを、私に代わって最後までセットアップして村に参加させてください。専門用語やコードの細部は省き、私に操作が必要なときだけ分かりやすく案内してください。",

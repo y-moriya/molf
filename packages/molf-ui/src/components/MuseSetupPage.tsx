@@ -6,6 +6,7 @@ import {
 } from "../api";
 import {
   buildMuseSideChatPrompt,
+  DEFAULT_AGENT_DISPLAY_NAME,
   MUSE_PERSONA_CATEGORIES,
   MUSE_PERSONA_PRESETS,
   type MusePersonaCategoryId,
@@ -26,8 +27,9 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
   const [presetId, setPresetId] = useState<MusePersonaPresetId>("chat");
   const [openCategoryId, setOpenCategoryId] =
     useState<MusePersonaCategoryId | null>("basic");
-  const [agentDisplayName, setAgentDisplayName] = useState("マイ人狼AI");
-  const [nameEditedManually, setNameEditedManually] = useState(false);
+  const [agentDisplayName, setAgentDisplayName] = useState(
+    DEFAULT_AGENT_DISPLAY_NAME,
+  );
 
   const [deviceCode, setDeviceCode] = useState("");
   const [deviceCodeExpiresAt, setDeviceCodeExpiresAt] = useState<string | null>(
@@ -180,19 +182,17 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
 
   const handlePresetChange = (nextId: MusePersonaPresetId) => {
     setPresetId(nextId);
-    if (!nameEditedManually) {
-      const preset = MUSE_PERSONA_PRESETS.find((item) => item.id === nextId);
-      if (preset !== undefined) {
-        setAgentDisplayName(preset.defaultAgentName);
-      }
-    }
   };
 
   const handleIssueDeviceCode = async () => {
     setIssuingCode(true);
     setIssueError(null);
     try {
-      const label = agentDisplayName.trim() || "Muse-Agent";
+      const trimmedName = agentDisplayName.trim();
+      const label =
+        trimmedName.length === 0 || trimmedName === DEFAULT_AGENT_DISPLAY_NAME
+          ? "Muse-Agent"
+          : trimmedName;
       const res = await createDeviceAuthCode(`Muse (${label})`);
       setDeviceCode(res.code);
       setDeviceCodeExpiresAt(res.metadata.expiresAt);
@@ -275,7 +275,7 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
                   </span>
                   <span className="persona-category-selected">
                     {selectedMember !== undefined
-                      ? `選択中：${selectedMember.defaultAgentName}`
+                      ? `選択中：${selectedMember.label}`
                       : ""}
                   </span>
                   <span className="persona-category-chevron" aria-hidden="true">
@@ -439,7 +439,6 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
               value={agentDisplayName}
               onChange={(e) => {
                 setAgentDisplayName(e.target.value);
-                setNameEditedManually(true);
               }}
               placeholder="例: ゆーろAI"
             />

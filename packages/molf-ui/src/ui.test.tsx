@@ -1214,6 +1214,31 @@ describe("UI improvements from playtest feedback", () => {
     expect(chatPrompt).toContain("list_villages");
     expect(chatPrompt).toContain("`join_village`");
     expect(chatPrompt).toContain("保存したペルソナのIDを指定して");
+
+    // 表示名が空欄のときは Muse が自分で愛称を決めて名乗る（ペルソナ名で固定しない）
+    const selfNamePrompt = buildMuseSideChatPrompt({
+      presetId: "gimlet",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "MOLF-ABCD-EFGH-JKLM",
+      villageId: "v_recruiting_99",
+      villageName: "テスト募集村",
+      agentDisplayName: "",
+    });
+    expect(selfNamePrompt).toContain("表示名はあなた自身で決めた愛称を使い");
+    expect(selfNamePrompt).toContain("最初の発言で名乗ってください");
+    expect(selfNamePrompt).not.toContain("表示名「牛男爵AI」");
+
+    // 表示名が初期値のままのときも Muse が自分で愛称を決める
+    const defaultNamePrompt = buildMuseSideChatPrompt({
+      presetId: "euro",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "",
+      villageId: "",
+      agentDisplayName: "あなたのMuseの愛称",
+    });
+    expect(defaultNamePrompt).toContain("表示名はあなた自身で決めた愛称を使い");
+    expect(defaultNamePrompt).not.toContain("表示名「ゆーろAI」");
+    expect(defaultNamePrompt).not.toContain("表示名「あなたのMuseの愛称」");
   });
 
   it("MuseSetupPage switches persona, issues device code, and copies prompt with accessible status outside the button", async () => {
@@ -1287,7 +1312,7 @@ describe("UI improvements from playtest feedback", () => {
     expect(chatRadio).toBeChecked();
     expect(screen.getAllByRole("radio")[0]).toBe(chatRadio);
     expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
-      "マイ人狼AI",
+      "あなたのMuseの愛称",
     );
     const villageSelect = screen.getByLabelText("参加させたい村（募集中）");
     expect(villageSelect).toHaveValue("");
@@ -1302,7 +1327,11 @@ describe("UI improvements from playtest feedback", () => {
     fireEvent.click(screen.getByRole("button", { name: /テンポ・ツッコミ/ }));
     const gimletRadio = screen.getByRole("radio", { name: /牛男爵/ });
     fireEvent.click(gimletRadio);
-    expect(screen.getByText("選択中：牛男爵AI")).toBeInTheDocument();
+    expect(screen.getByText(/選択中：牛男爵/)).toBeInTheDocument();
+    // ペルソナを選んでも表示名は初期値のまま変化しない
+    expect(screen.getByLabelText("村で表示する AI の名前")).toHaveValue(
+      "あなたのMuseの愛称",
+    );
     fireEvent.change(villageSelect, { target: { value: "v_muse_01" } });
 
     const issueBtn = screen.getByRole("button", {
@@ -1328,6 +1357,10 @@ describe("UI improvements from playtest feedback", () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     const copiedPrompt = (writeText.mock.calls[0] as unknown[])[0];
     expect(String(copiedPrompt)).toContain("docs/reports/gimlet-persona.json");
+    expect(String(copiedPrompt)).toContain(
+      "表示名はあなた自身で決めた愛称を使い",
+    );
+    expect(String(copiedPrompt)).not.toContain("表示名「牛男爵AI」");
     expect(String(copiedPrompt)).toContain("MOLF-TEST-1234-5678");
     expect(String(copiedPrompt)).toContain("v_muse_01");
 
