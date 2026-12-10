@@ -308,6 +308,131 @@ describe("VillageRoomPage", () => {
     expect(document.querySelector(".role-tag")).toBeNull();
   });
 
+  it("lets the creator edit village settings while recruiting on PC", async () => {
+    const postedSettings: Record<string, unknown>[] = [];
+    const players = Array.from({ length: 6 }, (_, i) => ({
+      playerId: `p_0${i + 1}` as PlayerId,
+      displayName: `参加者${i + 1}`,
+      alive: true,
+      role: null,
+      voted: null,
+      acted: null,
+      userId: null,
+      participantKind: null,
+    }));
+    const state = makePlayingState({
+      status: "recruiting",
+      phase: "recruiting",
+      dayNumber: 0,
+      phaseEndsAt: null,
+      creatorUserId: "u_discord_100",
+      players,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/settings")) {
+          postedSettings.push(
+            JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+          );
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("村の設定を変更")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("昼（議論）の時間（秒）"), {
+      target: { value: "240" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "設定を変更する" }));
+    await waitFor(() => expect(postedSettings).toHaveLength(1));
+    expect(postedSettings[0]).toMatchObject({
+      dayDurationMs: 240000,
+      openVote: true,
+    });
+    expect(
+      await screen.findByText("村の設定を変更しました。"),
+    ).toBeInTheDocument();
+
+    // 現在の参加者（6名）より少ない配役にはできない（合計4名: 下限は満たすが参加者未満）
+    fireEvent.change(screen.getByLabelText("村人"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(screen.getByLabelText("占い師"), {
+      target: { value: "0" },
+    });
+    fireEvent.change(screen.getByLabelText("狂人"), {
+      target: { value: "0" },
+    });
+    fireEvent.change(screen.getByLabelText("狩人"), {
+      target: { value: "0" },
+    });
+    expect(
+      await screen.findByText(
+        /現在の参加者（6名）より少ない配役には設定できません/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "設定を変更する" }),
+    ).toBeDisabled();
+  });
+
+  it("does not show the settings editor to non-creators on PC", async () => {
+    const state = makePlayingState({
+      status: "recruiting",
+      phase: "recruiting",
+      dayNumber: 0,
+      phaseEndsAt: null,
+      creatorUserId: "u_discord_999",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    expect(await screen.findByLabelText("村の設定")).toBeInTheDocument();
+    expect(screen.queryByText("村の設定を変更")).not.toBeInTheDocument();
+  });
+
   it("displays village settings (capacity, phase durations, role composition) on PC room page", async () => {
     const state = makePlayingState();
     vi.stubGlobal(

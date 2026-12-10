@@ -1455,6 +1455,170 @@ describe("@molf/engine rules, voting, limits, idempotency, and seed reproducibil
     });
   });
 
+  describe("update village settings while recruiting", () => {
+    const composition: Record<RoleId, number> = {
+      villager: 4,
+      werewolf: 2,
+      madman: 1,
+      seer: 1,
+      medium: 0,
+      bodyguard: 0,
+    };
+
+    function setupRecruiting(playerCount: number) {
+      const actionSeq = { value: 0 };
+      const creator = makePrincipal("user-creator");
+      const created = createVillage(
+        {
+          villageId: mustVillageId("village-settings-test"),
+          creatorUserId: creator.userId,
+          name: "設定変更テスト村",
+          roleComposition: composition,
+          rngSeed: 7,
+        },
+        BASE_NOW_MS,
+      );
+      if (!created.ok) {
+        throw new Error(`createVillage failed: ${created.error.message}`);
+      }
+      let state = created.state;
+      for (let i = 0; i < playerCount; i += 1) {
+        const principal = i === 0 ? creator : makePrincipal(`user-s-${i + 1}`);
+        state = mustApply(
+          state,
+          {
+            kind: "join_village",
+            clientActionId: nextActionId(actionSeq, "join"),
+            actor: principal,
+            displayName: `参加者${i + 1}`,
+            participantKind: "human",
+          },
+          BASE_NOW_MS + 1000 + i,
+        ).state;
+      }
+      return { state, creator, actionSeq };
+    }
+
+    it("lets the creator change durations, open vote, and composition", () => {
+      const { state, creator, actionSeq } = setupRecruiting(2);
+      const newComposition: Record<RoleId, number> = {
+        villager: 3,
+        werewolf: 2,
+        madman: 0,
+        seer: 1,
+        medium: 1,
+        bodyguard: 1,
+      };
+      const result = mustApply(
+        state,
+        {
+          kind: "update_village_settings",
+          clientActionId: nextActionId(actionSeq, "settings"),
+          actor: creator,
+          dayDurationMs: 240_000,
+          voteDurationMs: 30_000,
+          nightDurationMs: 45_000,
+          openVote: false,
+          roleComposition: newComposition,
+        },
+        BASE_NOW_MS + 5000,
+      );
+      expect(result.state.config.dayDurationMs).toBe(240_000);
+      expect(result.state.config.voteDurationMs).toBe(30_000);
+      expect(result.state.config.nightDurationMs).toBe(45_000);
+      expect(result.state.config.openVote).toBe(false);
+      expect(result.state.config.roleComposition).toEqual(newComposition);
+      expect(result.emittedEvents).toHaveLength(1);
+      expect(result.emittedEvents[0]?.payload.kind).toBe(
+        "village_settings_updated",
+      );
+    });
+
+    it("keeps unspecified fields when only one setting changes", () => {
+      const { state, creator, actionSeq } = setupRecruiting(1);
+      const result = mustApply(
+        state,
+        {
+          kind: "update_village_settings",
+          clientActionId: nextActionId(actionSeq, "settings"),
+          actor: creator,
+          openVote: false,
+        },
+        BASE_NOW_MS + 5000,
+      );
+      expect(result.state.config.openVote).toBe(false);
+      expect(result.state.config.dayDurationMs).toBe(
+        state.config.dayDurationMs,
+      );
+      expect(result.state.config.roleComposition).toEqual(composition);
+    });
+
+    it("rejects changes from non-creator users", () => {
+      const { state, actionSeq } = setupRecruiting(2);
+      const error = mustFail(
+        state,
+        {
+          kind: "update_village_settings",
+          clientActionId: nextActionId(actionSeq, "settings"),
+          actor: makePrincipal("user-s-2"),
+          openVote: false,
+        },
+        BASE_NOW_MS + 5000,
+      );
+      expect(error.code).toBe("FORBIDDEN_ROLE");
+    });
+
+    it("rejects a composition smaller than the current participant count", () => {
+      const { state, creator, actionSeq } = setupRecruiting(5);
+      const error = mustFail(
+        state,
+        {
+          kind: "update_village_settings",
+          clientActionId: nextActionId(actionSeq, "settings"),
+          actor: creator,
+          roleComposition: {
+            villager: 2,
+            werewolf: 1,
+            madman: 0,
+            seer: 1,
+            medium: 0,
+            bodyguard: 0,
+          },
+        },
+        BASE_NOW_MS + 5000,
+      );
+      expect(error.code).toBe("VALIDATION_ERROR");
+      expect(error.message).toContain(
+        "cannot be less than current participants",
+      );
+    });
+
+    it("rejects changes after the game has started", () => {
+      // ダミー枠を含めて8席なので、実参加者は7人で満員になる
+      const { state, creator, actionSeq } = setupRecruiting(7);
+      const started = mustApply(
+        state,
+        {
+          kind: "start_game",
+          clientActionId: nextActionId(actionSeq, "start"),
+          actor: creator,
+        },
+        BASE_NOW_MS + 9000,
+      ).state;
+      const error = mustFail(
+        started,
+        {
+          kind: "update_village_settings",
+          clientActionId: nextActionId(actionSeq, "settings"),
+          actor: creator,
+          openVote: false,
+        },
+        BASE_NOW_MS + 10000,
+      );
+      expect(error.code).toBe("ALREADY_STARTED");
+    });
+  });
+
   describe("ClientActionId idempotency and deterministic seed reproducibility", () => {
     it("deduplicates identical retried commands, rejects conflicting parameters, and isolates cache by actor", () => {
       const game = setupStartedVillage({

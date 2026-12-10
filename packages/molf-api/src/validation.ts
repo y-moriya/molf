@@ -86,6 +86,15 @@ export interface StartVillageBody {
   readonly clientActionId: ClientActionId;
 }
 
+export interface UpdateVillageSettingsBody {
+  readonly clientActionId: ClientActionId;
+  readonly dayDurationMs?: number | undefined;
+  readonly voteDurationMs?: number | undefined;
+  readonly nightDurationMs?: number | undefined;
+  readonly openVote?: boolean | undefined;
+  readonly roleComposition?: Readonly<Record<RoleId, number>> | undefined;
+}
+
 export interface PostSpeechBody {
   readonly channel: SpeechChannel;
   readonly content: string;
@@ -566,6 +575,83 @@ export function parseStartBody(
     ok: true,
     value: {
       clientActionId: clientActionIdResult.value,
+    },
+  };
+}
+
+export function parseUpdateVillageSettingsBody(
+  raw: unknown,
+): ValidationResult<UpdateVillageSettingsBody> {
+  if (!isPlainObject(raw)) {
+    return validationError("Request body must be a JSON object");
+  }
+  const clientActionIdResult = parseRequiredClientActionId(raw);
+  if (!clientActionIdResult.ok) {
+    return clientActionIdResult;
+  }
+
+  const parseOptionalDuration = (
+    field: "dayDurationMs" | "voteDurationMs" | "nightDurationMs",
+  ): ValidationResult<number | undefined> => {
+    const val = raw[field];
+    if (val === undefined) {
+      return { ok: true, value: undefined };
+    }
+    if (!isPositiveSafeInt(val)) {
+      return validationError(`${field} must be a positive safe integer`);
+    }
+    return { ok: true, value: val };
+  };
+
+  const dayDurationResult = parseOptionalDuration("dayDurationMs");
+  if (!dayDurationResult.ok) {
+    return dayDurationResult;
+  }
+  const voteDurationResult = parseOptionalDuration("voteDurationMs");
+  if (!voteDurationResult.ok) {
+    return voteDurationResult;
+  }
+  const nightDurationResult = parseOptionalDuration("nightDurationMs");
+  if (!nightDurationResult.ok) {
+    return nightDurationResult;
+  }
+
+  let openVote: boolean | undefined;
+  if (raw.openVote !== undefined) {
+    if (typeof raw.openVote !== "boolean") {
+      return validationError("openVote must be a boolean");
+    }
+    openVote = raw.openVote;
+  }
+
+  let roleComposition: Readonly<Record<RoleId, number>> | undefined;
+  if (raw.roleComposition !== undefined) {
+    const compositionResult = parseRoleComposition(raw.roleComposition);
+    if (!compositionResult.ok) {
+      return compositionResult;
+    }
+    roleComposition = compositionResult.value;
+  }
+
+  if (
+    dayDurationResult.value === undefined &&
+    voteDurationResult.value === undefined &&
+    nightDurationResult.value === undefined &&
+    openVote === undefined &&
+    roleComposition === undefined
+  ) {
+    return validationError("At least one village setting must be provided");
+  }
+
+  return {
+    ok: true,
+    value: {
+      clientActionId: clientActionIdResult.value,
+      dayDurationMs: dayDurationResult.value,
+      voteDurationMs: voteDurationResult.value,
+      nightDurationMs: nightDurationResult.value,
+      openVote,
+      roleComposition,
     },
   };
 }

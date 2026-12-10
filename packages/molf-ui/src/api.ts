@@ -163,7 +163,8 @@ export async function revokeDeviceAuthCode(
 export async function fetchVillages(
   status?: VillageStatus | readonly VillageStatus[],
 ): Promise<readonly VillageIndexItem[]> {
-  const statusParam = Array.isArray(status) ? status.join(",") : status;
+  const statusParam: string | undefined =
+    typeof status === "string" ? status : status?.join(",");
   const qs = statusParam
     ? `?status=${encodeURIComponent(statusParam)}&limit=50`
     : "?limit=50";
@@ -315,6 +316,30 @@ export async function startVillage(villageId: VillageId): Promise<void> {
       method: "POST",
       body: JSON.stringify({
         clientActionId: createClientActionId("start"),
+      }),
+    },
+  );
+}
+
+export interface UpdateVillageSettingsPayload {
+  readonly dayDurationMs?: number | undefined;
+  readonly voteDurationMs?: number | undefined;
+  readonly nightDurationMs?: number | undefined;
+  readonly openVote?: boolean | undefined;
+  readonly roleComposition?: Readonly<Record<RoleId, number>> | undefined;
+}
+
+export async function updateVillageSettings(
+  villageId: VillageId,
+  payload: UpdateVillageSettingsPayload,
+): Promise<void> {
+  await requestJson<unknown>(
+    `/villages/${encodeURIComponent(villageId)}/settings`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ...payload,
+        clientActionId: createClientActionId("settings"),
       }),
     },
   );

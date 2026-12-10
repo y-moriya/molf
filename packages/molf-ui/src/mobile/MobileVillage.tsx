@@ -16,6 +16,8 @@ import {
   postSpeech,
   startVillage,
   submitNightAction,
+  type UpdateVillageSettingsPayload,
+  updateVillageSettings,
 } from "../api";
 import { Avatar } from "../components/Avatar";
 import {
@@ -33,6 +35,7 @@ import {
   type AuthUser,
   type ParticipantKind,
   type PlayerId,
+  type RoleId,
   type SpeechChannel,
   type VillageId,
   type VillageIndexItem,
@@ -404,6 +407,152 @@ const DEFAULT_SETTINGS: MvSettings = {
   notifications: false,
 };
 
+const ROLE_EDITOR_ORDER: readonly RoleId[] = [
+  "villager",
+  "werewolf",
+  "seer",
+  "medium",
+  "bodyguard",
+  "madman",
+];
+
+interface MobileVillageSettingsEditorProps {
+  readonly initialConfig: {
+    readonly roleComposition: Readonly<Record<RoleId, number>>;
+    readonly dayDurationMs: number;
+    readonly voteDurationMs: number;
+    readonly nightDurationMs: number;
+    readonly openVote: boolean;
+  };
+  readonly participantCount: number;
+  readonly busy: boolean;
+  readonly onSave: (payload: UpdateVillageSettingsPayload) => void;
+}
+
+function MobileVillageSettingsEditor(props: MobileVillageSettingsEditorProps) {
+  const { initialConfig, participantCount, busy, onSave } = props;
+  const [daySec, setDaySec] = useState(
+    Math.round(initialConfig.dayDurationMs / 1000),
+  );
+  const [voteSec, setVoteSec] = useState(
+    Math.round(initialConfig.voteDurationMs / 1000),
+  );
+  const [nightSec, setNightSec] = useState(
+    Math.round(initialConfig.nightDurationMs / 1000),
+  );
+  const [openVote, setOpenVote] = useState(initialConfig.openVote);
+  const [composition, setComposition] = useState<
+    Readonly<Record<RoleId, number>>
+  >({ ...initialConfig.roleComposition });
+
+  const totalSeats = ROLE_EDITOR_ORDER.reduce(
+    (sum, role) => sum + (composition[role] ?? 0),
+    0,
+  );
+  const warning = (() => {
+    if (!(daySec >= 1) || !(voteSec >= 1) || !(nightSec >= 1)) {
+      return "時間は1秒以上で入力してください。";
+    }
+    if (composition.werewolf < 1) {
+      return "人狼は1人以上必要です。";
+    }
+    if (composition.villager < 1) {
+      return "村人は1人以上必要です。";
+    }
+    if (totalSeats < 2 * composition.werewolf + 2) {
+      return `合計は人狼の2倍+2（${2 * composition.werewolf + 2}名）以上必要です。`;
+    }
+    if (totalSeats < participantCount) {
+      return `現在の参加者（${participantCount}名）より少ない配役には設定できません。`;
+    }
+    return null;
+  })();
+
+  const durationField = (
+    label: string,
+    value: number,
+    onChange: (next: number) => void,
+  ) => (
+    <div className="mv-field mv-field--no-float">
+      <span className="mv-field__icon">
+        <Icon name="schedule" />
+      </span>
+      <input
+        className="mv-field__input"
+        type="number"
+        min={1}
+        value={value}
+        aria-label={label}
+        placeholder={label}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </div>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {durationField("昼（議論）の時間（秒）", daySec, setDaySec)}
+      {durationField("投票の時間（秒）", voteSec, setVoteSec)}
+      {durationField("夜の時間（秒）", nightSec, setNightSec)}
+      <label
+        className="mv-card__body"
+        style={{ display: "flex", gap: 8, alignItems: "center" }}
+      >
+        <input
+          type="checkbox"
+          checked={openVote}
+          aria-label="投票を公開する"
+          onChange={(e) => setOpenVote(e.target.checked)}
+        />
+        投票を公開する
+      </label>
+      <div className="mv-card__body">配役構成（合計 {totalSeats}名）</div>
+      {ROLE_EDITOR_ORDER.map((role) => (
+        <div className="mv-field mv-field--no-float" key={role}>
+          <span className="mv-field__icon">
+            <Icon name="person" />
+          </span>
+          <input
+            className="mv-field__input"
+            type="number"
+            min={0}
+            value={composition[role] ?? 0}
+            aria-label={ROLE_LABELS[role]}
+            placeholder={ROLE_LABELS[role]}
+            onChange={(e) =>
+              setComposition((prev) => ({
+                ...prev,
+                [role]: Number(e.target.value),
+              }))
+            }
+          />
+        </div>
+      ))}
+      {warning !== null && (
+        <div className="mv-card__body" role="alert">
+          {warning}
+        </div>
+      )}
+      <button
+        type="button"
+        className="mv-btn"
+        disabled={busy || warning !== null}
+        onClick={() =>
+          onSave({
+            dayDurationMs: Math.round(daySec) * 1000,
+            voteDurationMs: Math.round(voteSec) * 1000,
+            nightDurationMs: Math.round(nightSec) * 1000,
+            openVote,
+            roleComposition: composition,
+          })
+        }
+      >
+        設定を変更する
+      </button>
+    </div>
+  );
+}
+
 export function MobileVillage(props: MobileVillageProps) {
   const villageId = props.villageId;
   const stream = useVillageStream(villageId, props.user?.userId ?? "guest");
@@ -425,6 +574,8 @@ export function MobileVillage(props: MobileVillageProps) {
 
   const isArchiveAdmin =
     props.user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID;
+  const isVillageCreator =
+    props.user !== null && state?.creatorUserId === props.user.userId;
   const [archiving, setArchiving] = useState(false);
   const handleArchiveMobile = async () => {
     if (
@@ -627,6 +778,11 @@ export function MobileVillage(props: MobileVillageProps) {
     createdEvent.payload.kind === "village_created"
       ? createdEvent.payload.name
       : (state?.villageId ?? villageId);
+  const liveComposition = state?.config.roleComposition;
+  const liveCapacity =
+    liveComposition !== undefined
+      ? Object.values(liveComposition).reduce((sum, count) => sum + count, 0)
+      : null;
 
   // Notify when a village the user participates in starts
   const prevStatusRef = useRef<string | null>(null);
@@ -1177,6 +1333,15 @@ export function MobileVillage(props: MobileVillageProps) {
       "退出に失敗しました。",
     );
   };
+  const handleUpdateVillageSettings = async (
+    payload: UpdateVillageSettingsPayload,
+  ) => {
+    await runRecruitingAction(
+      () => updateVillageSettings(villageId, payload),
+      "村の設定を変更しました。",
+      "設定の変更に失敗しました。",
+    );
+  };
 
   const openSpeakerLog = (speakerId: string) => {
     setSpeakerFilterId(speakerFilterId === speakerId ? null : speakerId);
@@ -1448,6 +1613,20 @@ export function MobileVillage(props: MobileVillageProps) {
           ) : (
             <div className="mv-card__body">{guide.headline}</div>
           )}
+        </div>
+      )}
+      {mode === "recruiting" && state !== null && isVillageCreator && (
+        <div className="mv-card mv-card--secondary">
+          <div className="mv-card__head">村の設定を変更</div>
+          <MobileVillageSettingsEditor
+            key={JSON.stringify(state.config)}
+            initialConfig={state.config}
+            participantCount={state.players.length}
+            busy={busyAction}
+            onSave={(payload) => {
+              void handleUpdateVillageSettings(payload);
+            }}
+          />
         </div>
       )}
       {showSpeechComposer && (
@@ -2065,10 +2244,12 @@ export function MobileVillage(props: MobileVillageProps) {
           <div className="mv-card__head">{villageTitle}</div>
           <div className="mv-village-id">{villageId}</div>
           <div className="mv-card__body">
-            {createdEvent !== undefined &&
-            createdEvent.payload.kind === "village_created"
-              ? `${createdEvent.payload.maxPlayers}人村・配役（狼${createdEvent.payload.roleComposition.werewolf} 占${createdEvent.payload.roleComposition.seer} 霊${createdEvent.payload.roleComposition.medium} 狩${createdEvent.payload.roleComposition.bodyguard} 狂${createdEvent.payload.roleComposition.madman} 村${createdEvent.payload.roleComposition.villager}）｜${dayNumber}日目・${phaseShort}`
-              : `${participants.length}人村｜${dayNumber}日目・${phaseShort}`}
+            {liveComposition !== undefined && liveCapacity !== null
+              ? `${liveCapacity}人村・配役（狼${liveComposition.werewolf} 占${liveComposition.seer} 霊${liveComposition.medium} 狩${liveComposition.bodyguard} 狂${liveComposition.madman} 村${liveComposition.villager}）｜${dayNumber}日目・${phaseShort}`
+              : createdEvent !== undefined &&
+                  createdEvent.payload.kind === "village_created"
+                ? `${createdEvent.payload.maxPlayers}人村・配役（狼${createdEvent.payload.roleComposition.werewolf} 占${createdEvent.payload.roleComposition.seer} 霊${createdEvent.payload.roleComposition.medium} 狩${createdEvent.payload.roleComposition.bodyguard} 狂${createdEvent.payload.roleComposition.madman} 村${createdEvent.payload.roleComposition.villager}）｜${dayNumber}日目・${phaseShort}`
+                : `${participants.length}人村｜${dayNumber}日目・${phaseShort}`}
           </div>
         </div>
         <ul className="mv-list" style={{ marginTop: 8 }}>
@@ -2257,10 +2438,12 @@ export function MobileVillage(props: MobileVillageProps) {
         "村のルール・役職構成",
         <div className="mv-dialog__body">
           <p>
-            {createdEvent !== undefined &&
-            createdEvent.payload.kind === "village_created"
-              ? `${createdEvent.payload.maxPlayers}人村・配役（狼${createdEvent.payload.roleComposition.werewolf} 占${createdEvent.payload.roleComposition.seer} 霊${createdEvent.payload.roleComposition.medium} 狩${createdEvent.payload.roleComposition.bodyguard} 狂${createdEvent.payload.roleComposition.madman} 村${createdEvent.payload.roleComposition.villager}）`
-              : `${participants.length}人村`}
+            {liveComposition !== undefined && liveCapacity !== null
+              ? `${liveCapacity}人村・配役（狼${liveComposition.werewolf} 占${liveComposition.seer} 霊${liveComposition.medium} 狩${liveComposition.bodyguard} 狂${liveComposition.madman} 村${liveComposition.villager}）`
+              : createdEvent !== undefined &&
+                  createdEvent.payload.kind === "village_created"
+                ? `${createdEvent.payload.maxPlayers}人村・配役（狼${createdEvent.payload.roleComposition.werewolf} 占${createdEvent.payload.roleComposition.seer} 霊${createdEvent.payload.roleComposition.medium} 狩${createdEvent.payload.roleComposition.bodyguard} 狂${createdEvent.payload.roleComposition.madman} 村${createdEvent.payload.roleComposition.villager}）`
+                : `${participants.length}人村`}
           </p>
           <p>
             昼は議論して処刑投票先をセットします。夜は占い・護衛・襲撃などの能力を行使します。

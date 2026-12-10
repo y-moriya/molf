@@ -518,6 +518,18 @@ export function formatVisibleEvent(
         title: "村が作成されました",
         body: `村名「${p.name}」（定員 ${p.maxPlayers} 名）`,
       };
+    case "village_settings_updated": {
+      const totalSeats = Object.values(p.roleComposition).reduce(
+        (sum, count) => sum + count,
+        0,
+      );
+      return {
+        ...base,
+        category: "system",
+        title: "村の設定が変更されました",
+        body: `定員 ${totalSeats} 名・投票の公開：${p.openVote ? "公開" : "非公開"}`,
+      };
+    }
     case "player_joined":
       return {
         ...base,

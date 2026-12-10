@@ -210,6 +210,7 @@ interface MockApi {
   readonly postedSpeechChannels: string[];
   readonly postedVotes: string[];
   readonly postedJoins: string[];
+  readonly postedSettings: Record<string, unknown>[];
 }
 
 interface StubFetchOptions {
@@ -247,9 +248,19 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
   const postedSpeechChannels: string[] = [];
   const postedVotes: string[] = [];
   const postedJoins: string[] = [];
+  const postedSettings: Record<string, unknown>[] = [];
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/settings")) {
+        postedSettings.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.includes("/speeches")) {
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           content?: string;
@@ -342,7 +353,13 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
     },
   );
   vi.stubGlobal("fetch", fetchMock);
-  return { postedSpeeches, postedSpeechChannels, postedVotes, postedJoins };
+  return {
+    postedSpeeches,
+    postedSpeechChannels,
+    postedVotes,
+    postedJoins,
+    postedSettings,
+  };
 }
 
 beforeEach(() => {
@@ -412,6 +429,56 @@ describe("MobileVillage (real village)", () => {
       await screen.findByText("今日はミオを精査します"),
     ).toBeInTheDocument();
     expect(api.postedSpeeches).toContain("今日はミオを精査します");
+  });
+
+  it("lets the creator edit village settings while recruiting on mobile", async () => {
+    const base = makeRecruitingState();
+    const state: TrustedSystemState = {
+      ...base,
+      creatorUserId: makeAuthUser().userId,
+      players: base.players.slice(0, 3),
+    };
+    const api = stubFetch({ state });
+    render(<MobileVillage villageId={V_ID} user={makeAuthUser()} />);
+    const dayInput = await screen.findByLabelText("昼（議論）の時間（秒）");
+    fireEvent.change(dayInput, { target: { value: "240" } });
+    fireEvent.click(screen.getByRole("button", { name: "設定を変更する" }));
+    await waitFor(() => expect(api.postedSettings).toHaveLength(1));
+    expect(api.postedSettings[0]).toMatchObject({
+      dayDurationMs: 240000,
+      openVote: true,
+    });
+    expect(
+      await screen.findByText("村の設定を変更しました。"),
+    ).toBeInTheDocument();
+  });
+
+  it("blocks saving a composition smaller than the participant count on mobile", async () => {
+    const state: TrustedSystemState = {
+      ...makeRecruitingState(),
+      creatorUserId: makeAuthUser().userId,
+    };
+    stubFetch({ state });
+    render(<MobileVillage villageId={V_ID} user={makeAuthUser()} />);
+    expect(
+      await screen.findByText(
+        /現在の参加者（9名）より少ない配役には設定できません/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "設定を変更する" }),
+    ).toBeDisabled();
+  });
+
+  it("does not show the settings editor to non-creators on mobile", async () => {
+    const state: TrustedSystemState = {
+      ...makeRecruitingState(),
+      creatorUserId: "u_someone_else" as UserId,
+    };
+    stubFetch({ state });
+    render(<MobileVillage villageId={V_ID} user={makeAuthUser()} />);
+    expect(await screen.findByLabelText("村内での表示名")).toBeInTheDocument();
+    expect(screen.queryByText("村の設定を変更")).not.toBeInTheDocument();
   });
 
   it("lets a recruiting participant post a public speech on mobile", async () => {
@@ -713,7 +780,7 @@ describe("MobileVillage (real village)", () => {
     expect(container.querySelector(".mv-village-id")?.textContent).toBe(V_ID);
     expect(screen.queryByText(`霧の村（${V_ID}）`)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/9人村・配役（狼2 占1 霊1 狩1 狂1 村3）/),
+      screen.getByText(/8人村・配役（狼1 占1 霊0 狩1 狂1 村4）/),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("switch", {

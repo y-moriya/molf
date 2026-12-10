@@ -152,6 +152,14 @@ export type GameEvent =
       readonly roleComposition: Readonly<Record<RoleId, number>>;
     }
   | {
+      readonly kind: "village_settings_updated";
+      readonly dayDurationMs: number;
+      readonly voteDurationMs: number;
+      readonly nightDurationMs: number;
+      readonly openVote: boolean;
+      readonly roleComposition: Readonly<Record<RoleId, number>>;
+    }
+  | {
       readonly kind: "player_joined";
       readonly playerId: PlayerId;
       readonly userId: UserId;
@@ -345,6 +353,8 @@ export interface PrivateAbilityHistoryEntry {
 
 export interface TrustedSystemState {
   readonly villageId: VillageId;
+  // 村の作成者（開始前の設定変更UIの表示判定用。投影では常に埋まる）
+  readonly creatorUserId?: UserId | undefined;
   readonly status: VillageStatus;
   readonly phase: EventPhase;
   readonly dayNumber: number;
@@ -463,6 +473,16 @@ export type VillageCommand =
       readonly kind: "start_game";
       readonly clientActionId: ClientActionId;
       readonly actor: Principal;
+    }
+  | {
+      readonly kind: "update_village_settings";
+      readonly clientActionId: ClientActionId;
+      readonly actor: Principal;
+      readonly dayDurationMs?: number | undefined;
+      readonly voteDurationMs?: number | undefined;
+      readonly nightDurationMs?: number | undefined;
+      readonly openVote?: boolean | undefined;
+      readonly roleComposition?: Readonly<Record<RoleId, number>> | undefined;
     }
   | {
       readonly kind: "post_speech";

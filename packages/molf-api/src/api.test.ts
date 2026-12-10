@@ -766,7 +766,9 @@ class MockD1Database implements D1Database {
     if (
       query.includes("UPDATE villages_index SET status = ?, player_count = ?")
     ) {
-      const [status, playerCount, id] = bindings;
+      const hasMaxPlayers = query.includes("max_players");
+      const [status, playerCount, maxPlayersOrId, maybeId] = bindings;
+      const id = hasMaxPlayers ? maybeId : maxPlayersOrId;
       const found = this.villages.find((v) => v.id === id);
       if (
         found !== undefined &&
@@ -775,6 +777,9 @@ class MockD1Database implements D1Database {
       ) {
         found.status = status;
         found.player_count = playerCount;
+        if (hasMaxPlayers && typeof maxPlayersOrId === "number") {
+          found.max_players = maxPlayersOrId;
+        }
         return 1;
       }
     }
@@ -1686,6 +1691,197 @@ describe("app.ts", () => {
     }
     return result.value;
   }
+
+  it("lets the creator update village settings while recruiting via POST settings", async () => {
+    const { env, db } = createTestEnv({
+      doHandler: async (_id, request) => {
+        const url = new URL(request.url);
+        if (url.pathname === "/internal/create") {
+          return new Response(
+            JSON.stringify({
+              villageId: "v_settings_01",
+              status: "recruiting",
+              playerCount: 1,
+              maxPlayers: 8,
+              seq: 1,
+              trustedSystemState: {},
+              events: [],
+            }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.pathname === "/internal/command") {
+          const body = JSON.parse(await request.text()) as {
+            command: Record<string, unknown> & {
+              actor?: { userId?: unknown };
+            };
+          };
+          if (body.command.actor?.userId !== "u_settings_creator") {
+            return new Response(
+              JSON.stringify({
+                code: "FORBIDDEN_ROLE",
+                message: "Only the village creator can change village settings",
+                retryable: false,
+              }),
+              { status: 403, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              deduplicated: false,
+              status: "recruiting",
+              phase: "recruiting",
+              dayNumber: 0,
+              phaseEndsAt: null,
+              playerCount: 1,
+              emittedEvents: [
+                {
+                  seq: 2,
+                  villageId: "v_settings_01",
+                  payload: { kind: "village_settings_updated" },
+                },
+              ],
+              trustedSystemState: {
+                villageId: "v_settings_01",
+                status: "recruiting",
+                phase: "recruiting",
+                dayNumber: 0,
+                phaseEndsAt: null,
+                creatorUserId: "u_settings_creator",
+                you: {
+                  playerId: null,
+                  alive: null,
+                  role: null,
+                  wolfMateIds: [],
+                },
+                players: [],
+                config: {
+                  roleComposition: body.command.roleComposition ?? {
+                    villager: 4,
+                    werewolf: 2,
+                    madman: 0,
+                    seer: 1,
+                    medium: 1,
+                    bodyguard: 0,
+                  },
+                  dayDurationMs: body.command.dayDurationMs ?? 300000,
+                  voteDurationMs: body.command.voteDurationMs ?? 60000,
+                  nightDurationMs: body.command.nightDurationMs ?? 60000,
+                  openVote: body.command.openVote ?? true,
+                },
+                dailyHistory: [],
+                privateAbilityHistory: [],
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    const creatorToken = "molf_tok_settings_creator";
+    const otherToken = "molf_tok_settings_other";
+    await seedValidToken(db, creatorToken, {
+      user_id: "u_settings_creator",
+    });
+    await seedValidToken(db, otherToken, { user_id: "u_settings_other" });
+
+    const created = await app.fetch(
+      new Request("https://api.test/villages", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creatorToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          villageId: "v_settings_01",
+          name: "Settings Village",
+          roleComposition: {
+            villager: 4,
+            werewolf: 2,
+            madman: 0,
+            seer: 1,
+            medium: 1,
+            bodyguard: 0,
+          },
+          clientActionId: "act_settings_create",
+        }),
+      }),
+      env,
+    );
+    expect(created.status).toBe(201);
+
+    const updated = await app.fetch(
+      new Request("https://api.test/villages/v_settings_01/settings", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creatorToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          clientActionId: "act_settings_update",
+          dayDurationMs: 240000,
+          voteDurationMs: 30000,
+          openVote: false,
+          roleComposition: {
+            villager: 3,
+            werewolf: 2,
+            madman: 0,
+            seer: 1,
+            medium: 1,
+            bodyguard: 1,
+          },
+        }),
+      }),
+      env,
+    );
+    expect(updated.status).toBe(200);
+    const updatedBody = (await updated.json()) as {
+      trustedSystemState: {
+        config: {
+          dayDurationMs: number;
+          voteDurationMs: number;
+          openVote: boolean;
+          roleComposition: Record<string, number>;
+        };
+      };
+    };
+    expect(updatedBody.trustedSystemState.config.dayDurationMs).toBe(240000);
+    expect(updatedBody.trustedSystemState.config.voteDurationMs).toBe(30000);
+    expect(updatedBody.trustedSystemState.config.openVote).toBe(false);
+    expect(
+      updatedBody.trustedSystemState.config.roleComposition.bodyguard,
+    ).toBe(1);
+
+    const denied = await app.fetch(
+      new Request("https://api.test/villages/v_settings_01/settings", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${otherToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          clientActionId: "act_settings_denied",
+          openVote: true,
+        }),
+      }),
+      env,
+    );
+    expect(denied.status).toBe(403);
+
+    const empty = await app.fetch(
+      new Request("https://api.test/villages/v_settings_01/settings", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creatorToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ clientActionId: "act_settings_empty" }),
+      }),
+      env,
+    );
+    expect(empty.status).toBe(400);
+  });
 
   it("rejects unauthenticated or invalid-token requests on all /personas routes with 401 and no WWW-Authenticate", async () => {
     const { env } = createTestEnv();

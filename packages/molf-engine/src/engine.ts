@@ -91,6 +91,7 @@ function getActionCacheKey(command: VillageCommand): string | null {
     case "join_village":
     case "leave_village":
     case "start_game":
+    case "update_village_settings":
     case "post_speech":
     case "cast_vote":
     case "submit_night_action":
@@ -152,6 +153,15 @@ function computeCommandFingerprint(command: VillageCommand): string {
       return JSON.stringify({
         kind: command.kind,
         reason: command.reason,
+      });
+    case "update_village_settings":
+      return JSON.stringify({
+        kind: command.kind,
+        dayDurationMs: command.dayDurationMs ?? null,
+        voteDurationMs: command.voteDurationMs ?? null,
+        nightDurationMs: command.nightDurationMs ?? null,
+        openVote: command.openVote ?? null,
+        roleComposition: command.roleComposition ?? null,
       });
     default: {
       const _exhaustive: never = command;
@@ -444,6 +454,114 @@ function handleLeaveVillage(
     ok: true,
     state: nextState,
     emittedEvents: [leftEvent],
+    deduplicated: false,
+  };
+}
+
+function handleUpdateVillageSettings(
+  state: VillageState,
+  command: Extract<
+    VillageCommand,
+    { readonly kind: "update_village_settings" }
+  >,
+  nowMs: number,
+): EngineResult {
+  if (state.status !== "recruiting") {
+    if (state.status === "playing") {
+      return errorResult({
+        code: "ALREADY_STARTED",
+        message:
+          "Village settings cannot be changed after the game has started",
+        retryable: false,
+      });
+    }
+    return errorResult({
+      code: "VILLAGE_ENDED",
+      message: "Village has already ended",
+      retryable: false,
+    });
+  }
+
+  if (command.actor.userId !== state.creatorUserId) {
+    return errorResult({
+      code: "FORBIDDEN_ROLE",
+      message: "Only the village creator can change village settings",
+      retryable: false,
+    });
+  }
+
+  const dayDurationMs = command.dayDurationMs ?? state.config.dayDurationMs;
+  const voteDurationMs = command.voteDurationMs ?? state.config.voteDurationMs;
+  const nightDurationMs =
+    command.nightDurationMs ?? state.config.nightDurationMs;
+  if (
+    !isPositiveSafeInt(dayDurationMs) ||
+    !isPositiveSafeInt(voteDurationMs) ||
+    !isPositiveSafeInt(nightDurationMs)
+  ) {
+    return errorResult({
+      code: "VALIDATION_ERROR",
+      message: "Village durations must be positive integers",
+      retryable: false,
+    });
+  }
+
+  const openVote = command.openVote ?? state.config.openVote;
+  const roleComposition =
+    command.roleComposition !== undefined
+      ? { ...command.roleComposition }
+      : state.config.roleComposition;
+
+  if (command.roleComposition !== undefined) {
+    const compositionError = validateRoleComposition(roleComposition);
+    if (compositionError !== null) {
+      return errorResult(compositionError);
+    }
+    const totalSeats = getTotalSeats(roleComposition);
+    if (totalSeats < state.players.length) {
+      return errorResult({
+        code: "VALIDATION_ERROR",
+        message: `Role composition total (${totalSeats}) cannot be less than current participants (${state.players.length})`,
+        retryable: false,
+      });
+    }
+  }
+
+  const updatedEvent = buildEventEnvelope({
+    seq: state.nextSeq,
+    villageId: state.villageId,
+    occurredAt: new Date(nowMs).toISOString(),
+    phase: "recruiting",
+    dayNumber: 0,
+    visibility: { kind: "public" },
+    payload: {
+      kind: "village_settings_updated",
+      dayDurationMs,
+      voteDurationMs,
+      nightDurationMs,
+      openVote,
+      roleComposition,
+    },
+  });
+
+  const nextState: VillageState = {
+    ...state,
+    config: {
+      ...state.config,
+      dayDurationMs,
+      voteDurationMs,
+      nightDurationMs,
+      openVote,
+      roleComposition,
+    },
+    nextSeq: state.nextSeq + 1,
+    events: [...state.events, updatedEvent],
+  };
+
+  return {
+    ok: true,
+    state: nextState,
+    emittedEvents: [updatedEvent],
     deduplicated: false,
   };
 }
@@ -1208,6 +1326,8 @@ function executeCommand(
       return handleLeaveVillage(state, command, nowMs);
     case "start_game":
       return handleStartGame(state, command, nowMs);
+    case "update_village_settings":
+      return handleUpdateVillageSettings(state, command, nowMs);
     case "post_speech":
       return handlePostSpeech(state, command, nowMs);
     case "cast_vote":

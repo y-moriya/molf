@@ -344,6 +344,7 @@ export function projectStateForViewer(
 
   return {
     villageId: state.villageId,
+    creatorUserId: state.creatorUserId,
     status: state.status,
     phase: state.phase,
     dayNumber: state.dayNumber,

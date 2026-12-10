@@ -68,6 +68,7 @@ import {
   parseSpeechBody,
   parseStartBody,
   parseStoredPersonaDocument,
+  parseUpdateVillageSettingsBody,
   parseVillageStatusListQuery,
   parseVoteBody,
   reconstructStateFromArchive,
@@ -2282,10 +2283,27 @@ async function executeVillageCommand(
     };
   }
 
+  const configObj = isPlainObject(parsed.trustedSystemState.config)
+    ? parsed.trustedSystemState.config
+    : null;
+  const compositionObj =
+    configObj !== null && isPlainObject(configObj.roleComposition)
+      ? configObj.roleComposition
+      : null;
+  let maxPlayers: number | null = null;
+  if (compositionObj !== null) {
+    const counts = Object.values(compositionObj);
+    if (
+      counts.length > 0 &&
+      counts.every((value) => typeof value === "number")
+    ) {
+      maxPlayers = counts.reduce((sum, count) => sum + (count as number), 0);
+    }
+  }
   await c.env.DB.prepare(
-    "UPDATE villages_index SET status = ?, player_count = ? WHERE id = ?",
+    "UPDATE villages_index SET status = ?, player_count = ?, max_players = COALESCE(?, max_players) WHERE id = ?",
   )
-    .bind(parsed.status, parsed.playerCount, villageId)
+    .bind(parsed.status, parsed.playerCount, maxPlayers, villageId)
     .run();
 
   return { ok: true, data: parsed };
@@ -2483,6 +2501,46 @@ app.post("/villages/:villageId/start", async (c) => {
     appliedEventSeq:
       startedEvent !== null && typeof startedEvent.seq === "number"
         ? startedEvent.seq
+        : null,
+    trustedSystemState: res.data.trustedSystemState,
+    events: res.data.emittedEvents,
+  });
+});
+
+app.post("/villages/:villageId/settings", async (c) => {
+  const prep = await prepareAuthenticatedCommand(c);
+  if (!prep.ok) {
+    return prep.response;
+  }
+  const parsed = parseUpdateVillageSettingsBody(prep.body);
+  if (!parsed.ok) {
+    return errorJson(c, parsed.error);
+  }
+
+  const res = await executeVillageCommand(c, prep.villageId, prep.viewer, {
+    kind: "update_village_settings",
+    clientActionId: parsed.value.clientActionId,
+    actor: prep.principal,
+    dayDurationMs: parsed.value.dayDurationMs,
+    voteDurationMs: parsed.value.voteDurationMs,
+    nightDurationMs: parsed.value.nightDurationMs,
+    openVote: parsed.value.openVote,
+    roleComposition: parsed.value.roleComposition,
+  });
+  if (!res.ok) {
+    return res.response;
+  }
+
+  const updatedEvent = findEmittedEventByKind(
+    res.data.emittedEvents,
+    "village_settings_updated",
+  );
+  return c.json({
+    villageId: prep.villageId,
+    status: res.data.status,
+    appliedEventSeq:
+      updatedEvent !== null && typeof updatedEvent.seq === "number"
+        ? updatedEvent.seq
         : null,
     trustedSystemState: res.data.trustedSystemState,
     events: res.data.emittedEvents,

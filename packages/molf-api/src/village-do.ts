@@ -377,6 +377,79 @@ function parseVillageCommand(raw: unknown): VillageCommand | null {
         targetPlayerId,
       };
     }
+    case "update_village_settings": {
+      if (typeof raw.clientActionId !== "string") {
+        return null;
+      }
+      const clientActionId = parseClientActionId(raw.clientActionId);
+      const actor = parsePrincipal(raw.actor);
+      if (clientActionId === null || actor === null) {
+        return null;
+      }
+      const parseOptionalDuration = (
+        value: unknown,
+      ): number | undefined | null => {
+        if (value === undefined) {
+          return undefined;
+        }
+        if (
+          typeof value !== "number" ||
+          !Number.isSafeInteger(value) ||
+          value <= 0
+        ) {
+          return null;
+        }
+        return value;
+      };
+      const dayDurationMs = parseOptionalDuration(raw.dayDurationMs);
+      const voteDurationMs = parseOptionalDuration(raw.voteDurationMs);
+      const nightDurationMs = parseOptionalDuration(raw.nightDurationMs);
+      if (
+        dayDurationMs === null ||
+        voteDurationMs === null ||
+        nightDurationMs === null
+      ) {
+        return null;
+      }
+      if (raw.openVote !== undefined && typeof raw.openVote !== "boolean") {
+        return null;
+      }
+      let roleComposition: Record<RoleId, number> | undefined;
+      if (raw.roleComposition !== undefined) {
+        if (!isPlainObject(raw.roleComposition)) {
+          return null;
+        }
+        roleComposition = {
+          villager: 0,
+          werewolf: 0,
+          madman: 0,
+          seer: 0,
+          medium: 0,
+          bodyguard: 0,
+        };
+        for (const role of ROLE_IDS) {
+          const count = raw.roleComposition[role];
+          if (
+            typeof count !== "number" ||
+            !Number.isSafeInteger(count) ||
+            count < 0
+          ) {
+            return null;
+          }
+          roleComposition[role] = count;
+        }
+      }
+      return {
+        kind: "update_village_settings",
+        clientActionId,
+        actor,
+        dayDurationMs,
+        voteDurationMs,
+        nightDurationMs,
+        openVote: typeof raw.openVote === "boolean" ? raw.openVote : undefined,
+        roleComposition,
+      };
+    }
     default:
       return null;
   }
@@ -589,10 +662,14 @@ export class VillageDO extends DurableObject<Env> {
     state: VillageState,
   ): Promise<void> {
     try {
+      const maxPlayers = Object.values(state.config.roleComposition).reduce(
+        (sum, count) => sum + count,
+        0,
+      );
       await this.env.DB.prepare(
-        "UPDATE villages_index SET status = ?, player_count = ? WHERE id = ?",
+        "UPDATE villages_index SET status = ?, player_count = ?, max_players = ? WHERE id = ?",
       )
-        .bind(state.status, state.players.length, state.villageId)
+        .bind(state.status, state.players.length, maxPlayers, state.villageId)
         .run();
     } catch {
       return;
