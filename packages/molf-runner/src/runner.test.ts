@@ -270,6 +270,25 @@ class MockMolfApiBackend {
           events: projectEventsForViewer(out.emitted, viewer, out.state),
         };
       },
+      updateVillageSettings: async (villageId, input) => {
+        const out = exec(villageId, {
+          kind: "update_village_settings",
+          clientActionId: input.clientActionId,
+          actor: principal,
+          dayDurationMs: input.dayDurationMs,
+          voteDurationMs: input.voteDurationMs,
+          nightDurationMs: input.nightDurationMs,
+          openVote: input.openVote,
+          roleComposition: input.roleComposition,
+        });
+        return {
+          villageId,
+          status: out.state.status,
+          appliedEventSeq: out.emitted[0]?.seq ?? null,
+          trustedSystemState: projectStateForViewer(out.state, viewer),
+          events: projectEventsForViewer(out.emitted, viewer, out.state),
+        };
+      },
       postSpeech: async (villageId, input) => {
         const out = exec(villageId, {
           kind: "post_speech",

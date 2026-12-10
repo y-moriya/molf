@@ -126,6 +126,23 @@ export interface StartVillageResult {
   readonly events: readonly VisibleEvent[];
 }
 
+export interface UpdateVillageSettingsInput {
+  readonly dayDurationMs?: number | undefined;
+  readonly voteDurationMs?: number | undefined;
+  readonly nightDurationMs?: number | undefined;
+  readonly openVote?: boolean | undefined;
+  readonly roleComposition?: Readonly<Record<RoleId, number>> | undefined;
+  readonly clientActionId: ClientActionId;
+}
+
+export interface UpdateVillageSettingsResult {
+  readonly villageId: VillageId;
+  readonly status: VillageStatus;
+  readonly appliedEventSeq: EventSeq | number | null;
+  readonly trustedSystemState: TrustedSystemState;
+  readonly events: readonly VisibleEvent[];
+}
+
 export interface PostSpeechInput {
   readonly channel: SpeechChannel;
   readonly content: string;
@@ -266,6 +283,10 @@ export interface MolfApiClient {
     villageId: VillageId,
     input: StartVillageInput,
   ): Promise<StartVillageResult>;
+  updateVillageSettings(
+    villageId: VillageId,
+    input: UpdateVillageSettingsInput,
+  ): Promise<UpdateVillageSettingsResult>;
   postSpeech(
     villageId: VillageId,
     input: PostSpeechInput,
@@ -907,6 +928,14 @@ export function createHttpMolfApiClient(
       return requestJson<StartVillageResult>(
         "POST",
         `/villages/${encodeURIComponent(villageId)}/start`,
+        input,
+      );
+    },
+
+    async updateVillageSettings(villageId, input) {
+      return requestJson<UpdateVillageSettingsResult>(
+        "POST",
+        `/villages/${encodeURIComponent(villageId)}/settings`,
         input,
       );
     },

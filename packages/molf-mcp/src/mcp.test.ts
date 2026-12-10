@@ -452,6 +452,39 @@ class InMemoryMolfBackend {
         };
       },
 
+      updateVillageSettings: async (villageId, input) => {
+        const prevLen = this.villages.get(villageId)?.events.length ?? 0;
+        const state = this.runCommand(villageId, userId, {
+          kind: "update_village_settings",
+          clientActionId: input.clientActionId,
+          actor: principal,
+          ...(input.dayDurationMs !== undefined
+            ? { dayDurationMs: input.dayDurationMs }
+            : {}),
+          ...(input.voteDurationMs !== undefined
+            ? { voteDurationMs: input.voteDurationMs }
+            : {}),
+          ...(input.nightDurationMs !== undefined
+            ? { nightDurationMs: input.nightDurationMs }
+            : {}),
+          ...(input.openVote !== undefined ? { openVote: input.openVote } : {}),
+          ...(input.roleComposition !== undefined
+            ? { roleComposition: input.roleComposition }
+            : {}),
+        });
+        const emitted = state.events.slice(prevLen);
+        const updatedEvent = emitted.find(
+          (e) => e.payload.kind === "village_settings_updated",
+        );
+        return {
+          villageId,
+          status: state.status,
+          appliedEventSeq: updatedEvent?.seq ?? null,
+          trustedSystemState: projectStateForViewer(state, viewer),
+          events: projectEventsForViewer(emitted, viewer, state),
+        };
+      },
+
       postSpeech: async (villageId, input) => {
         const state = this.runCommand(villageId, userId, {
           kind: "post_speech",
@@ -947,6 +980,9 @@ describe("waitForVillageEvents two-stage wakeup & progress", () => {
       startVillage: async () => {
         throw new Error("unused");
       },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
       postSpeech: async () => {
         throw new Error("unused");
       },
@@ -1114,7 +1150,7 @@ describe("createMolfMcpFetchHandler & full MCP protocol integration", () => {
 
     try {
       const tools = await client.listTools();
-      expect(tools.tools.length).toBe(20);
+      expect(tools.tools.length).toBe(21);
       for (const tool of tools.tools) {
         expect(tool.description?.length).toBeGreaterThan(10);
       }
@@ -1478,6 +1514,85 @@ describe("createMolfMcpFetchHandler & full MCP protocol integration", () => {
     } finally {
       await client.close();
     }
+  });
+
+  it("update_village_settings lets the creator edit recruiting village settings via MCP", async () => {
+    const backend = new InMemoryMolfBackend();
+    const aliceToken = "molf_tok_settings_alice";
+    const bobToken = "molf_tok_settings_bob";
+    backend.registerToken(aliceToken, "u_settings_alice");
+    backend.registerToken(bobToken, "u_settings_bob");
+    const villageId = backend.seedVillage({
+      creatorUserId: "u_settings_alice",
+      name: "MCP設定変更テスト村",
+      roleComposition: {
+        villager: 4,
+        werewolf: 2,
+        madman: 0,
+        seer: 1,
+        medium: 1,
+        bodyguard: 0,
+      },
+    });
+    const handler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://127.0.0.1:8787",
+      apiClientFactory: (token) => backend.createClientForToken(token),
+    });
+    const client = new Client(
+      { name: "mcp-settings-test", version: "1.0.0" },
+      { capabilities: {} },
+    );
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        requestInit: {
+          headers: { Authorization: `Bearer ${aliceToken}` },
+        },
+        fetch: (url, init) => handler(new Request(url, init)),
+      },
+    );
+    await client.connect(transport);
+    try {
+      const updated = await client.callTool({
+        name: "update_village_settings",
+        arguments: {
+          villageId,
+          dayDurationMs: 240000,
+          openVote: false,
+          roleComposition: {
+            villager: 5,
+            werewolf: 2,
+            madman: 0,
+            seer: 1,
+            medium: 1,
+            bodyguard: 0,
+          },
+        },
+      });
+      expect(updated.isError).not.toBe(true);
+      const sc = updated.structuredContent as {
+        trustedSystemState: TrustedSystemState;
+      };
+      expect(sc.trustedSystemState.config.dayDurationMs).toBe(240000);
+      expect(sc.trustedSystemState.config.openVote).toBe(false);
+      expect(sc.trustedSystemState.config.roleComposition.villager).toBe(5);
+
+      const noFields = await client.callTool({
+        name: "update_village_settings",
+        arguments: { villageId },
+      });
+      expect(noFields.isError).toBe(true);
+    } finally {
+      await client.close();
+    }
+
+    const bobClient = backend.createClientForToken(bobToken);
+    await expect(
+      bobClient.updateVillageSettings(villageId, {
+        openVote: true,
+        clientActionId: mustActionId("settings_bob"),
+      }),
+    ).rejects.toThrowError(/FORBIDDEN_ROLE/);
   });
 
   it("sets avatar URL via set_avatar_url and join_village avatarUrl", async () => {
@@ -1983,6 +2098,9 @@ describe("Wave 2 optimizations: wakeOn, turn_context, claimedResults, text_only,
         throw new Error("unused");
       },
       startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
         throw new Error("unused");
       },
       postSpeech: async () => {

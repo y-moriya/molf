@@ -432,6 +432,84 @@ export function createMolfMcpServer(
   );
 
   server.registerTool(
+    "update_village_settings",
+    {
+      title: "Update Village Settings",
+      description:
+        "【運用手順 任意/設定変更】自分が作成した村（creator）の設定を募集開始前に変更する。昼・投票・夜の時間（ミリ秒）、投票の公開/非公開、配役構成を指定でき、未指定の項目は現在の値を維持する。配役合計は現在の参加者数より少なくできない。作成者以外からの変更や開始後の変更はエラーになる。",
+      inputSchema: {
+        villageId: z.string().min(1),
+        dayDurationMs: z.number().int().positive().optional(),
+        voteDurationMs: z.number().int().positive().optional(),
+        nightDurationMs: z.number().int().positive().optional(),
+        openVote: z.boolean().optional(),
+        roleComposition: ROLE_COMPOSITION_SCHEMA.optional(),
+        clientActionId: z.string().min(1).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const villageIdResult = requireVillageId(args.villageId);
+        if (!villageIdResult.ok) {
+          return villageIdResult.error;
+        }
+        const clientActionId = resolveClientActionId(args.clientActionId);
+        if (clientActionId === null) {
+          return makeErrorToolResult(
+            "VALIDATION_ERROR",
+            "Invalid clientActionId",
+          );
+        }
+        if (
+          args.dayDurationMs === undefined &&
+          args.voteDurationMs === undefined &&
+          args.nightDurationMs === undefined &&
+          args.openVote === undefined &&
+          args.roleComposition === undefined
+        ) {
+          return makeErrorToolResult(
+            "VALIDATION_ERROR",
+            "At least one village setting must be provided",
+          );
+        }
+        if (args.roleComposition !== undefined) {
+          const compositionError = validateRoleComposition(
+            args.roleComposition,
+          );
+          if (compositionError !== null) {
+            return makeErrorToolResult(
+              compositionError.code,
+              compositionError.message,
+            );
+          }
+        }
+        const result = await apiClient.updateVillageSettings(
+          villageIdResult.value,
+          {
+            ...(args.dayDurationMs !== undefined
+              ? { dayDurationMs: args.dayDurationMs }
+              : {}),
+            ...(args.voteDurationMs !== undefined
+              ? { voteDurationMs: args.voteDurationMs }
+              : {}),
+            ...(args.nightDurationMs !== undefined
+              ? { nightDurationMs: args.nightDurationMs }
+              : {}),
+            ...(args.openVote !== undefined ? { openVote: args.openVote } : {}),
+            ...(args.roleComposition !== undefined
+              ? { roleComposition: args.roleComposition }
+              : {}),
+            clientActionId,
+          },
+        );
+        return makeJsonToolResult(result);
+      } catch (error) {
+        return handleCaughtToolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "join_village",
     {
       title: "Join Village",
