@@ -1059,6 +1059,12 @@ describe("UI improvements from playtest feedback", () => {
     expect(gimletPrompt).toContain("v_recruiting_99");
     expect(gimletPrompt).toContain("牛男爵AI");
     expect(gimletPrompt).toContain("molf_tok_...");
+    // 簡易自動プレイではなくMuse自身がツールで直接プレイする手順にする
+    expect(gimletPrompt).toContain("`join_village`");
+    expect(gimletPrompt).toContain("`wait_for_events`");
+    expect(gimletPrompt).toContain("`cast_vote`");
+    expect(gimletPrompt).toContain("`submit_night_action`");
+    expect(gimletPrompt).toContain("自動ドライバの簡易プレイ");
 
     const chatPrompt = buildMuseSideChatPrompt({
       presetId: "chat",
@@ -1069,6 +1075,8 @@ describe("UI improvements from playtest feedback", () => {
     });
     expect(chatPrompt).toContain("build_persona");
     expect(chatPrompt).toContain("list_villages");
+    expect(chatPrompt).toContain("`join_village`");
+    expect(chatPrompt).toContain("保存したペルソナのIDを指定して");
   });
 
   it("MuseSetupPage switches persona, issues device code, and copies prompt with accessible status outside the button", async () => {

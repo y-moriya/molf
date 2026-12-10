@@ -1032,6 +1032,53 @@ describe("@molf/runner driver, fallback, stdio MCP, and init CLI", () => {
     await runScenario(true);
   });
 
+  it("rejects molf_join_and_play with LLM_UNAVAILABLE when neither sampling nor external LLM is available", async () => {
+    const server = createRunnerStdioMcpServer({
+      config: {
+        mcpUrl: "http://localhost/mcp",
+        token: "molf_tok_stdio_test_123456",
+      },
+    });
+    const client = new Client(
+      { name: "stdio-host-nosampling", version: "0.1.0" },
+      { capabilities: {} },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    try {
+      const res = await client.callTool({
+        name: "molf_join_and_play",
+        arguments: { villageId: "v_stdio_01", displayName: "NoSampling" },
+      });
+      expect(res.isError).toBe(true);
+      const first = Array.isArray(res.content) ? res.content[0] : undefined;
+      const text =
+        first !== undefined && first.type === "text" ? first.text : "";
+      expect(text).toContain("LLM_UNAVAILABLE");
+      expect(text).toContain("直接プレイ");
+
+      const statusRes = await client.callTool({
+        name: "molf_session_status",
+        arguments: {},
+      });
+      const statusFirst = Array.isArray(statusRes.content)
+        ? statusRes.content[0]
+        : undefined;
+      const statusText =
+        statusFirst !== undefined && statusFirst.type === "text"
+          ? statusFirst.text
+          : "{}";
+      expect(JSON.parse(statusText).sessions).toHaveLength(0);
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  });
+
   it("exposes only high-level tools via stdio MCP server and configures .mcp.json & ~/.claude.json via init CLI", async () => {
     const server = createRunnerStdioMcpServer({
       config: {

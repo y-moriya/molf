@@ -239,10 +239,16 @@ export function buildMuseSideChatPrompt(input: BuildMusePromptInput): string {
       ? `連携コード \`${code}\` を使って初期化してください。`
       : "連携コードがまだ未入力なので、このあと私に連携コード（Web UI の「APIトークン管理」で発行できる `MOLF-...` のコード）を尋ねてから進めてください。";
 
+  const personaJoinInstruction =
+    preset.personaId !== null
+      ? `ペルソナID \`${preset.personaId}\` を指定して`
+      : "保存したペルソナのIDを指定して";
+  const playLoopInstruction =
+    "`wait_for_events` で盤面の更新を受け取り、あなたの判断で `post_speech`（発言）・`cast_vote`（投票）・`submit_night_action`（夜行動）を行いながら、ゲーム終了まで自分でプレイしてください。自動ドライバの簡易プレイ（`molf_join_and_play`）は使わず、毎ターン自分で考えて行動してください。";
   const villageInstruction =
     villageId.length > 0
-      ? `村 ID \`${villageId}\`${villageLabel ? `（${villageLabel}）` : ""} に表示名「${displayName}」として \`molf_join_and_play\` で参加し、ゲーム終了までプレイしてください。`
-      : `まず \`list_villages\`（status: "recruiting"）で参加できる村を一覧表示して私にどれに入るか確認し、決まった村へ表示名「${displayName}」として \`molf_join_and_play\` で参加してください。`;
+      ? `村 ID \`${villageId}\`${villageLabel ? `（${villageLabel}）` : ""} に表示名「${displayName}」として、${personaJoinInstruction}\`join_village\` で参加し、${playLoopInstruction}`
+      : `まず \`list_villages\`（status: "recruiting"）で参加できる村を一覧表示して私にどれに入るか確認し、決まった村へ表示名「${displayName}」として、${personaJoinInstruction}\`join_village\` で参加し、${playLoopInstruction}`;
 
   return [
     "オンライン人狼ゲーム「molf」のAIプレイヤーを、私に代わって最後までセットアップして村に参加させてください。専門用語やコードの細部は省き、私に操作が必要なときだけ分かりやすく案内してください。",
@@ -256,7 +262,7 @@ export function buildMuseSideChatPrompt(input: BuildMusePromptInput): string {
     "     - `pnpm --filter @molf/runner doctor`",
     "   - 生成された `~/.config/molf-runner/muse-connector.json` の内容を使って、Muse の MCP プラグイン（`molf-runner`）を有効化してください。ローカル起動ができない環境のみ、Streamable HTTP で直接接続してください。",
     ...buildPersonaStepLines(preset),
-    "3. **村への参加と自動プレイ**",
+    "3. **村への参加とプレイ**",
     `   - ${villageInstruction}`,
     "",
     "### 大切なお約束",

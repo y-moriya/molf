@@ -9,7 +9,6 @@ import {
 } from "./config";
 import { type DriverSessionStatus, MolfGameDriver } from "./driver";
 import {
-  DeterministicRuleLlmAdapter,
   ExternalHttpLlmAdapter,
   McpSamplingLlmAdapter,
   type RunnerLlmAdapter,
@@ -32,7 +31,7 @@ export interface CreateRunnerStdioMcpServerOptions {
 export function selectDefaultLlmAdapter(
   server: McpServer,
   config: RunnerConfig,
-): RunnerLlmAdapter {
+): RunnerLlmAdapter | null {
   const clientCaps = server.server.getClientCapabilities();
   if (clientCaps?.sampling !== undefined) {
     return new McpSamplingLlmAdapter(server);
@@ -44,7 +43,9 @@ export function selectDefaultLlmAdapter(
       model: config.llmModel,
     });
   }
-  return new DeterministicRuleLlmAdapter();
+  // 簡易自動プレイ（決定論フォールバック）は廃止した。LLMが使えない場合は
+  // 無理に開始せず、呼び出し元に直接プレイへの切り替えを促すエラーにする。
+  return null;
 }
 
 export function createRunnerStdioMcpServer(
@@ -70,7 +71,7 @@ export function createRunnerStdioMcpServer(
     {
       title: "Join and Play Werewolf Match",
       description:
-        "指定した村へ参加し、終局まで決定論ドライバで自律プレイを開始する。待機ループや締切監視はドライバが担当するため、ホスト側で wait_for_events を直接ループしないこと。",
+        "指定した村へ参加し、終局までドライバで自律プレイを開始する（sampling対応クライアントまたは外部LLM設定が必要。使えない場合は簡易自動プレイをせずエラーになるため、その場合はホスト自身が molf MCP の join_village / wait_for_events / post_speech / cast_vote / submit_night_action で直接プレイすること）。",
       inputSchema: {
         villageId: z.string().min(1),
         displayName: z.string().min(1).max(64).default("Muse-Player"),
@@ -132,6 +133,21 @@ export function createRunnerStdioMcpServer(
         options.llmAdapterFactory !== undefined
           ? options.llmAdapterFactory(server, runtimeConfig)
           : selectDefaultLlmAdapter(server, runtimeConfig);
+      if (adapter === null) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                error: "LLM_UNAVAILABLE",
+                message:
+                  "簡易自動モードは廃止されました。このクライアントでは sampling が使えず、外部LLMエンドポイントも設定されていません。Muse自身が molf MCP の join_village / wait_for_events / post_speech / cast_vote / submit_night_action を使って直接プレイしてください。",
+              }),
+            },
+          ],
+        };
+      }
 
       const driver = new MolfGameDriver({
         mcpUrl: runtimeConfig.mcpUrl,
