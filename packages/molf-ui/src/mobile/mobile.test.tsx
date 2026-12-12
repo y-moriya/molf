@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -963,5 +964,123 @@ describe("MobileVillage (status modes)", () => {
       screen.getByRole("button", { name: /投票をセットする/ }),
     ).toBeDisabled();
     expect(screen.getByText("投票は利用できません。")).toBeInTheDocument();
+  });
+
+  it("hides persona tags during recruiting and playing on mobile", async () => {
+    for (const status of ["recruiting", "playing"] as const) {
+      const base = makeState();
+      const state: TrustedSystemState = {
+        ...base,
+        status,
+        phase: status === "recruiting" ? "recruiting" : "day",
+        players: base.players.map((p, i) =>
+          i === 0
+            ? { ...p, participantKind: "ai_agent" as const, personaId: null }
+            : p,
+        ),
+      };
+      stubFetch({ state });
+      render(<MobileVillage villageId={V_ID} user={null} />);
+      expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("参加者一覧を開く"));
+      expect(screen.getByText(/参加者一覧/)).toBeInTheDocument();
+      expect(screen.queryByText(/人格:/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Vanilla（標準）/)).not.toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("excludes wolf mates from night attack targets on mobile", async () => {
+    const base = makeState();
+    const wolfMateId = "p_02" as PlayerId;
+    const state: TrustedSystemState = {
+      ...base,
+      phase: "night",
+      dayNumber: 2,
+      you: {
+        playerId: REN,
+        alive: true,
+        role: "werewolf",
+        wolfMateIds: [wolfMateId],
+      },
+      players: base.players.map((p) =>
+        p.playerId === REN || p.playerId === wolfMateId
+          ? { ...p, role: "werewolf" }
+          : p,
+      ),
+    };
+    stubFetch({ state });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("2日目・夜｜霧の村")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("投票・能力"));
+    fireEvent.click(screen.getByRole("button", { name: "襲撃先を指定先" }));
+    expect(
+      screen.queryByRole("option", { name: "ボブ" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "アリス" })).toBeInTheDocument();
+  });
+
+  it("submits join only once when clicking the join button on mobile", async () => {
+    const api = stubFetch({ state: makeRecruitingState() });
+    render(
+      <MobileVillage
+        villageId={V_ID}
+        user={makeAuthUser("モバイルユーザー")}
+      />,
+    );
+    expect(
+      await screen.findByText("募集中（開始待ち）｜霧の村"),
+    ).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "参加する" });
+    fireEvent.click(button);
+    await waitFor(() => expect(api.postedJoins).toHaveLength(1));
+    expect(api.postedJoins).toEqual(["モバイルユーザー"]);
+  });
+
+  it("hides speech composer for spectators and omits wolf chip for villagers on mobile", async () => {
+    const spectatorBase = makeState();
+    stubFetch({
+      state: {
+        ...spectatorBase,
+        you: { playerId: null, alive: null, role: null, wolfMateIds: [] },
+      },
+    });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+    expect(screen.queryByLabelText("発言を入力…")).not.toBeInTheDocument();
+    cleanup();
+
+    stubFetch({ state: makeState() });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByLabelText("発言を入力…")).toBeInTheDocument();
+    const composerGroup = screen.getByRole("group", { name: "発言種別" });
+    expect(
+      within(composerGroup).getByRole("button", { name: "通常発言" }),
+    ).toBeInTheDocument();
+    expect(
+      within(composerGroup).getByRole("button", { name: "独り言" }),
+    ).toBeInTheDocument();
+    expect(
+      within(composerGroup).queryByRole("button", { name: "囁き" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("filters log entries by dayNumber via the day-jump search input on mobile", async () => {
+    stubFetch();
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("ログを検索"));
+    fireEvent.change(screen.getByLabelText("日付でジャンプ"), {
+      target: { value: "1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "ログを開く" }));
+
+    expect(await screen.findByText("1日目のログ（1件）")).toBeInTheDocument();
+    expect(screen.getByText(/村が作成されました/)).toBeInTheDocument();
+    expect(screen.queryByText("アリス（12:04）")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("日付フィルターを解除"));
+    expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
   });
 });

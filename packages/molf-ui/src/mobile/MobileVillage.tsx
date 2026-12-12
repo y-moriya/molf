@@ -19,10 +19,11 @@ import {
   type UpdateVillageSettingsPayload,
   updateVillageSettings,
 } from "../api";
-import { Avatar } from "../components/Avatar";
 import { RunnerNotice } from "../components/RunnerNotice";
 import {
   deriveActionGuide,
+  formatEventClock,
+  formatEventTime,
   formatPersonaName,
   formatPhaseBannerTitle,
   formatRemainingTime,
@@ -37,30 +38,41 @@ import {
   type AuthUser,
   type ParticipantKind,
   type PlayerId,
-  type RoleId,
   type SpeechChannel,
   type VillageId,
   type VillageIndexItem,
 } from "../types";
+import {
+  resolvePlayerVisuals,
+  selectNightActionTargets,
+  selectVoteTargets,
+} from "../village-helpers";
+import {
+  AppBar,
+  ChipGroup,
+  Icon,
+  ListRow,
+  loadJson,
+  type MobileScreen,
+  MobileVillageSettingsEditor,
+  NavBar,
+  playerLeading,
+  saveJson,
+} from "./MobilePrimitives";
 import "./mobile.css";
 
-export type MobileScreen =
-  | "log"
-  | "participants"
-  | "vote"
-  | "memo"
-  | "menu"
-  | "lobby";
+export type { MobileScreen } from "./MobilePrimitives";
+
 type Transition = "slide-in" | "slide-back" | "fade" | "none";
 type LogFilter = "all" | "alive" | "monologue" | "system";
 type ParticipantFilter = "all" | "alive" | "dead" | "co";
-type SpeechKind = "public" | "monologue" | "wolf";
 type DialogKind = "rules" | "search" | "roles" | "history" | null;
 type MobileUiMode = "recruiting" | "playing" | "ended";
 
 interface MvMessage {
   readonly id: string;
-  readonly kind: SpeechKind | "grave" | "system";
+  readonly dayNumber: number;
+  readonly kind: SpeechChannel | "system";
   readonly speakerId: string | null;
   readonly speakerName: string | null;
   readonly title: string;
@@ -100,307 +112,15 @@ export interface MobileVillageProps {
   readonly onOpenVillage?: ((villageId: VillageId) => void) | undefined;
 }
 
-const SPEECH_KIND_LABEL: Readonly<Record<SpeechKind, string>> = {
+const MOBILE_CHANNEL_LABELS: Readonly<Record<SpeechChannel, string>> = {
   public: "通常発言",
   monologue: "独り言",
   wolf: "囁き",
+  grave: "霊界",
 };
 
-export function loadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === null) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-function saveJson(key: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // storage unavailable: keep in-memory state only
-  }
-}
-function formatClock(date: Date): string {
-  const h = String(date.getHours()).padStart(2, "0");
-  const m = String(date.getMinutes()).padStart(2, "0");
-  return `${h}:${m}`;
-}
-function timeLabelFromIso(iso: string): string {
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? formatClock(d) : "";
-}
 function cleanSpeakerName(stateName: string): string {
   return stateName.replace(/\s*\([^)]*\)\s*$/, "");
-}
-export function Icon({
-  name,
-  filled,
-  small,
-}: {
-  name: string;
-  filled?: boolean;
-  small?: boolean;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`msr${filled ? " msr--filled" : ""}${small ? " msr--sm" : ""}`}
-    >
-      {name}
-    </span>
-  );
-}
-
-export function ChipGroup<T extends string>(props: {
-  readonly label: string;
-  readonly options: readonly { readonly value: T; readonly label: string }[];
-  readonly value: T;
-  readonly onChange: (value: T) => void;
-}) {
-  return (
-    <fieldset className="mv-chipgroup">
-      <legend className="mv-vh">{props.label}</legend>
-      {props.options.map((opt, i) => {
-        const selected = opt.value === props.value;
-        const pos =
-          props.options.length === 1
-            ? ""
-            : i === 0
-              ? " mv-chip--first"
-              : i === props.options.length - 1
-                ? " mv-chip--last"
-                : " mv-chip--middle";
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            aria-pressed={selected}
-            className={`mv-chip${pos}${selected ? " mv-chip--selected" : ""}`}
-            onClick={() => props.onChange(opt.value)}
-          >
-            {selected && <Icon name="check" small />}
-            {opt.label}
-          </button>
-        );
-      })}
-    </fieldset>
-  );
-}
-
-export function playerLeading(props: {
-  readonly displayName: string;
-  readonly avatarUrl: string | null;
-  readonly participantKind: ParticipantKind | null;
-}) {
-  const { displayName, avatarUrl, participantKind } = props;
-  if (
-    avatarUrl !== null ||
-    participantKind === "ai_agent" ||
-    participantKind === "bot"
-  ) {
-    return (
-      <span className="mv-row__icon mv-row__icon--avatar">
-        <Avatar
-          displayName={displayName}
-          avatarUrl={avatarUrl}
-          participantKind={participantKind}
-          size="md"
-        />
-      </span>
-    );
-  }
-  return undefined;
-}
-
-export type RowTone = "public" | "monologue" | "wolf" | "grave" | "system";
-
-export function ListRow(props: {
-  readonly icon: string;
-  readonly leading?: React.ReactNode;
-  readonly tone?: RowTone | undefined;
-  readonly iconMuted?: boolean | undefined;
-  readonly iconTertiary?: boolean | undefined;
-  readonly title: string;
-  readonly sub: string;
-  readonly trailing?: "chevron" | "switch" | "none" | undefined;
-  readonly switchOn?: boolean | undefined;
-  readonly switchLabel?: string | undefined;
-  readonly selected?: boolean | undefined;
-  readonly dead?: boolean | undefined;
-  readonly fullText?: boolean | undefined;
-  readonly onClick?: (() => void) | undefined;
-  readonly onSwitchChange?: ((on: boolean) => void) | undefined;
-}) {
-  const trailing =
-    props.trailing === "switch" ? (
-      <button
-        type="button"
-        role="switch"
-        aria-checked={props.switchOn === true}
-        aria-label={props.switchLabel ?? props.title}
-        className={`mv-switch${props.switchOn ? " mv-switch--on" : ""}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          props.onSwitchChange?.(!(props.switchOn === true));
-        }}
-      >
-        <span className="mv-switch__knob" />
-      </button>
-    ) : props.trailing === "chevron" ? (
-      <span className="mv-row__trailing">
-        <Icon name="chevron_right" />
-      </span>
-    ) : null;
-  const body = (
-    <>
-      {props.leading ?? (
-        <span
-          className={`mv-row__icon${props.iconMuted ? " mv-row__icon--muted" : props.iconTertiary ? " mv-row__icon--tertiary" : ""}`}
-        >
-          <Icon name={props.icon} />
-        </span>
-      )}
-      <span className="mv-row__text">
-        <span className="mv-row__title">{props.title}</span>
-        <span
-          className={`mv-row__sub${props.fullText ? " mv-row__sub--full-text" : ""}`}
-        >
-          {props.sub}
-        </span>
-      </span>
-      {trailing}
-    </>
-  );
-  const cls = `mv-row${props.selected ? " mv-row--selected" : ""}${props.dead ? " mv-row--dead" : ""}${props.tone !== undefined ? ` mv-row--tone-${props.tone}` : ""}`;
-  if (props.onClick === undefined && props.trailing !== "switch") {
-    return <div className={cls}>{body}</div>;
-  }
-  if (props.trailing === "switch") {
-    return (
-      /* biome-ignore lint/a11y/noStaticElementInteractions: the nested switch button is the keyboard-operable control; the row click is a pointer enhancement */
-      /* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users operate the nested switch button directly */
-      <div className={cls} onClick={() => props.onClick?.()}>
-        {body}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className={cls}
-      onClick={() => props.onClick?.()}
-      aria-pressed={props.selected === true ? true : undefined}
-    >
-      {body}
-    </button>
-  );
-}
-
-function AppBar(props: {
-  readonly title: string;
-  readonly leftIcon?: string | undefined;
-  readonly leftLabel: string;
-  readonly onLeft: () => void;
-  readonly rightIcon?: string | undefined;
-  readonly rightLabel?: string | undefined;
-  readonly onRight?: (() => void) | undefined;
-  readonly extraRightIcons?:
-    | readonly {
-        readonly icon: string;
-        readonly label: string;
-        readonly onClick: () => void;
-      }[]
-    | undefined;
-  readonly chromeHidden?: boolean | undefined;
-}) {
-  return (
-    <header className="mv-appbar" inert={props.chromeHidden === true}>
-      <button
-        type="button"
-        className="mv-iconbtn"
-        aria-label={props.leftLabel}
-        onClick={props.onLeft}
-      >
-        <Icon name={props.leftIcon ?? "menu"} />
-      </button>
-      <span className="mv-appbar__title">{props.title}</span>
-      {props.extraRightIcons?.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          className="mv-iconbtn"
-          aria-label={item.label}
-          onClick={item.onClick}
-        >
-          <Icon name={item.icon} />
-        </button>
-      ))}
-      {props.rightIcon !== undefined && (
-        <button
-          type="button"
-          className="mv-iconbtn"
-          aria-label={props.rightLabel ?? props.rightIcon}
-          onClick={() => props.onRight?.()}
-        >
-          <Icon name={props.rightIcon} />
-        </button>
-      )}
-    </header>
-  );
-}
-
-const NAV_ITEMS: readonly {
-  screen: MobileScreen;
-  label: string;
-  icon: string;
-}[] = [
-  { screen: "log", label: "ログ", icon: "forum" },
-  { screen: "participants", label: "参加者", icon: "group" },
-  { screen: "vote", label: "投票・能力", icon: "how_to_vote" },
-  { screen: "memo", label: "メモ", icon: "edit_note" },
-];
-function NavBar(props: {
-  current: MobileScreen;
-  onNavigate: (s: MobileScreen) => void;
-  voteDisabled?: boolean | undefined;
-  chromeHidden?: boolean | undefined;
-}) {
-  return (
-    <nav
-      className="mv-navbar"
-      aria-label="村ナビゲーション"
-      inert={props.chromeHidden === true}
-    >
-      {NAV_ITEMS.map((item) => {
-        const selected = props.current === item.screen;
-        const voteDisabled =
-          item.screen === "vote" && props.voteDisabled === true;
-        return (
-          <button
-            key={item.screen}
-            type="button"
-            disabled={voteDisabled || undefined}
-            aria-disabled={voteDisabled ? true : undefined}
-            title={
-              voteDisabled ? "参加募集中のため投票は利用できません" : undefined
-            }
-            className={`mv-navitem${selected ? " mv-navitem--selected" : ""}${voteDisabled ? " mv-navitem--disabled" : ""}`}
-            aria-current={selected ? "page" : undefined}
-            onClick={() => {
-              if (!voteDisabled) props.onNavigate(item.screen);
-            }}
-          >
-            <span className="mv-navitem__indicator">
-              <Icon name={item.icon} filled={selected} />
-            </span>
-            <span className="mv-navitem__label">{item.label}</span>
-          </button>
-        );
-      })}
-    </nav>
-  );
 }
 
 const SETTINGS_KEY = "molf-mobile-settings-v1";
@@ -408,152 +128,6 @@ const DEFAULT_SETTINGS: MvSettings = {
   autoDark: true,
   notifications: false,
 };
-
-const ROLE_EDITOR_ORDER: readonly RoleId[] = [
-  "villager",
-  "werewolf",
-  "seer",
-  "medium",
-  "bodyguard",
-  "madman",
-];
-
-interface MobileVillageSettingsEditorProps {
-  readonly initialConfig: {
-    readonly roleComposition: Readonly<Record<RoleId, number>>;
-    readonly dayDurationMs: number;
-    readonly voteDurationMs: number;
-    readonly nightDurationMs: number;
-    readonly openVote: boolean;
-  };
-  readonly participantCount: number;
-  readonly busy: boolean;
-  readonly onSave: (payload: UpdateVillageSettingsPayload) => void;
-}
-
-function MobileVillageSettingsEditor(props: MobileVillageSettingsEditorProps) {
-  const { initialConfig, participantCount, busy, onSave } = props;
-  const [daySec, setDaySec] = useState(
-    Math.round(initialConfig.dayDurationMs / 1000),
-  );
-  const [voteSec, setVoteSec] = useState(
-    Math.round(initialConfig.voteDurationMs / 1000),
-  );
-  const [nightSec, setNightSec] = useState(
-    Math.round(initialConfig.nightDurationMs / 1000),
-  );
-  const [openVote, setOpenVote] = useState(initialConfig.openVote);
-  const [composition, setComposition] = useState<
-    Readonly<Record<RoleId, number>>
-  >({ ...initialConfig.roleComposition });
-
-  const totalSeats = ROLE_EDITOR_ORDER.reduce(
-    (sum, role) => sum + (composition[role] ?? 0),
-    0,
-  );
-  const warning = (() => {
-    if (!(daySec >= 1) || !(voteSec >= 1) || !(nightSec >= 1)) {
-      return "時間は1秒以上で入力してください。";
-    }
-    if (composition.werewolf < 1) {
-      return "人狼は1人以上必要です。";
-    }
-    if (composition.villager < 1) {
-      return "村人は1人以上必要です。";
-    }
-    if (totalSeats < 2 * composition.werewolf + 2) {
-      return `合計は人狼の2倍+2（${2 * composition.werewolf + 2}名）以上必要です。`;
-    }
-    if (totalSeats < participantCount) {
-      return `現在の参加者（${participantCount}名）より少ない配役には設定できません。`;
-    }
-    return null;
-  })();
-
-  const durationField = (
-    label: string,
-    value: number,
-    onChange: (next: number) => void,
-  ) => (
-    <div className="mv-field mv-field--no-float">
-      <span className="mv-field__icon">
-        <Icon name="schedule" />
-      </span>
-      <input
-        className="mv-field__input"
-        type="number"
-        min={1}
-        value={value}
-        aria-label={label}
-        placeholder={label}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
-    </div>
-  );
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {durationField("昼（議論）の時間（秒）", daySec, setDaySec)}
-      {durationField("投票の時間（秒）", voteSec, setVoteSec)}
-      {durationField("夜の時間（秒）", nightSec, setNightSec)}
-      <label
-        className="mv-card__body"
-        style={{ display: "flex", gap: 8, alignItems: "center" }}
-      >
-        <input
-          type="checkbox"
-          checked={openVote}
-          aria-label="投票を公開する"
-          onChange={(e) => setOpenVote(e.target.checked)}
-        />
-        投票を公開する
-      </label>
-      <div className="mv-card__body">配役構成（合計 {totalSeats}名）</div>
-      {ROLE_EDITOR_ORDER.map((role) => (
-        <div className="mv-field mv-field--no-float" key={role}>
-          <span className="mv-field__icon">
-            <Icon name="person" />
-          </span>
-          <input
-            className="mv-field__input"
-            type="number"
-            min={0}
-            value={composition[role] ?? 0}
-            aria-label={ROLE_LABELS[role]}
-            placeholder={ROLE_LABELS[role]}
-            onChange={(e) =>
-              setComposition((prev) => ({
-                ...prev,
-                [role]: Number(e.target.value),
-              }))
-            }
-          />
-        </div>
-      ))}
-      {warning !== null && (
-        <div className="mv-card__body" role="alert">
-          {warning}
-        </div>
-      )}
-      <button
-        type="button"
-        className="mv-btn"
-        disabled={busy || warning !== null}
-        onClick={() =>
-          onSave({
-            dayDurationMs: Math.round(daySec) * 1000,
-            voteDurationMs: Math.round(voteSec) * 1000,
-            nightDurationMs: Math.round(nightSec) * 1000,
-            openVote,
-            roleComposition: composition,
-          })
-        }
-      >
-        設定を変更する
-      </button>
-    </div>
-  );
-}
 
 export function MobileVillage(props: MobileVillageProps) {
   const villageId = props.villageId;
@@ -605,18 +179,11 @@ export function MobileVillage(props: MobileVillageProps) {
     }
   };
 
-  const showSpeechComposer =
-    mode === "playing" ||
-    state?.status === "epilogue" ||
-    (mode === "recruiting" && (guide.canLeave || guide.canStart));
-  const speechKindOptions =
-    mode === "playing"
-      ? [
-          { value: "public" as const, label: "通常発言" },
-          { value: "monologue" as const, label: "独り言" },
-          { value: "wolf" as const, label: "囁き" },
-        ]
-      : [{ value: "public" as const, label: "通常発言" }];
+  const showSpeechComposer = guide.allowedChannels.length > 0;
+  const speechKindOptions = guide.allowedChannels.map((ch) => ({
+    value: ch,
+    label: MOBILE_CHANNEL_LABELS[ch],
+  }));
 
   const [settings, setSettings] = useState<MvSettings>(() =>
     loadJson<MvSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
@@ -762,7 +329,7 @@ export function MobileVillage(props: MobileVillageProps) {
     const remainMs = Math.max(0, Date.parse(phaseEndsAtIso) - nowMs);
     return Math.min(1, remainMs / total);
   })();
-  const dayNumber = state?.dayNumber ?? 2;
+  const dayNumber = state?.dayNumber ?? 0;
   const phaseShort =
     state?.status === "epilogue"
       ? "エピローグ"
@@ -845,28 +412,8 @@ export function MobileVillage(props: MobileVillageProps) {
             : "昼の議論";
 
   const resolvePlayerVisual = useCallback(
-    (
-      playerId: string | null,
-    ): {
-      readonly avatarUrl: string | null;
-      readonly participantKind: ParticipantKind | null;
-    } => {
-      if (state === null || playerId === null) {
-        return { avatarUrl: null, participantKind: null };
-      }
-      const player = state.players.find((p) => p.playerId === playerId);
-      if (player === undefined) {
-        return { avatarUrl: null, participantKind: null };
-      }
-      const isSelf = player.playerId === state.you.playerId;
-      const disclosed =
-        stream.userAvatars[player.playerId] ??
-        (player.userId !== null ? stream.userAvatars[player.userId] : null) ??
-        null;
-      const avatarUrl =
-        disclosed ?? (isSelf ? (props.user?.avatarUrl ?? null) : null);
-      return { avatarUrl, participantKind: player.participantKind ?? null };
-    },
+    (playerId: string | null) =>
+      resolvePlayerVisuals(state, stream.userAvatars, props.user, playerId),
     [state, stream.userAvatars, props.user],
   );
 
@@ -876,7 +423,7 @@ export function MobileVillage(props: MobileVillageProps) {
     return stream.events.flatMap((ev): readonly MvMessage[] => {
       const item = formatVisibleEvent(ev, state);
       if (item.category === "secret") return [];
-      const time = timeLabelFromIso(ev.occurredAt);
+      const time = formatEventTime(ev.occurredAt);
       if (item.category === "speech") {
         const name = cleanSpeakerName(item.speakerName ?? "");
         const suffix =
@@ -891,12 +438,16 @@ export function MobileVillage(props: MobileVillageProps) {
         return [
           {
             id: `seq-${item.seq}`,
+            dayNumber: item.dayNumber,
             kind: (item.channel ?? "public") as MvMessage["kind"],
             speakerId: item.speakerId ?? null,
             speakerName: name,
             avatarUrl: visual.avatarUrl,
             participantKind: visual.participantKind,
-            title: `${name}${suffix}（${time}）`,
+            title:
+              time.length > 0
+                ? `${name}${suffix}（${time}）`
+                : `${name}${suffix}`,
             body: item.body,
             icon:
               item.speakerId !== null && item.speakerId === state.you.playerId
@@ -908,12 +459,13 @@ export function MobileVillage(props: MobileVillageProps) {
       return [
         {
           id: `seq-${item.seq}`,
+          dayNumber: item.dayNumber,
           kind: "system" as const,
           speakerId: null,
           speakerName: null,
           avatarUrl: null,
           participantKind: null,
-          title: time ? `${item.title}（${time}）` : item.title,
+          title: time.length > 0 ? `${item.title}（${time}）` : item.title,
           body: item.body,
           icon: "campaign",
         } satisfies MvMessage,
@@ -956,16 +508,22 @@ export function MobileVillage(props: MobileVillageProps) {
         pl.role !== null
           ? ROLE_LABELS[pl.role]
           : (co ?? (pl.alive ? "未CO" : ""));
-      const personaLabel = formatPersonaName(pl, stream.personaNames);
+      const personaLabel = formatPersonaName(
+        state.status,
+        pl,
+        stream.personaNames,
+      );
       const sub = `${
         pl.alive
           ? `生存・${isSelf && pl.role !== null ? ROLE_LABELS[pl.role] : roleLabel}｜発言 ${count}`
           : `死亡｜発言 ${count}`
       }${personaLabel !== null ? `｜人格: ${personaLabel}` : ""}`;
-      const disclosed =
-        stream.userAvatars[pl.playerId] ??
-        (pl.userId !== null ? stream.userAvatars[pl.userId] : null) ??
-        null;
+      const visual = resolvePlayerVisuals(
+        state,
+        stream.userAvatars,
+        props.user,
+        pl.playerId,
+      );
       return {
         id: pl.playerId,
         name: pl.displayName,
@@ -975,9 +533,8 @@ export function MobileVillage(props: MobileVillageProps) {
         isSelf,
         co,
         speechCount: count,
-        avatarUrl:
-          disclosed ?? (isSelf ? (props.user?.avatarUrl ?? null) : null),
-        participantKind: pl.participantKind ?? null,
+        avatarUrl: visual.avatarUrl,
+        participantKind: visual.participantKind,
       } satisfies MvParticipant;
     });
   }, [
@@ -997,10 +554,20 @@ export function MobileVillage(props: MobileVillageProps) {
   const [participantFilter, setParticipantFilter] =
     useState<ParticipantFilter>("all");
   const [speakerFilterId, setSpeakerFilterId] = useState<string | null>(null);
+  const [dayFilter, setDayFilter] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [participantSearch, setParticipantSearch] = useState("");
   const [showParticipantSearch, setShowParticipantSearch] = useState(false);
-  const [speechKind, setSpeechKind] = useState<SpeechKind>("public");
+  const [speechChannel, setSpeechChannel] = useState<SpeechChannel>("public");
+  useEffect(() => {
+    if (
+      guide.allowedChannels.length > 0 &&
+      !guide.allowedChannels.includes(speechChannel)
+    ) {
+      const first = guide.allowedChannels[0];
+      if (first !== undefined) setSpeechChannel(first);
+    }
+  }, [guide.allowedChannels, speechChannel]);
   const [speechText, setSpeechText] = useState("");
   const [sending, setSending] = useState(false);
   const [joinName, setJoinName] = useState(() => props.user?.displayName ?? "");
@@ -1093,6 +660,7 @@ export function MobileVillage(props: MobileVillageProps) {
       participants.filter((p) => p.alive).map((p) => p.id),
     );
     return messages.filter((msg) => {
+      if (dayFilter !== null && msg.dayNumber !== dayFilter) return false;
       if (speakerFilterId !== null && msg.speakerId !== speakerFilterId)
         return false;
       if (searchQuery.trim().length > 0) {
@@ -1108,15 +676,33 @@ export function MobileVillage(props: MobileVillageProps) {
         );
       return true;
     });
-  }, [messages, logFilter, speakerFilterId, searchQuery, participants]);
+  }, [
+    messages,
+    logFilter,
+    speakerFilterId,
+    dayFilter,
+    searchQuery,
+    participants,
+  ]);
 
   // Vote / night-action state
-  const voteOptions: readonly { id: string; name: string }[] = useMemo(() => {
-    if (state === null) return [];
-    return state.players
-      .filter((p) => p.alive && p.playerId !== state.you.playerId)
-      .map((p) => ({ id: p.playerId, name: p.displayName }));
-  }, [state]);
+  const nightKind = guide.nightActionKind;
+  const voteOptions: readonly { id: string; name: string }[] = useMemo(
+    () =>
+      selectVoteTargets(state).map((p) => ({
+        id: p.playerId,
+        name: p.displayName,
+      })),
+    [state],
+  );
+  const nightOptions: readonly { id: string; name: string }[] = useMemo(
+    () =>
+      selectNightActionTargets(state, nightKind).map((p) => ({
+        id: p.playerId,
+        name: p.displayName,
+      })),
+    [state, nightKind],
+  );
   const voteStoreKey = `molf-mobile-vote-${villageId}`;
   const [voteTargetId, setVoteTargetId] = useState<string>(() =>
     loadJson<string>(voteStoreKey, ""),
@@ -1134,11 +720,15 @@ export function MobileVillage(props: MobileVillageProps) {
     }
   }, [voteOptions, voteTargetId]);
   useEffect(() => {
-    if (voteOptions.length > 0 && nightTargetId.length === 0) {
-      setNightTargetId(voteOptions[0]?.id ?? "");
+    if (nightOptions.length === 0) {
+      if (nightTargetId !== "") setNightTargetId("");
+      return;
     }
-  }, [voteOptions, nightTargetId]);
-  const nightKind = guide.nightActionKind;
+    if (!nightOptions.some((o) => o.id === nightTargetId)) {
+      const fallback = nightOptions[0];
+      if (fallback !== undefined) setNightTargetId(fallback.id);
+    }
+  }, [nightOptions, nightTargetId]);
   const currentVoteName =
     voteOptions.find((o) => o.id === voteTargetId)?.name ?? "未選択";
 
@@ -1181,7 +771,7 @@ export function MobileVillage(props: MobileVillageProps) {
     const memo: Memo = {
       id: `memo-${Date.now()}`,
       title: text,
-      sub: formatClock(new Date()),
+      sub: formatEventClock(new Date()),
       icon: "edit_note",
       pinned: false,
     };
@@ -1239,24 +829,16 @@ export function MobileVillage(props: MobileVillageProps) {
       showSnackbar("発言内容を入力してください。");
       return;
     }
-    if (text.length > 200) {
-      showSnackbar("発言は200文字までです。");
+    if (text.length > 300) {
+      showSnackbar("発言は300文字までです。");
       return;
     }
     setSending(true);
     try {
-      const channel: SpeechChannel =
-        mode !== "playing"
-          ? "public"
-          : speechKind === "public"
-            ? selfAlive
-              ? "public"
-              : "grave"
-            : speechKind;
-      await postSpeech(villageId, channel, text);
+      await postSpeech(villageId, speechChannel, text);
       setSpeechText("");
       await stream.refreshNow();
-      showSnackbar(`${SPEECH_KIND_LABEL[speechKind]}を送信しました。`);
+      showSnackbar(`${MOBILE_CHANNEL_LABELS[speechChannel]}を送信しました。`);
     } catch (e) {
       showSnackbar(
         e instanceof Error ? e.message : "発言の送信に失敗しました。",
@@ -1293,7 +875,7 @@ export function MobileVillage(props: MobileVillageProps) {
       await submitNightAction(villageId, nightKind, nightTargetId as PlayerId);
       await stream.refreshNow();
       const targetName =
-        voteOptions.find((o) => o.id === nightTargetId)?.name ?? "";
+        nightOptions.find((o) => o.id === nightTargetId)?.name ?? "";
       showSnackbar(
         `${NIGHT_ACTION_LABELS[nightKind]}をセットしました：${targetName}`,
       );
@@ -1380,7 +962,7 @@ export function MobileVillage(props: MobileVillageProps) {
       showSnackbar("引用するメモがありません。メモを選んでください。");
       return;
     }
-    setSpeechText(quote.slice(0, 200));
+    setSpeechText(quote.slice(0, 300));
     setSpeakerFilterId(null);
     navigate("log", "slide-in");
     showSnackbar("メモを発言欄に引用しました。");
@@ -1471,6 +1053,22 @@ export function MobileVillage(props: MobileVillageProps) {
               aria-label="発言抽出を解除"
               style={{ width: 36, height: 36 }}
               onClick={() => setSpeakerFilterId(null)}
+            >
+              <Icon name="close" small />
+            </button>
+          </div>
+        )}
+        {dayFilter !== null && (
+          <div className="mv-banner">
+            <span>
+              {dayFilter}日目のログ（{filteredMessages.length}件）
+            </span>
+            <button
+              type="button"
+              className="mv-iconbtn"
+              aria-label="日付フィルターを解除"
+              style={{ width: 36, height: 36 }}
+              onClick={() => setDayFilter(null)}
             >
               <Icon name="close" small />
             </button>
@@ -1584,14 +1182,7 @@ export function MobileVillage(props: MobileVillageProps) {
                   onChange={(e) => setJoinName(e.target.value)}
                 />
               </div>
-              <button
-                type="submit"
-                className="mv-btn"
-                disabled={busyAction}
-                onClick={() => {
-                  void handleJoinVillage();
-                }}
-              >
+              <button type="submit" className="mv-btn" disabled={busyAction}>
                 {busyAction ? "送信中..." : "参加する"}
               </button>
             </form>
@@ -1656,11 +1247,11 @@ export function MobileVillage(props: MobileVillageProps) {
           <div className="mv-composer__kind">
             <ChipGroup
               label="発言種別"
-              value={speechKind}
-              onChange={(v) => setSpeechKind(v)}
+              value={speechChannel}
+              onChange={(v) => setSpeechChannel(v)}
               options={speechKindOptions}
             />
-            <span className="mv-composer__count">{speechText.length}/200</span>
+            <span className="mv-composer__count">{speechText.length}/300</span>
           </div>
           <div className="mv-composer">
             <div
@@ -1677,7 +1268,7 @@ export function MobileVillage(props: MobileVillageProps) {
                 className="mv-field__input"
                 type="text"
                 value={speechText}
-                maxLength={200}
+                maxLength={300}
                 autoComplete="off"
                 onChange={(e) => setSpeechText(e.target.value)}
                 onFocus={revealLogChrome}
@@ -1832,6 +1423,7 @@ export function MobileVillage(props: MobileVillageProps) {
   const renderDropdown = (cfg: {
     readonly label: string;
     readonly icon: string;
+    readonly valueId: string;
     readonly valueName: string;
     readonly options: readonly { id: string; name: string }[];
     readonly open: boolean;
@@ -1866,23 +1458,26 @@ export function MobileVillage(props: MobileVillageProps) {
         </span>
         {cfg.open && (
           <div className="mv-menu" role="listbox" aria-label={cfg.label}>
-            {cfg.options.map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                role="option"
-                aria-selected={o.name === cfg.valueName}
-                className={`mv-menu__item${o.name === cfg.valueName ? " mv-menu__item--selected" : ""}`}
-                onClick={() => cfg.onSelect(o.id)}
-              >
-                {o.name === cfg.valueName ? (
-                  <Icon name="check" small />
-                ) : (
-                  <span style={{ width: 18 }} />
-                )}
-                {o.name}
-              </button>
-            ))}
+            {cfg.options.map((o) => {
+              const selected = o.id === cfg.valueId;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  className={`mv-menu__item${selected ? " mv-menu__item--selected" : ""}`}
+                  onClick={() => cfg.onSelect(o.id)}
+                >
+                  {selected ? (
+                    <Icon name="check" small />
+                  ) : (
+                    <span style={{ width: 18 }} />
+                  )}
+                  {o.name}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -1895,7 +1490,7 @@ export function MobileVillage(props: MobileVillageProps) {
   const renderVote = () => {
     const isNight = nightKind !== null;
     const nightTargetName =
-      voteOptions.find((o) => o.id === nightTargetId)?.name ?? "未選択";
+      nightOptions.find((o) => o.id === nightTargetId)?.name ?? "未選択";
     const selfPlayerEntry =
       state === null
         ? undefined
@@ -1961,8 +1556,9 @@ export function MobileVillage(props: MobileVillageProps) {
                         : nightKind === "guard"
                           ? "shield"
                           : "how_to_vote",
+                    valueId: nightTargetId,
                     valueName: nightTargetName,
-                    options: voteOptions,
+                    options: nightOptions,
                     open: nightMenuOpen,
                     onToggle: () => setNightMenuOpen((v) => !v),
                     onSelect: (id) => {
@@ -1975,7 +1571,7 @@ export function MobileVillage(props: MobileVillageProps) {
                     <button
                       type="button"
                       className="mv-btn mv-btn--wide"
-                      disabled={busyAction}
+                      disabled={busyAction || nightOptions.length === 0}
                       onClick={() => {
                         void handleNight();
                       }}
@@ -1990,6 +1586,7 @@ export function MobileVillage(props: MobileVillageProps) {
                   {renderDropdown({
                     label: "処刑投票の対象",
                     icon: "how_to_vote",
+                    valueId: voteTargetId,
                     valueName: currentVoteName,
                     options: voteOptions,
                     open: voteMenuOpen,
@@ -2293,7 +1890,6 @@ export function MobileVillage(props: MobileVillageProps) {
               switchOn={settings.notifications}
               switchLabel="更新通知を受け取る"
               onSwitchChange={toggleNotifications}
-              onClick={() => toggleNotifications(!settings.notifications)}
             />
           </li>
           <li>
@@ -2471,7 +2067,7 @@ export function MobileVillage(props: MobileVillageProps) {
             昼は議論して処刑投票先をセットします。夜は占い・護衛・襲撃などの能力を行使します。
           </p>
           <p>
-            発言は1件200文字までです。独り言と囁きは他の参加者に公開されません。
+            発言は1件300文字までです。独り言と囁きは他の参加者に公開されません。
           </p>
           <p style={{ marginTop: 12 }}>
             村人：すべての人狼を処刑すると勝利。人狼：村人と人狼が同数になると勝利。狂人：人狼陣営として勝利を目指します。
@@ -2558,7 +2154,13 @@ export function MobileVillage(props: MobileVillageProps) {
       );
     }
     // search
+    const parsedDay = /^\d+$/.test(searchDay.trim())
+      ? Number(searchDay.trim())
+      : null;
+    const nextDayFilter =
+      parsedDay !== null && parsedDay >= 1 ? parsedDay : null;
     const matchCount = messages.filter((m) => {
+      if (nextDayFilter !== null && m.dayNumber !== nextDayFilter) return false;
       if (
         searchKeyword.trim().length > 0 &&
         !m.body.includes(searchKeyword.trim()) &&
@@ -2627,8 +2229,8 @@ export function MobileVillage(props: MobileVillageProps) {
         </div>
         <p className="mv-dialog__body" style={{ marginTop: 12 }}>
           一致する発言 {matchCount}件
-          {searchDay.trim().length > 0
-            ? `｜${searchDay}日目のログへジャンプします`
+          {nextDayFilter !== null
+            ? `｜${nextDayFilter}日目のログへジャンプします`
             : ""}
         </p>
         <div className="mv-dialog__actions" style={{ marginTop: 8 }}>
@@ -2641,6 +2243,7 @@ export function MobileVillage(props: MobileVillageProps) {
               setSpeakerFilterId(
                 searchSpeakerId.length > 0 ? searchSpeakerId : null,
               );
+              setDayFilter(nextDayFilter);
               setDialog(null);
               navigate("log", "fade");
             }}

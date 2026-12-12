@@ -1,6 +1,7 @@
 import type {
   CampId,
   NightActionKind,
+  ParticipantKind,
   PlayerId,
   RoleId,
   SpeechChannel,
@@ -47,6 +48,33 @@ export const NIGHT_ACTION_LABELS: Readonly<Record<NightActionKind, string>> = {
   attack: "襲撃先を指定",
 };
 
+export const PARTICIPANT_KIND_LABELS: Readonly<
+  Record<ParticipantKind, string>
+> = {
+  human: "人間",
+  ai_agent: "AI",
+  bot: "Bot",
+  npc: "NPC",
+};
+
+export function isPersonaDisclosed(status: VillageStatus): boolean {
+  return status === "epilogue" || status === "archived";
+}
+
+export function formatEventClock(date: Date): string {
+  const h = String(date.getHours()).padStart(2, "0");
+  const m = String(date.getMinutes()).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+export function formatEventTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) {
+    return "";
+  }
+  return formatEventClock(new Date(ms));
+}
+
 export function formatRoleLabel(role: RoleId | null): string {
   if (role === null) {
     return "非公開";
@@ -89,15 +117,14 @@ const PERSONA_NAME_FALLBACKS: Readonly<Record<string, string>> = {
   "log-yuu-01": "幽",
 };
 
-/**
- * 参加者がベースにしているペルソナの表示名。
- * ペルソナIDはエピローグ/アーカイブ時のみ公開stateに含まれるため、
- * 進行中は常に null を返す。
- */
 export function formatPersonaName(
+  status: VillageStatus,
   player: TrustedSystemState["players"][number],
   personaNames: Readonly<Record<string, string>>,
 ): string | null {
+  if (!isPersonaDisclosed(status)) {
+    return null;
+  }
   const personaId = player.personaId;
   if (personaId !== undefined && personaId !== null && personaId.length > 0) {
     return (

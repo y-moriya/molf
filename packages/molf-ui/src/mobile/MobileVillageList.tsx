@@ -8,7 +8,8 @@ import type {
   VillageStatus,
 } from "../types";
 import { ACTIVE_VILLAGE_STATUSES } from "../types";
-import { ChipGroup, Icon, ListRow, loadJson } from "./MobileVillage";
+import { VILLAGE_STATUS_FILTERS } from "../village-helpers";
+import { ChipGroup, Icon, ListRow, loadJson } from "./MobilePrimitives";
 import "./mobile.css";
 
 export interface MobileVillageListProps {
@@ -19,14 +20,6 @@ export interface MobileVillageListProps {
 }
 
 type StatusFilter = "all" | "active" | VillageStatus;
-const STATUS_FILTERS: readonly { value: StatusFilter; label: string }[] = [
-  { value: "active", label: "アクティブ" },
-  { value: "all", label: "すべて" },
-  { value: "recruiting", label: "募集中" },
-  { value: "playing", label: "進行中" },
-  { value: "epilogue", label: "エピローグ" },
-  { value: "archived", label: "アーカイブ" },
-];
 
 export function MobileVillageList(props: MobileVillageListProps) {
   const [filter, setFilter] = useState<StatusFilter>("active");
@@ -154,7 +147,7 @@ export function MobileVillageList(props: MobileVillageListProps) {
             label="村の状態で絞込"
             value={filter}
             onChange={(v) => setFilter(v)}
-            options={STATUS_FILTERS}
+            options={VILLAGE_STATUS_FILTERS}
           />
           {showSearch && (
             <div className="mv-searchbar" style={{ paddingBottom: 8 }}>

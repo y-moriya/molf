@@ -124,8 +124,12 @@ export function App() {
 
   const navigate = (nextRoute: AppRoute) => {
     const nextPath = routeToPath(nextRoute);
-    if (window.location.pathname !== nextPath) {
-      window.history.pushState(null, "", nextPath);
+    const currentParams = new URLSearchParams(window.location.search);
+    const nextUrl = currentParams.has("mobile")
+      ? `${nextPath}?mobile`
+      : nextPath;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.pushState(null, "", nextUrl);
     }
     setRoute(nextRoute);
   };

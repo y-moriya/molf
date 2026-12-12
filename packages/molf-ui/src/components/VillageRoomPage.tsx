@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   archiveVillage,
   castVote,
@@ -22,20 +29,27 @@ import {
   formatVillageSettings,
   formatVisibleEvent,
   NIGHT_ACTION_LABELS,
+  PARTICIPANT_KIND_LABELS,
   ROLE_LABELS,
 } from "../format";
 import { useVillageStream } from "../hooks/useVillageStream";
 import {
   ARCHIVE_ADMIN_DISCORD_USER_ID,
   type AuthUser,
-  type ParticipantKind,
   type PlayerId,
   type RoleId,
   type SpeechChannel,
   type VillageId,
 } from "../types";
+import {
+  resolvePlayerVisuals as resolvePlayerVisualsForState,
+  selectNightActionTargets,
+  selectVoteTargets,
+} from "../village-helpers";
 import { Avatar } from "./Avatar";
 import { RunnerNotice } from "./RunnerNotice";
+import { VillageSettingsEditor } from "./VillageSettingsEditor";
+import { VillageTimeline } from "./VillageTimeline";
 
 interface VillageRoomPageProps {
   readonly villageId: VillageId;
@@ -51,156 +65,6 @@ const WS_STATUS_LABEL: Readonly<
   reconnecting: "再接続中",
   closed: "アーカイブ/閲覧",
 };
-
-const ROLE_EDITOR_ORDER: readonly RoleId[] = [
-  "villager",
-  "werewolf",
-  "seer",
-  "medium",
-  "bodyguard",
-  "madman",
-];
-
-interface VillageSettingsEditorProps {
-  readonly initialConfig: {
-    readonly roleComposition: Readonly<Record<RoleId, number>>;
-    readonly dayDurationMs: number;
-    readonly voteDurationMs: number;
-    readonly nightDurationMs: number;
-    readonly openVote: boolean;
-  };
-  readonly participantCount: number;
-  readonly busy: boolean;
-  readonly onSave: (payload: UpdateVillageSettingsPayload) => void;
-}
-
-function VillageSettingsEditor(props: VillageSettingsEditorProps) {
-  const { initialConfig, participantCount, busy, onSave } = props;
-  const [daySec, setDaySec] = useState(
-    Math.round(initialConfig.dayDurationMs / 1000),
-  );
-  const [voteSec, setVoteSec] = useState(
-    Math.round(initialConfig.voteDurationMs / 1000),
-  );
-  const [nightSec, setNightSec] = useState(
-    Math.round(initialConfig.nightDurationMs / 1000),
-  );
-  const [openVote, setOpenVote] = useState(initialConfig.openVote);
-  const [composition, setComposition] = useState<
-    Readonly<Record<RoleId, number>>
-  >({ ...initialConfig.roleComposition });
-
-  const totalSeats = ROLE_EDITOR_ORDER.reduce(
-    (sum, role) => sum + (composition[role] ?? 0),
-    0,
-  );
-  const warning = (() => {
-    if (!(daySec >= 1) || !(voteSec >= 1) || !(nightSec >= 1)) {
-      return "時間は1秒以上で入力してください。";
-    }
-    if (composition.werewolf < 1) {
-      return "人狼は1人以上必要です。";
-    }
-    if (composition.villager < 1) {
-      return "村人は1人以上必要です。";
-    }
-    if (totalSeats < 2 * composition.werewolf + 2) {
-      return `合計は人狼の2倍+2（${2 * composition.werewolf + 2}名）以上必要です。`;
-    }
-    if (totalSeats < participantCount) {
-      return `現在の参加者（${participantCount}名）より少ない配役には設定できません。`;
-    }
-    return null;
-  })();
-
-  return (
-    <div className="village-settings-editor">
-      <div className="field">
-        <label htmlFor="vse-day">昼（議論）の時間（秒）</label>
-        <input
-          id="vse-day"
-          type="number"
-          min={1}
-          value={daySec}
-          onChange={(e) => setDaySec(Number(e.target.value))}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor="vse-vote">投票の時間（秒）</label>
-        <input
-          id="vse-vote"
-          type="number"
-          min={1}
-          value={voteSec}
-          onChange={(e) => setVoteSec(Number(e.target.value))}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor="vse-night">夜の時間（秒）</label>
-        <input
-          id="vse-night"
-          type="number"
-          min={1}
-          value={nightSec}
-          onChange={(e) => setNightSec(Number(e.target.value))}
-        />
-      </div>
-      <label className="field field--inline">
-        <input
-          type="checkbox"
-          checked={openVote}
-          onChange={(e) => setOpenVote(e.target.checked)}
-        />
-        <span>投票を公開する</span>
-      </label>
-      <h3 className="village-settings__subhead">
-        配役構成（合計 {totalSeats}名）
-      </h3>
-      <div className="village-settings-editor__roles">
-        {ROLE_EDITOR_ORDER.map((role) => (
-          <div className="field" key={role}>
-            <label htmlFor={`vse-role-${role}`}>{ROLE_LABELS[role]}</label>
-            <input
-              id={`vse-role-${role}`}
-              type="number"
-              min={0}
-              value={composition[role] ?? 0}
-              onChange={(e) =>
-                setComposition((prev) => ({
-                  ...prev,
-                  [role]: Number(e.target.value),
-                }))
-              }
-            />
-          </div>
-        ))}
-      </div>
-      {warning !== null && (
-        <p className="field-warning" role="alert">
-          {warning}
-        </p>
-      )}
-      <div className="button-row">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy || warning !== null}
-          onClick={() =>
-            onSave({
-              dayDurationMs: Math.round(daySec) * 1000,
-              voteDurationMs: Math.round(voteSec) * 1000,
-              nightDurationMs: Math.round(nightSec) * 1000,
-              openVote,
-              roleComposition: composition,
-            })
-          }
-        >
-          設定を変更する
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export function VillageRoomPage(props: VillageRoomPageProps) {
   const { villageId, user, onBackToList } = props;
@@ -370,54 +234,18 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     setShowJumpToLatest(false);
   };
 
-  const resolvePlayerVisuals = (
-    playerId: PlayerId | undefined,
-  ): {
-    readonly avatarUrl: string | null;
-    readonly participantKind: ParticipantKind | null;
-  } => {
-    if (state === null || playerId === undefined) {
-      return { avatarUrl: null, participantKind: null };
-    }
-    const player = state.players.find((p) => p.playerId === playerId);
-    if (player === undefined) {
-      return { avatarUrl: null, participantKind: null };
-    }
-    const isSelf = player.playerId === state.you.playerId;
-    const disclosedUserAvatar =
-      userAvatars[player.playerId] ??
-      (player.userId !== null ? (userAvatars[player.userId] ?? null) : null);
-    const avatarUrl =
-      disclosedUserAvatar ?? (isSelf ? (user?.avatarUrl ?? null) : null);
-    const participantKind =
-      player.participantKind !== null ? player.participantKind : null;
-    return { avatarUrl, participantKind };
-  };
+  const resolvePlayerVisuals = useCallback(
+    (playerId: PlayerId | undefined) =>
+      resolvePlayerVisualsForState(state, userAvatars, user, playerId),
+    [state, userAvatars, user],
+  );
 
-  const aliveVoteTargets = useMemo(() => {
-    if (state === null) {
-      return [];
-    }
-    return state.players.filter(
-      (p) => p.alive && p.playerId !== state.you.playerId,
-    );
-  }, [state]);
+  const aliveVoteTargets = useMemo(() => selectVoteTargets(state), [state]);
 
-  const nightActionTargets = useMemo(() => {
-    if (state === null || guide.nightActionKind === null) {
-      return [];
-    }
-    const wolfMates = new Set(state.you.wolfMateIds);
-    return state.players.filter((p) => {
-      if (!p.alive || p.playerId === state.you.playerId) {
-        return false;
-      }
-      if (guide.nightActionKind === "attack" && wolfMates.has(p.playerId)) {
-        return false;
-      }
-      return true;
-    });
-  }, [state, guide.nightActionKind]);
+  const nightActionTargets = useMemo(
+    () => selectNightActionTargets(state, guide.nightActionKind),
+    [state, guide.nightActionKind],
+  );
 
   useEffect(() => {
     if (
@@ -711,225 +539,46 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
 
       <div className="room-layout">
         <div className="room-main-col">
-          {/* Event Timeline */}
-          <section
-            className="panel-card timeline-panel"
-            aria-label="ゲームログ"
-          >
-            <div className="timeline-header">
-              <h2>発言・イベントログ（{events.length}件）</h2>
-              <div className="timeline-controls">
-                {showJumpToLatest && !replayMode && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={jumpToLatest}
-                  >
-                    最新へスクロール
-                  </button>
-                )}
-                {isEnded && (
-                  <button
-                    type="button"
-                    className={
-                      replayMode
-                        ? "btn btn-primary btn-sm"
-                        : "btn btn-secondary btn-sm"
-                    }
-                    onClick={() => {
-                      if (!replayMode) {
-                        setReplayMode(true);
-                        setReplayIndex(Math.min(1, events.length));
-                        setReplayPlaying(false);
-                      } else {
-                        setReplayPlaying(false);
-                        setReplayMode(false);
-                        setReplayIndex(events.length);
-                      }
-                    }}
-                  >
-                    {replayMode ? "通常表示へ戻る" : "全ログ再生（リプレイ）"}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {isEnded && (
-              <div className="replay-toolbar">
-                {replayMode && (
-                  <div className="replay-step-controls">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setReplayPlaying(false);
-                        setReplayIndex(0);
-                      }}
-                    >
-                      最初へ
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setReplayPlaying(false);
-                        setReplayIndex((i) => Math.max(0, i - 1));
-                      }}
-                    >
-                      1件戻る
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => setReplayPlaying((p) => !p)}
-                    >
-                      {replayPlaying ? "一時停止" : "自動再生"}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        setReplayPlaying(false);
-                        setReplayIndex((i) => Math.min(events.length, i + 1));
-                      }}
-                    >
-                      1件進む
-                    </button>
-                    <span className="replay-counter">
-                      {replayIndex} / {events.length}
-                    </span>
-                  </div>
-                )}
-
-                <div className="channel-filter-row">
-                  <button
-                    type="button"
-                    className={
-                      channelFilter === "all"
-                        ? "filter-chip active"
-                        : "filter-chip"
-                    }
-                    onClick={() => setChannelFilter("all")}
-                  >
-                    すべて表示
-                  </button>
-                  {(
-                    ["public", "wolf", "grave", "monologue"] as SpeechChannel[]
-                  ).map((ch) => (
-                    <button
-                      key={ch}
-                      type="button"
-                      className={
-                        channelFilter === ch
-                          ? "filter-chip active"
-                          : "filter-chip"
-                      }
-                      onClick={() => setChannelFilter(ch)}
-                    >
-                      {CHANNEL_LABELS[ch]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {loading ? (
-              <p className="muted-text">ログを読み込み中...</p>
-            ) : displayedEvents.length === 0 ? (
-              <p className="muted-text">表示できるイベントはまだありません。</p>
-            ) : (
-              <ol
-                ref={timelineListRef}
-                className="timeline-list"
-                onScroll={handleTimelineScroll}
-              >
-                {displayedEvents.map((item) => {
-                  const visuals = resolvePlayerVisuals(item.speakerId);
-                  const voteCaptionId = `vote-cap-${item.seq}`;
-                  return (
-                    <li
-                      key={item.seq}
-                      className={
-                        (item.category === "speech"
-                          ? `log-item log-speech channel-${item.channel ?? "public"}`
-                          : item.category === "secret"
-                            ? "log-item log-secret"
-                            : "log-item log-system") +
-                        (item.systemMessage === true ? " log-operator" : "")
-                      }
-                    >
-                      <div className="log-item-head">
-                        {item.speakerId !== undefined && (
-                          <Avatar
-                            displayName={item.speakerName ?? item.speakerId}
-                            avatarUrl={visuals.avatarUrl}
-                            participantKind={visuals.participantKind}
-                            seedKey={item.speakerId}
-                            size="sm"
-                          />
-                        )}
-                        <span className="log-seq">#{item.seq}</span>
-                        <span className="log-title">{item.title}</span>
-                        <span className="log-day">Day {item.dayNumber}</span>
-                      </div>
-
-                      {item.voteTable !== undefined ? (
-                        <section
-                          aria-labelledby={voteCaptionId}
-                          className="table-wrapper vote-table-wrapper"
-                        >
-                          <table className="vote-table">
-                            <caption
-                              id={voteCaptionId}
-                              className="vote-caption"
-                            >
-                              Day {item.voteTable.dayNumber} 開票結果（計{" "}
-                              {item.voteTable.totalVotes} 票
-                              {item.voteTable.openVote
-                                ? "・公開投票"
-                                : "・無記名"}
-                              ）
-                            </caption>
-                            <thead>
-                              <tr>
-                                <th scope="col">対象</th>
-                                <th scope="col">得票数</th>
-                                {item.voteTable.openVote && (
-                                  <th scope="col">投票者</th>
-                                )}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {item.voteTable.rows.map((row) => (
-                                <tr
-                                  key={row.targetId}
-                                  className={
-                                    row.isTop ? "vote-row-top" : undefined
-                                  }
-                                >
-                                  <th scope="row">{row.targetLabel}</th>
-                                  <td>{row.count}票</td>
-                                  {item.voteTable?.openVote && (
-                                    <td>
-                                      {row.voters.length > 0
-                                        ? row.voters.join("、")
-                                        : "なし"}
-                                    </td>
-                                  )}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </section>
-                      ) : (
-                        <p className="log-body">{item.body}</p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </section>
+          <VillageTimeline
+            totalEventCount={events.length}
+            displayedEvents={displayedEvents}
+            loading={loading}
+            isEnded={isEnded}
+            replayMode={replayMode}
+            replayPlaying={replayPlaying}
+            replayIndex={replayIndex}
+            channelFilter={channelFilter}
+            showJumpToLatest={showJumpToLatest}
+            timelineListRef={timelineListRef}
+            onScroll={handleTimelineScroll}
+            onJumpToLatest={jumpToLatest}
+            onToggleReplayMode={() => {
+              if (!replayMode) {
+                setReplayMode(true);
+                setReplayIndex(Math.min(1, events.length));
+                setReplayPlaying(false);
+              } else {
+                setReplayPlaying(false);
+                setReplayMode(false);
+                setReplayIndex(events.length);
+              }
+            }}
+            onReplayFirst={() => {
+              setReplayPlaying(false);
+              setReplayIndex(0);
+            }}
+            onReplayPrev={() => {
+              setReplayPlaying(false);
+              setReplayIndex((i) => Math.max(0, i - 1));
+            }}
+            onReplayTogglePlay={() => setReplayPlaying((p) => !p)}
+            onReplayNext={() => {
+              setReplayPlaying(false);
+              setReplayIndex((i) => Math.min(events.length, i + 1));
+            }}
+            onChangeChannelFilter={setChannelFilter}
+            resolvePlayerVisuals={resolvePlayerVisuals}
+          />
 
           {/* Integrated Action Dock (Action selection + Speech composer side by side / together) */}
           {hasDockContent && (
@@ -1317,7 +966,11 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                 {state.players.map((p) => {
                   const isYou = p.playerId === state.you.playerId;
                   const visuals = resolvePlayerVisuals(p.playerId);
-                  const personaLabel = formatPersonaName(p, personaNames);
+                  const personaLabel = formatPersonaName(
+                    state.status,
+                    p,
+                    personaNames,
+                  );
                   return (
                     <li
                       key={p.playerId}
@@ -1357,7 +1010,9 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                           </span>
                         )}
                         {p.participantKind !== null && (
-                          <span className="kind-tag">{p.participantKind}</span>
+                          <span className="kind-tag">
+                            {PARTICIPANT_KIND_LABELS[p.participantKind]}
+                          </span>
                         )}
                         {personaLabel !== null && (
                           <span className="persona-tag">

@@ -119,6 +119,7 @@ export function useVillageStream(
     setError(null);
     setEvents([]);
     setUserAvatars({});
+    setPersonaNames({});
     setState(null);
     setLatestSeq(0);
     latestSeqRef.current = 0;

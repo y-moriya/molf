@@ -903,8 +903,16 @@ textarea:user-invalid {
   color: var(--text);
 }
 
-.log-day {
+.log-meta {
   margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.log-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
 }
 
 .log-body {

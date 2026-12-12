@@ -9,33 +9,16 @@ import type {
   VillageStatus,
 } from "../types";
 import { ACTIVE_VILLAGE_STATUSES } from "../types";
+import {
+  DEFAULT_VILLAGE_COMPOSITION,
+  VILLAGE_STATUS_FILTERS,
+} from "../village-helpers";
 
 interface VillageListPageProps {
   readonly user: AuthUser | null;
   readonly onOpenVillage: (villageId: VillageId) => void;
   readonly onOpenMuseSetup?: (() => void) | undefined;
 }
-
-const STATUS_FILTERS: readonly {
-  readonly value: "all" | "active" | VillageStatus;
-  readonly label: string;
-}[] = [
-  { value: "active", label: "アクティブ" },
-  { value: "all", label: "すべて" },
-  { value: "recruiting", label: "募集中" },
-  { value: "playing", label: "進行中" },
-  { value: "epilogue", label: "エピローグ" },
-  { value: "archived", label: "アーカイブ" },
-];
-
-const DEFAULT_COMPOSITION: Readonly<Record<RoleId, number>> = {
-  villager: 3,
-  werewolf: 1,
-  madman: 1,
-  seer: 1,
-  medium: 1,
-  bodyguard: 1,
-};
 
 export function VillageListPage(props: VillageListPageProps) {
   const { user, onOpenVillage, onOpenMuseSetup } = props;
@@ -49,7 +32,7 @@ export function VillageListPage(props: VillageListPageProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [villageName, setVillageName] = useState("");
   const [composition, setComposition] = useState<Record<RoleId, number>>({
-    ...DEFAULT_COMPOSITION,
+    ...DEFAULT_VILLAGE_COMPOSITION,
   });
   const [openVote, setOpenVote] = useState(true);
   const [daySeconds, setDaySeconds] = useState(300);
@@ -185,7 +168,7 @@ export function VillageListPage(props: VillageListPageProps) {
           role="tablist"
           aria-label="村ステータス絞込"
         >
-          {STATUS_FILTERS.map((item) => (
+          {VILLAGE_STATUS_FILTERS.map((item) => (
             <button
               key={item.value}
               type="button"
@@ -289,29 +272,34 @@ export function VillageListPage(props: VillageListPageProps) {
             <fieldset className="role-fieldset">
               <legend>配役構成（合計 {totalPlayers} 人、ダミー枠含む）</legend>
               <div className="role-grid">
-                {(Object.keys(DEFAULT_COMPOSITION) as RoleId[]).map((role) => {
-                  const fieldId = `role-count-${role}`;
-                  return (
-                    <div key={role} className="role-field-item">
-                      <label htmlFor={fieldId}>{ROLE_LABELS[role]}</label>
-                      <input
-                        id={fieldId}
-                        name={role}
-                        type="number"
-                        min={role === "villager" || role === "werewolf" ? 1 : 0}
-                        max={20}
-                        value={composition[role]}
-                        onChange={(e) => {
-                          const val = Number.parseInt(e.target.value, 10);
-                          setComposition((prev) => ({
-                            ...prev,
-                            [role]: Number.isFinite(val) && val >= 0 ? val : 0,
-                          }));
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                {(Object.keys(DEFAULT_VILLAGE_COMPOSITION) as RoleId[]).map(
+                  (role) => {
+                    const fieldId = `role-count-${role}`;
+                    return (
+                      <div key={role} className="role-field-item">
+                        <label htmlFor={fieldId}>{ROLE_LABELS[role]}</label>
+                        <input
+                          id={fieldId}
+                          name={role}
+                          type="number"
+                          min={
+                            role === "villager" || role === "werewolf" ? 1 : 0
+                          }
+                          max={20}
+                          value={composition[role]}
+                          onChange={(e) => {
+                            const val = Number.parseInt(e.target.value, 10);
+                            setComposition((prev) => ({
+                              ...prev,
+                              [role]:
+                                Number.isFinite(val) && val >= 0 ? val : 0,
+                            }));
+                          }}
+                        />
+                      </div>
+                    );
+                  },
+                )}
               </div>
             </fieldset>
 

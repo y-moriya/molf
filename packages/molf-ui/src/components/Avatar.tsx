@@ -36,7 +36,8 @@ export function Avatar(props: AvatarProps) {
     seedKey,
     size = "md",
   } = props;
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const imgFailed = failedUrl === avatarUrl;
 
   const sizeClass = size === "sm" ? "avatar avatar-sm" : "avatar avatar-md";
 
@@ -48,7 +49,7 @@ export function Avatar(props: AvatarProps) {
           alt=""
           referrerPolicy="no-referrer"
           className="avatar-img"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedUrl(avatarUrl)}
         />
       </span>
     );

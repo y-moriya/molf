@@ -9,12 +9,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminPage } from "./components/AdminPage";
+import { Avatar } from "./components/Avatar";
 import { Header } from "./components/Header";
 import { MuseSetupPage } from "./components/MuseSetupPage";
 import { TokensPage } from "./components/TokensPage";
 import { VillageListPage } from "./components/VillageListPage";
 import { VillageRoomPage } from "./components/VillageRoomPage";
-import { deriveActionGuide } from "./format";
+import { deriveActionGuide, formatEventClock } from "./format";
 import { buildMuseSideChatPrompt, MUSE_PERSONA_PRESETS } from "./muse-prompt";
 import type {
   ApiTokenMetadata,
@@ -653,6 +654,125 @@ describe("VillageRoomPage", () => {
       await screen.findByText("人格: ゆーろ（実ログ抽出）"),
     ).toBeInTheDocument();
     expect(screen.getByText("人格: Vanilla（標準）")).toBeInTheDocument();
+  });
+
+  it("hides persona tags during recruiting and playing even for ai_agent participants", async () => {
+    for (const status of ["recruiting", "playing"] as const) {
+      const base = makePlayingState();
+      const state: TrustedSystemState = {
+        ...base,
+        status,
+        phase: status === "recruiting" ? "recruiting" : "day",
+        players: base.players.map((p, i) =>
+          i === 1
+            ? {
+                ...p,
+                participantKind: "ai_agent" as const,
+                personaId: null,
+              }
+            : p,
+        ),
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          return new Response(
+            JSON.stringify({
+              latestSeq: 1,
+              hasMoreEvents: false,
+              trustedSystemState: state,
+              events: [],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }),
+      );
+
+      render(
+        <VillageRoomPage
+          villageId={V_ID}
+          user={null}
+          onBackToList={() => {}}
+        />,
+      );
+
+      expect(await screen.findByText("AI")).toBeInTheDocument();
+      expect(screen.queryByText(/人格:/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Vanilla（標準）/)).not.toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("renders HH:MM <time> timestamps on PC timeline events", async () => {
+    const state = makePlayingState();
+    const occurredAt = new Date(2026, 11, 6, 14, 5).toISOString();
+    const expectedTime = formatEventClock(new Date(occurredAt));
+    const events: VisibleEvent[] = [
+      {
+        seq: 1 as EventSeq,
+        villageId: V_ID,
+        occurredAt,
+        phase: "day",
+        dayNumber: 2,
+        payload: {
+          kind: "speech_public",
+          speakerId: P1,
+          content: "時刻表示テストです",
+        },
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: state,
+            events,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    const { container } = render(
+      <VillageRoomPage villageId={V_ID} user={null} onBackToList={() => {}} />,
+    );
+
+    await screen.findByText("時刻表示テストです");
+    const timeEl = container.querySelector("time.log-time");
+    expect(timeEl).not.toBeNull();
+    expect(timeEl).toHaveAttribute("dateTime", occurredAt);
+    expect(timeEl?.textContent).toBe(expectedTime);
+  });
+
+  it("recovers Avatar image rendering when avatarUrl changes after an error", () => {
+    const { container, rerender } = render(
+      <Avatar
+        displayName="アリス"
+        avatarUrl="https://cdn.example/broken.png"
+        participantKind="human"
+      />,
+    );
+    const brokenImg = container.querySelector("img");
+    expect(brokenImg).not.toBeNull();
+    fireEvent.error(brokenImg as HTMLImageElement);
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(
+      <Avatar
+        displayName="アリス"
+        avatarUrl="https://cdn.example/recovered.png"
+        participantKind="human"
+      />,
+    );
+    const recoveredImg = container.querySelector("img");
+    expect(recoveredImg).not.toBeNull();
+    expect(recoveredImg).toHaveAttribute(
+      "src",
+      "https://cdn.example/recovered.png",
+    );
   });
 
   it("shows the archive button only to the archive admin and archives on click", async () => {
