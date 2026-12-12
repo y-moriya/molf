@@ -148,27 +148,21 @@ Cloudflare アカウントへ `@molf/api` と `@molf/mcp` をデプロイし、�
 
 ### 1. D1 データベースの作成とマイグレーション
 
-未作成の場合は D1 データベースを作成し、`packages/molf-api/wrangler.jsonc` と `packages/molf-api/wrangler.remote.jsonc` の `database_id` を設定した上でリモートマイグレーションを適用します。
+未作成の場合は D1 データベースを作成し、`packages/molf-api/wrangler.jsonc` の `database_id` を設定した上でリモートマイグレーションを適用します。
 
 ```bash
 pnpm --filter @molf/api exec wrangler d1 create molf-db
 pnpm --filter @molf/api db:migrate:remote
 ```
 
-### 2. Workers のデプロイ
+### 2. R2 バケットの作成と Workers のデプロイ
 
-R2 未有効化の環境では、`deploy:no-r2` で `@molf/api` を R2 バインディングなしでデプロイできます（この場合、終了後 24 時間の R2 自動アーカイブとアーカイブ閲覧のみ無効になります）。
-
-```bash
-pnpm --filter @molf/api deploy:no-r2
-pnpm --filter @molf/mcp run deploy
-```
-
-Cloudflare Dashboard で R2 を有効化した後は、`molf-archives` バケットを作成して通常デプロイに切り替えます。
+R2 アーカイブ用の `molf-archives` バケットを作成し、`@molf/api` と `@molf/mcp` をデプロイします。
 
 ```bash
 pnpm --filter @molf/api exec wrangler r2 bucket create molf-archives
 pnpm --filter @molf/api run deploy
+pnpm --filter @molf/mcp run deploy
 ```
 
 ### 3. リモート用 API トークンの発行

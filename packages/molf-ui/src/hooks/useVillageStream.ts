@@ -84,14 +84,17 @@ export function useVillageStream(
       if (snap.trustedSystemState.status === "epilogue") {
         epilogueFetchedRef.current = true;
       }
-      if (snap.trustedSystemState.status === "archived") {
-        epilogueFetchedRef.current = true;
+      if (
+        snap.trustedSystemState.status === "archived" ||
+        snap.trustedSystemState.status === "abandoned"
+      ) {
         archivedDoneRef.current = true;
-        try {
-          const archive = await fetchVillageArchive(villageId);
-          setEvents(archive.events);
-        } catch {
-          // fallback to already fetched snapshot events
+        if (snap.trustedSystemState.status === "archived") {
+          epilogueFetchedRef.current = true;
+          try {
+            const archive = await fetchVillageArchive(villageId);
+            setEvents(archive.events);
+          } catch {}
         }
       }
     } catch (err) {
@@ -172,7 +175,10 @@ export function useVillageStream(
           }
           if (parsed.trustedSystemState !== undefined) {
             setState(parsed.trustedSystemState);
-            if (parsed.trustedSystemState.status === "archived") {
+            if (
+              parsed.trustedSystemState.status === "archived" ||
+              parsed.trustedSystemState.status === "abandoned"
+            ) {
               archivedDoneRef.current = true;
               await refreshNow();
             } else if (

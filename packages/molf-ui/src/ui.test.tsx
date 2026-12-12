@@ -1202,6 +1202,44 @@ describe("UI improvements from playtest feedback", () => {
     });
   });
 
+  it("does not open a WebSocket or fetch archive for an abandoned village", async () => {
+    const abandonedState = makePlayingState({
+      status: "abandoned",
+      phase: "recruiting",
+      dayNumber: 0,
+      phaseEndsAt: null,
+    });
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        requested.push(url);
+        return new Response(
+          JSON.stringify({
+            latestSeq: 1,
+            hasMoreEvents: false,
+            trustedSystemState: abandonedState,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    await screen.findByText("廃村（終了）");
+    expect(MockWebSocket.latest).toBeNull();
+    expect(requested.some((url) => url.includes("/archive"))).toBe(false);
+  });
+
   it("renders vote_tallied events as an accessible table and formats dailyHistory with displayName + PlayerId", async () => {
     const state = makePlayingState({
       dayNumber: 2,

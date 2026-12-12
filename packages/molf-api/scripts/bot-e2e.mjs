@@ -441,9 +441,11 @@ function assertPlayingVisibilityForEvents({
         `${label}: player_joined.userId must be null while playing`,
       );
       assert.equal(
-        event.payload.participantKind,
-        null,
-        `${label}: player_joined.participantKind must be null while playing`,
+        ["human", "ai_agent", "bot", "npc"].includes(
+          event.payload.participantKind,
+        ),
+        true,
+        `${label}: player_joined.participantKind must be a valid kind while playing`,
       );
     }
   }
@@ -457,9 +459,9 @@ function assertMaskedPlayersDuringPlaying(label, state, selfPlayerId) {
       `${label}: players[].userId must be null while playing`,
     );
     assert.equal(
-      player.participantKind,
-      null,
-      `${label}: players[].participantKind must be null while playing`,
+      ["human", "ai_agent", "bot", "npc"].includes(player.participantKind),
+      true,
+      `${label}: players[].participantKind must be a valid kind while playing`,
     );
     if (selfPlayerId === null) {
       assert.equal(

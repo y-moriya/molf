@@ -1938,6 +1938,174 @@ describe("app.ts", () => {
     expect(snapshotJson.events).toHaveLength(1);
   });
 
+  it("serves abandoned villages stored in R2 without calling DO and handles POST archive idempotently", async () => {
+    const doCalls: { id: string; pathname: string }[] = [];
+    const {
+      env: baseEnv,
+      db,
+      r2,
+    } = createTestEnv({
+      doHandler: async (id, request) => {
+        doCalls.push({ id, pathname: new URL(request.url).pathname });
+        return new Response(
+          JSON.stringify({ ok: true, status: "abandoned", r2Prefix: null }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    });
+    const env: Env = {
+      ...baseEnv,
+      ARCHIVE_ADMIN_DISCORD_USER_ID: "999000111222",
+    };
+    db.users.push({
+      id: "u_r2_admin",
+      discord_user_id: "999000111222",
+      display_name: "R2 Admin",
+      avatar_url: null,
+      role: "player",
+      created_at: "2026-01-01T00:00:00.000Z",
+    });
+    const adminToken = "molf_tok_r2_admin";
+    await seedValidToken(db, adminToken, { user_id: "u_r2_admin" });
+
+    const abandonedId = parseVillageId("v_abandoned_r2");
+    const creatorId = parseUserId("u_r2_admin");
+    if (abandonedId === null || creatorId === null) {
+      throw new Error("Invalid test identifiers");
+    }
+    const abandonedSummary: ArchiveSummary = {
+      villageId: abandonedId,
+      creatorUserId: creatorId,
+      config: {
+        name: "Abandoned R2 Village",
+        roleComposition: {
+          villager: 4,
+          werewolf: 2,
+          madman: 0,
+          seer: 1,
+          medium: 1,
+          bodyguard: 0,
+        },
+        openVote: true,
+        dummyDisplayName: "Dummy",
+        dayDurationMs: 1000,
+        voteDurationMs: 1000,
+        nightDurationMs: 1000,
+        speechCooldownMs: 0,
+        maxSpeechLength: 300,
+        maxDailySpeeches: 30,
+      },
+      status: "abandoned",
+      phase: "recruiting",
+      dayNumber: 0,
+      winner: null,
+      winReason: null,
+      players: [],
+      dailyHistory: [],
+      eventCount: 1,
+      lastSeq: 1,
+      createdAt: "2026-12-06T00:00:00.000Z",
+      startedAt: null,
+      endedAt: null,
+      archivedAt: "2026-12-06T00:01:00.000Z",
+    };
+    const eventLine = JSON.stringify({
+      seq: 1,
+      villageId: "v_abandoned_r2",
+      occurredAt: "2026-12-06T00:00:00.000Z",
+      phase: "recruiting",
+      dayNumber: 0,
+      visibility: { kind: "public" },
+      payload: {
+        kind: "village_created",
+        name: "Abandoned R2 Village",
+        creatorUserId: "u_r2_admin",
+        maxPlayers: 8,
+        roleComposition: abandonedSummary.config.roleComposition,
+      },
+    });
+    await r2.put(
+      "archives/v_abandoned_r2/summary.json",
+      JSON.stringify(abandonedSummary),
+    );
+    await r2.put("archives/v_abandoned_r2/events.jsonl", `${eventLine}\n`);
+    db.villages.push({
+      id: "v_abandoned_r2",
+      title: "Abandoned R2 Village",
+      status: "abandoned",
+      player_count: 1,
+      max_players: 8,
+      created_by: "u_r2_admin",
+      r2_prefix: "archives/v_abandoned_r2",
+      created_at: "2026-12-06T00:00:00.000Z",
+      archived_at: "2026-12-06T00:01:00.000Z",
+    });
+
+    const snapRes = await app.fetch(
+      new Request("https://api.test/villages/v_abandoned_r2/snapshot"),
+      env,
+    );
+    expect(snapRes.status).toBe(200);
+    const snapJson = (await snapRes.json()) as {
+      latestSeq: number;
+      events: unknown[];
+      trustedSystemState: { status: string };
+    };
+    expect(snapJson.latestSeq).toBe(1);
+    expect(snapJson.events).toHaveLength(1);
+    expect(snapJson.trustedSystemState.status).toBe("abandoned");
+
+    const eventsRes = await app.fetch(
+      new Request("https://api.test/villages/v_abandoned_r2/events"),
+      env,
+    );
+    expect(eventsRes.status).toBe(200);
+
+    const archiveGetRes = await app.fetch(
+      new Request("https://api.test/villages/v_abandoned_r2/archive"),
+      env,
+    );
+    expect(archiveGetRes.status).toBe(409);
+
+    const archivePostRes = await app.fetch(
+      new Request("https://api.test/villages/v_abandoned_r2/archive", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      env,
+    );
+    expect(archivePostRes.status).toBe(200);
+    expect(await archivePostRes.json()).toEqual({
+      ok: true,
+      status: "abandoned",
+      r2Prefix: "archives/v_abandoned_r2",
+    });
+    expect(doCalls).toHaveLength(0);
+
+    db.villages.push({
+      id: "v_pre_r2",
+      title: "Pre-R2 Abandoned Village",
+      status: "abandoned",
+      player_count: 1,
+      max_players: 8,
+      created_by: "u_r2_admin",
+      r2_prefix: null,
+      created_at: "2026-12-06T00:00:00.000Z",
+      archived_at: "2026-12-06T00:01:00.000Z",
+    });
+    const migrateRes = await app.fetch(
+      new Request("https://api.test/villages/v_pre_r2/archive", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      env,
+    );
+    expect(migrateRes.status).toBe(200);
+    expect(doCalls).toEqual([
+      { id: "v_pre_r2", pathname: "/internal/archive" },
+    ]);
+  });
+
   it("restricts POST archive to the configured admin Discord user", async () => {
     const { env: baseEnv, db } = createTestEnv();
     const env: Env = {
@@ -3262,8 +3430,7 @@ describe("app.ts", () => {
         }),
         env,
       );
-      const txCookie =
-        startRes.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+      const txCookie = startRes.headers.get("Set-Cookie")?.split(";")[0] ?? "";
       const state =
         new URL(startRes.headers.get("Location") ?? "").searchParams.get(
           "state",
@@ -3277,7 +3444,9 @@ describe("app.ts", () => {
       );
       expect(cbRes.status).toBe(302);
       const sessionCookie =
-        cbRes.headers.getSetCookie().find((v) => v.startsWith(`${SESSION_COOKIE_NAME}=`)) ?? "";
+        cbRes.headers
+          .getSetCookie()
+          .find((v) => v.startsWith(`${SESSION_COOKIE_NAME}=`)) ?? "";
       return sessionCookie.split(";")[0] ?? "";
     };
 
@@ -3319,9 +3488,7 @@ describe("app.ts", () => {
       nextAfterSeq: 2,
       trustedSystemState: {
         status: "playing",
-        players: [
-          { playerId: "p_01", userId: null, participantKind: "human" },
-        ],
+        players: [{ playerId: "p_01", userId: null, participantKind: "human" }],
       },
       events: [],
       userAvatars: {

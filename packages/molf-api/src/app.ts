@@ -179,6 +179,10 @@ async function findVillageIndexRow(
   return parseVillageIndexRow(row);
 }
 
+function isStoredInR2(indexRow: VillageIndexRow): boolean {
+  return indexRow.r2Prefix !== null || indexRow.status === "archived";
+}
+
 function errorJson(_c: Context<{ Bindings: Env }>, error: ApiError): Response {
   return new Response(JSON.stringify(error), {
     status: errorCodeToHttpStatus(error.code),
@@ -2077,7 +2081,7 @@ app.get("/villages/:villageId/snapshot", async (c) => {
     });
   }
 
-  if (indexRow.status === "archived") {
+  if (isStoredInR2(indexRow)) {
     const archive = await loadArchiveFromR2(
       c.env.ARCHIVES,
       villageId,
@@ -2158,7 +2162,7 @@ app.get("/villages/:villageId/events", async (c) => {
     });
   }
 
-  if (indexRow.status === "archived") {
+  if (isStoredInR2(indexRow)) {
     const archive = await loadArchiveFromR2(
       c.env.ARCHIVES,
       villageId,
@@ -2883,10 +2887,10 @@ app.post("/villages/:villageId/archive", async (c) => {
     });
   }
 
-  if (indexRow.status === "archived") {
+  if (isStoredInR2(indexRow)) {
     return c.json({
       ok: true,
-      status: "archived",
+      status: indexRow.status,
       r2Prefix: indexRow.r2Prefix ?? `archives/${villageId}`,
     });
   }

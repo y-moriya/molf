@@ -13,7 +13,6 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "deploy": "wrangler deploy",
-    "deploy:no-r2": "wrangler deploy --config wrangler.remote.jsonc",
     "token:create": "node scripts/tokens.mjs create",
     "token:list": "node scripts/tokens.mjs list",
     "token:revoke": "node scripts/tokens.mjs revoke",

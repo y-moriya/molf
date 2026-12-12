@@ -911,6 +911,8 @@ export class VillageDO extends DurableObject<Env> {
       return { ok: true, status: "abandoned", r2Prefix: null };
     }
 
+    const finalStatus: "archived" | "abandoned" =
+      archivedState.status === "archived" ? "archived" : "abandoned";
     const r2Prefix = `archives/${archivedState.villageId}`;
     const archivedAt = new Date(nowMs).toISOString();
     const jsonl =
@@ -930,9 +932,10 @@ export class VillageDO extends DurableObject<Env> {
     );
 
     await this.env.DB.prepare(
-      "UPDATE villages_index SET status = 'archived', player_count = ?, r2_prefix = ?, archived_at = ? WHERE id = ?",
+      "UPDATE villages_index SET status = ?, player_count = ?, r2_prefix = ?, archived_at = ? WHERE id = ?",
     )
       .bind(
+        finalStatus,
         archivedState.players.length,
         r2Prefix,
         archivedAt,
@@ -956,7 +959,7 @@ export class VillageDO extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
 
-    return { ok: true, status: "archived", r2Prefix };
+    return { ok: true, status: finalStatus, r2Prefix };
   }
 
   override async alarm(): Promise<void> {
