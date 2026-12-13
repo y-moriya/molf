@@ -175,9 +175,7 @@
     "extractedMessageCount": 1192,
     "targetCharacterName": "三橋",
     "fetchedAt": "2026-12-10T00:05:48.632Z",
-    "sourceSites": [
-      "wolften.gunjobiyori.com"
-    ],
+    "sourceSites": ["wolften.gunjobiyori.com"],
     "targetPlayerId": "mitsuhashi"
   }
 }
