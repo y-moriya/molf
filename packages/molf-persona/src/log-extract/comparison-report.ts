@@ -5,7 +5,7 @@ import {
   SITUATION_TAGS,
   type SituationTag,
 } from "../types";
-import type { ExtractedStyleStats } from "./persona-builder";
+import type { ExtractedStyleStats } from "./corpus-metrics";
 import type { ExtractedVillageLog, SiteComplianceInfo } from "./types";
 
 export interface PersonaSpeechContext {

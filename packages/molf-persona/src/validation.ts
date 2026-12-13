@@ -2,6 +2,7 @@ import { parsePersonaId, ROLE_IDS, type RoleId } from "@molf/engine";
 import {
   type FewShotExample,
   type LengthRangeChars,
+  PERSONA_LIMITS,
   PERSONA_SOURCES,
   type PersonaDocument,
   type PersonaProvenance,
@@ -18,11 +19,6 @@ const ISO_UTC_DATETIME_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 const UNTRUSTED_MESSAGE_TAG_PATTERN = /<\/?untrusted_player_message/i;
 const SYSTEM_TAG_PATTERN = /<\/?system(?:\s[^>]*)?>/i;
-
-const MAX_FEW_SHOT_EXAMPLES = 12;
-const MAX_FEW_SHOT_TOTAL_UTTERANCE_CHARS = 2400;
-const MIN_LENGTH_RANGE_CHARS = 20;
-const MAX_LENGTH_RANGE_CHARS = 400;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -166,22 +162,55 @@ function parseSituationTag(value: unknown): SituationTag | null {
   return null;
 }
 
-function isKnownRoleId(value: string): boolean {
-  for (const role of ROLE_IDS) {
-    if (role === value) {
-      return true;
+function isCompleteFixedKeyRecord<K extends string, V>(
+  record: Partial<Record<K, V>>,
+  keys: readonly K[],
+): record is Record<K, V> {
+  for (const key of keys) {
+    if (!(key in record) || record[key] === undefined) {
+      return false;
     }
   }
-  return false;
+  return true;
 }
 
-function isKnownSituationTag(value: string): boolean {
-  for (const tag of SITUATION_TAGS) {
-    if (tag === value) {
-      return true;
+function validateFixedKeyRecord<K extends string, V>(
+  raw: unknown,
+  keys: readonly K[],
+  fieldName: string,
+  parseValue: (
+    rawValue: unknown,
+    fieldPath: string,
+    errors: string[],
+  ) => V | null,
+  errors: string[],
+): Readonly<Record<K, V>> | null {
+  if (!isRecord(raw)) {
+    errors.push(`${fieldName} must be an object`);
+    return null;
+  }
+
+  const knownKeys = new Set<string>(keys);
+  let hasUnknownKey = false;
+  for (const key of Object.keys(raw)) {
+    if (!knownKeys.has(key)) {
+      errors.push(`${fieldName} contains unknown key "${key}"`);
+      hasUnknownKey = true;
     }
   }
-  return false;
+
+  const result: Partial<Record<K, V>> = {};
+  for (const key of keys) {
+    const parsed = parseValue(raw[key], `${fieldName}.${key}`, errors);
+    if (parsed !== null) {
+      result[key] = parsed;
+    }
+  }
+
+  if (hasUnknownKey || !isCompleteFixedKeyRecord(result, keys)) {
+    return null;
+  }
+  return result;
 }
 
 function validateLengthRangeChars(
@@ -210,9 +239,12 @@ function validateLengthRangeChars(
     return null;
   }
 
-  if (rawMin < MIN_LENGTH_RANGE_CHARS || rawMax > MAX_LENGTH_RANGE_CHARS) {
+  if (
+    rawMin < PERSONA_LIMITS.lengthRangeMin ||
+    rawMax > PERSONA_LIMITS.lengthRangeMax
+  ) {
     errors.push(
-      `${fieldPath} must satisfy ${MIN_LENGTH_RANGE_CHARS} <= min <= max <= ${MAX_LENGTH_RANGE_CHARS}`,
+      `${fieldPath} must satisfy ${PERSONA_LIMITS.lengthRangeMin} <= min <= max <= ${PERSONA_LIMITS.lengthRangeMax}`,
     );
     valid = false;
   }
@@ -237,29 +269,29 @@ function validateSpeakingStyle(
     raw.firstPerson,
     "speakingStyle.firstPerson",
     1,
-    16,
+    PERSONA_LIMITS.firstPersonMax,
     errors,
   );
   const secondPersonStyle = validateBoundedText(
     raw.secondPersonStyle,
     "speakingStyle.secondPersonStyle",
     1,
-    64,
+    PERSONA_LIMITS.secondPersonStyleMax,
     errors,
   );
   const tone = validateBoundedText(
     raw.tone,
     "speakingStyle.tone",
     1,
-    120,
+    PERSONA_LIMITS.toneMax,
     errors,
   );
   const sentenceEndings = validateStringArray(
     raw.sentenceEndings,
     "speakingStyle.sentenceEndings",
-    20,
+    PERSONA_LIMITS.sentenceEndingsMaxCount,
     1,
-    32,
+    PERSONA_LIMITS.sentenceEndingMax,
     errors,
   );
   const lengthRangeChars = validateLengthRangeChars(
@@ -270,24 +302,24 @@ function validateSpeakingStyle(
   const catchphrases = validateStringArray(
     raw.catchphrases,
     "speakingStyle.catchphrases",
-    15,
+    PERSONA_LIMITS.catchphrasesMaxCount,
     1,
-    64,
+    PERSONA_LIMITS.catchphraseMax,
     errors,
   );
   const ngWords = validateStringArray(
     raw.ngWords,
     "speakingStyle.ngWords",
-    50,
+    PERSONA_LIMITS.ngWordsMaxCount,
     1,
-    64,
+    PERSONA_LIMITS.ngWordMax,
     errors,
   );
   const reactionStyle = validateBoundedText(
     raw.reactionStyle,
     "speakingStyle.reactionStyle",
     1,
-    200,
+    PERSONA_LIMITS.reactionStyleMax,
     errors,
   );
 
@@ -330,28 +362,28 @@ function validateRoleTendency(
     raw.playStyle,
     `${fieldPath}.playStyle`,
     1,
-    240,
+    PERSONA_LIMITS.playStyleMax,
     errors,
   );
   const coTiming = validateBoundedText(
     raw.coTiming,
     `${fieldPath}.coTiming`,
     1,
-    160,
+    PERSONA_LIMITS.coTimingMax,
     errors,
   );
   const targetPolicy = validateBoundedText(
     raw.targetPolicy,
     `${fieldPath}.targetPolicy`,
     1,
-    160,
+    PERSONA_LIMITS.targetPolicyMax,
     errors,
   );
   const speechGuidance = validateBoundedText(
     raw.speechGuidance,
     `${fieldPath}.speechGuidance`,
     1,
-    240,
+    PERSONA_LIMITS.speechGuidanceMax,
     errors,
   );
 
@@ -376,135 +408,33 @@ function validateRoleTendencies(
   raw: unknown,
   errors: string[],
 ): Readonly<Record<RoleId, RoleTendency>> | null {
-  if (!isRecord(raw)) {
-    errors.push("roleTendencies must be an object");
-    return null;
-  }
-
-  let hasUnknownKey = false;
-  for (const key of Object.keys(raw)) {
-    if (!isKnownRoleId(key)) {
-      errors.push(`roleTendencies contains unknown role key "${key}"`);
-      hasUnknownKey = true;
-    }
-  }
-
-  const parsed = new Map<RoleId, RoleTendency>();
-  for (const role of ROLE_IDS) {
-    const entry = validateRoleTendency(
-      raw[role],
-      `roleTendencies.${role}`,
-      errors,
-    );
-    if (entry !== null) {
-      parsed.set(role, entry);
-    }
-  }
-
-  if (hasUnknownKey) {
-    return null;
-  }
-
-  const villager = parsed.get("villager");
-  const werewolf = parsed.get("werewolf");
-  const madman = parsed.get("madman");
-  const seer = parsed.get("seer");
-  const medium = parsed.get("medium");
-  const bodyguard = parsed.get("bodyguard");
-
-  if (
-    villager === undefined ||
-    werewolf === undefined ||
-    madman === undefined ||
-    seer === undefined ||
-    medium === undefined ||
-    bodyguard === undefined
-  ) {
-    return null;
-  }
-
-  return {
-    villager,
-    werewolf,
-    madman,
-    seer,
-    medium,
-    bodyguard,
-  };
+  return validateFixedKeyRecord(
+    raw,
+    ROLE_IDS,
+    "roleTendencies",
+    validateRoleTendency,
+    errors,
+  );
 }
 
 function validateSituationHeuristics(
   raw: unknown,
   errors: string[],
 ): Readonly<Record<SituationTag, string>> | null {
-  if (!isRecord(raw)) {
-    errors.push("situationHeuristics must be an object");
-    return null;
-  }
-
-  let hasUnknownKey = false;
-  for (const key of Object.keys(raw)) {
-    if (!isKnownSituationTag(key)) {
-      errors.push(
-        `situationHeuristics contains unknown situation key "${key}"`,
-      );
-      hasUnknownKey = true;
-    }
-  }
-
-  const parsed = new Map<SituationTag, string>();
-  for (const tag of SITUATION_TAGS) {
-    const text = validateBoundedText(
-      raw[tag],
-      `situationHeuristics.${tag}`,
-      1,
-      240,
-      errors,
-    );
-    if (text !== null) {
-      parsed.set(tag, text);
-    }
-  }
-
-  if (hasUnknownKey) {
-    return null;
-  }
-
-  const prologue = parsed.get("prologue");
-  const earlyDay = parsed.get("earlyDay");
-  const midDay = parsed.get("midDay");
-  const lateDay = parsed.get("lateDay");
-  const underSuspicion = parsed.get("underSuspicion");
-  const voteDecision = parsed.get("voteDecision");
-  const nightAction = parsed.get("nightAction");
-  const wolfWhisper = parsed.get("wolfWhisper");
-  const epilogue = parsed.get("epilogue");
-
-  if (
-    prologue === undefined ||
-    earlyDay === undefined ||
-    midDay === undefined ||
-    lateDay === undefined ||
-    underSuspicion === undefined ||
-    voteDecision === undefined ||
-    nightAction === undefined ||
-    wolfWhisper === undefined ||
-    epilogue === undefined
-  ) {
-    return null;
-  }
-
-  return {
-    prologue,
-    earlyDay,
-    midDay,
-    lateDay,
-    underSuspicion,
-    voteDecision,
-    nightAction,
-    wolfWhisper,
-    epilogue,
-  };
+  return validateFixedKeyRecord(
+    raw,
+    SITUATION_TAGS,
+    "situationHeuristics",
+    (val, path, errs) =>
+      validateBoundedText(
+        val,
+        path,
+        1,
+        PERSONA_LIMITS.situationHeuristicMax,
+        errs,
+      ),
+    errors,
+  );
 }
 
 function validateFewShotExamples(
@@ -517,9 +447,9 @@ function validateFewShotExamples(
   }
 
   let valid = true;
-  if (raw.length > MAX_FEW_SHOT_EXAMPLES) {
+  if (raw.length > PERSONA_LIMITS.fewShotExamplesMaxCount) {
     errors.push(
-      `fewShotExamples must have at most ${MAX_FEW_SHOT_EXAMPLES} items`,
+      `fewShotExamples must have at most ${PERSONA_LIMITS.fewShotExamplesMaxCount} items`,
     );
     valid = false;
   }
@@ -548,7 +478,7 @@ function validateFewShotExamples(
         item.context,
         `${itemPath}.context`,
         1,
-        120,
+        PERSONA_LIMITS.fewShotContextMax,
         errors,
       );
       if (parsedContext === null) {
@@ -562,7 +492,7 @@ function validateFewShotExamples(
       item.utterance,
       `${itemPath}.utterance`,
       1,
-      280,
+      PERSONA_LIMITS.fewShotUtteranceMax,
       errors,
     );
     if (utterance === null) {
@@ -577,7 +507,7 @@ function validateFewShotExamples(
         item.note,
         `${itemPath}.note`,
         1,
-        120,
+        PERSONA_LIMITS.fewShotNoteMax,
         errors,
       );
       if (parsedNote === null) {
@@ -597,9 +527,9 @@ function validateFewShotExamples(
     }
   }
 
-  if (totalUtteranceChars > MAX_FEW_SHOT_TOTAL_UTTERANCE_CHARS) {
+  if (totalUtteranceChars > PERSONA_LIMITS.fewShotTotalUtteranceCharsMax) {
     errors.push(
-      `fewShotExamples total utterance length (${totalUtteranceChars}) must be <= ${MAX_FEW_SHOT_TOTAL_UTTERANCE_CHARS}`,
+      `fewShotExamples total utterance length (${totalUtteranceChars}) must be <= ${PERSONA_LIMITS.fewShotTotalUtteranceCharsMax}`,
     );
     valid = false;
   }
@@ -642,7 +572,7 @@ function validateProvenance(
         raw.conversationSummary,
         "provenance.conversationSummary",
         1,
-        1000,
+        PERSONA_LIMITS.conversationSummaryMax,
         errors,
       );
       const builtAt = parseIsoUtcTimestamp(
@@ -683,7 +613,7 @@ function validateProvenance(
         raw.targetCharacterName,
         "provenance.targetCharacterName",
         1,
-        64,
+        PERSONA_LIMITS.nameMax,
         errors,
       );
 
@@ -784,14 +714,26 @@ export function parsePersonaDocument(raw: unknown): PersonaValidationResult {
     }
   }
 
-  const name = validateBoundedText(raw.name, "name", 1, 64, errors);
+  const name = validateBoundedText(
+    raw.name,
+    "name",
+    1,
+    PERSONA_LIMITS.nameMax,
+    errors,
+  );
 
   const source = parsePersonaSource(raw.source);
   if (source === null) {
     errors.push('source must be one of "vanilla", "chat", "log-extract"');
   }
 
-  const summary = validateBoundedText(raw.summary, "summary", 1, 500, errors);
+  const summary = validateBoundedText(
+    raw.summary,
+    "summary",
+    1,
+    PERSONA_LIMITS.summaryMax,
+    errors,
+  );
 
   const createdAt = parseIsoUtcTimestamp(raw.createdAt, "createdAt", errors);
   const updatedAt = parseIsoUtcTimestamp(raw.updatedAt, "updatedAt", errors);

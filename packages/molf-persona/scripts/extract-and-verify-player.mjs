@@ -35,6 +35,7 @@ const { StreamableHTTPClientTransport } = await import(
   ).href
 );
 const { parsePersonaId, ROLE_IDS } = await import("@molf/engine");
+const { parsePersonaDocument } = await import("../src/index.ts");
 const {
   buildComparisonReportMarkdown,
   buildComplianceTableForRecords,
@@ -43,10 +44,9 @@ const {
   findSiteLogAdapter,
   generatePersonaStyleSpeech,
   parseGunjobiyoriRecordHtml,
-  parsePersonaDocument,
   parseSgNewUserHtml,
   parseWaoonRecordHtml,
-} = await import("../src/index.ts");
+} = await import("../src/log-extract/index.ts");
 
 const WRANGLER_BIN = join(API_PACKAGE_DIR, "node_modules", ".bin", "wrangler");
 const MCP_NODE_SERVER = join(MCP_PACKAGE_DIR, "scripts", "node-server.mjs");

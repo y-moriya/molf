@@ -1,3 +1,4 @@
+import { findPlayerByUserId } from "./helpers";
 import type {
   EventSeq,
   GameEvent,
@@ -20,12 +21,7 @@ function findViewerPlayer(
   if (viewer.kind === "unauthenticated") {
     return null;
   }
-  for (const player of state.players) {
-    if (player.userId === viewer.userId) {
-      return player;
-    }
-  }
-  return null;
+  return findPlayerByUserId(state.players, viewer.userId);
 }
 
 function isEpilogueOrArchived(state: VillageState): boolean {
@@ -334,6 +330,7 @@ export function projectStateForViewer(
       }
     }
   } else {
+    const guardIndexByKey = new Map<string, number>();
     for (const envelope of state.events) {
       const visible = projectEventForViewer(envelope, viewer, state);
       if (visible === null) {
@@ -357,13 +354,22 @@ export function projectStateForViewer(
             result: payload.result,
           });
           break;
-        case "guard_submitted":
-          privateAbilityHistory.push({
+        case "guard_submitted": {
+          const guardKey = `${visible.dayNumber}:${payload.bodyguardPlayerId}`;
+          const entry: PrivateAbilityHistoryEntry = {
             dayNumber: visible.dayNumber,
             kind: "guard",
             targetPlayerId: payload.targetPlayerId,
-          });
+          };
+          const existingIndex = guardIndexByKey.get(guardKey);
+          if (existingIndex !== undefined) {
+            privateAbilityHistory[existingIndex] = entry;
+          } else {
+            guardIndexByKey.set(guardKey, privateAbilityHistory.length);
+            privateAbilityHistory.push(entry);
+          }
           break;
+        }
         default:
           break;
       }

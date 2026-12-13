@@ -4,6 +4,34 @@ import { ROLE_IDS } from "@molf/engine";
 export type { PersonaId, RoleId };
 export { ROLE_IDS };
 
+export const PERSONA_LIMITS = {
+  nameMax: 64,
+  summaryMax: 500,
+  firstPersonMax: 16,
+  secondPersonStyleMax: 64,
+  toneMax: 120,
+  sentenceEndingMax: 32,
+  sentenceEndingsMaxCount: 20,
+  lengthRangeMin: 20,
+  lengthRangeMax: 400,
+  catchphraseMax: 64,
+  catchphrasesMaxCount: 15,
+  ngWordMax: 64,
+  ngWordsMaxCount: 50,
+  reactionStyleMax: 200,
+  playStyleMax: 240,
+  coTimingMax: 160,
+  targetPolicyMax: 160,
+  speechGuidanceMax: 240,
+  situationHeuristicMax: 240,
+  fewShotContextMax: 120,
+  fewShotUtteranceMax: 280,
+  fewShotNoteMax: 120,
+  fewShotExamplesMaxCount: 12,
+  fewShotTotalUtteranceCharsMax: 2400,
+  conversationSummaryMax: 1000,
+} as const;
+
 export const PERSONA_SOURCES = ["vanilla", "chat", "log-extract"] as const;
 export type PersonaSource = (typeof PERSONA_SOURCES)[number];
 

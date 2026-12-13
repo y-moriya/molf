@@ -106,29 +106,43 @@ export type JoinableParticipantKind = Exclude<ParticipantKind, "npc">;
 
 export type RoleId = (typeof ROLE_IDS)[number];
 
-export type CampId = "villager" | "werewolf";
+export const CAMP_IDS = ["villager", "werewolf"] as const;
+export type CampId = (typeof CAMP_IDS)[number];
 
-export type SpeciesResult = "human" | "werewolf";
+export const SPECIES_RESULTS = ["human", "werewolf"] as const;
+export type SpeciesResult = (typeof SPECIES_RESULTS)[number];
 
-export type VillageStatus =
-  | "recruiting"
-  | "playing"
-  | "epilogue"
-  | "archived"
-  | "abandoned";
+export const VILLAGE_STATUSES = [
+  "recruiting",
+  "playing",
+  "epilogue",
+  "archived",
+  "abandoned",
+] as const;
+export type VillageStatus = (typeof VILLAGE_STATUSES)[number];
 
-export type GamePhase = "night" | "day" | "vote";
+export const GAME_PHASES = ["night", "day", "vote"] as const;
+export type GamePhase = (typeof GAME_PHASES)[number];
 
-export type EventPhase = GamePhase | "recruiting" | "epilogue";
+export const EVENT_PHASES = [...GAME_PHASES, "recruiting", "epilogue"] as const;
+export type EventPhase = (typeof EVENT_PHASES)[number];
 
-export type SpeechChannel = "public" | "wolf" | "monologue" | "grave";
+export const SPEECH_CHANNELS = [
+  "public",
+  "wolf",
+  "monologue",
+  "grave",
+] as const;
+export type SpeechChannel = (typeof SPEECH_CHANNELS)[number];
 
-export type NightActionKind = "fortune" | "guard" | "attack";
+export const NIGHT_ACTION_KINDS = ["fortune", "guard", "attack"] as const;
+export type NightActionKind = (typeof NIGHT_ACTION_KINDS)[number];
 
 export interface Principal {
   readonly userId: UserId;
   readonly authMethod: "discord_oauth" | "api_token";
   readonly tokenId?: string | undefined;
+  readonly defaultPersonaId?: string | null | undefined;
 }
 
 export type Viewer =
@@ -565,19 +579,22 @@ export type VillageCommand =
         | "stalled";
     };
 
-export type ErrorCode =
-  | "UNAUTHORIZED"
-  | "FORBIDDEN_ROLE"
-  | "FORBIDDEN_PHASE"
-  | "RATE_LIMITED"
-  | "INVALID_TARGET"
-  | "CONFLICT_ACTION"
-  | "VILLAGE_FULL"
-  | "ALREADY_STARTED"
-  | "VALIDATION_ERROR"
-  | "NOT_FOUND"
-  | "VILLAGE_ENDED"
-  | "API_VERSION_MISMATCH";
+export const ERROR_CODES = [
+  "UNAUTHORIZED",
+  "FORBIDDEN_ROLE",
+  "FORBIDDEN_PHASE",
+  "RATE_LIMITED",
+  "INVALID_TARGET",
+  "CONFLICT_ACTION",
+  "VILLAGE_FULL",
+  "ALREADY_STARTED",
+  "VALIDATION_ERROR",
+  "NOT_FOUND",
+  "VILLAGE_ENDED",
+  "API_VERSION_MISMATCH",
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export interface ApiError {
   readonly code: ErrorCode;

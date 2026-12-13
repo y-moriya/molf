@@ -1,23 +1,73 @@
+import { findPlayerById } from "./helpers";
 import { pickOne } from "./rng";
 import { evaluateWinner, ROLE_METADATA } from "./roles";
-import {
-  type AbilityHistoryRecord,
-  type CampId,
-  type DailyHistoryEntry,
-  type EventPhase,
-  type GameEvent,
-  type GameEventEnvelope,
-  makeEventSeq,
-  type PlayerId,
-  type PlayerState,
-  type VillageId,
-  type VillageState,
-  type VisibilityScope,
+import type {
+  AbilityHistoryRecord,
+  CampId,
+  DailyHistoryEntry,
+  EventPhase,
+  GameEvent,
+  GameEventEnvelope,
+  LatestVoteTally,
+  PlayerId,
+  PlayerState,
+  VillageId,
+  VillageState,
+  VisibilityScope,
 } from "./types";
+import { makeEventSeq } from "./types";
 
 export interface ResolutionOutput {
   readonly state: VillageState;
   readonly emittedEvents: readonly GameEventEnvelope[];
+}
+
+interface EventBuffer {
+  readonly occurredAt: string;
+  readonly emitted: GameEventEnvelope[];
+  readonly nextSeq: number;
+  push(
+    visibility: VisibilityScope,
+    payload: GameEvent,
+    phase?: EventPhase,
+    dayNumber?: number,
+  ): void;
+}
+
+function createEventBuffer(
+  state: VillageState,
+  nowMs: number,
+  defaultPhase: EventPhase,
+): EventBuffer {
+  const occurredAt = new Date(nowMs).toISOString();
+  let currentSeq = state.nextSeq;
+  const emitted: GameEventEnvelope[] = [];
+
+  return {
+    occurredAt,
+    emitted,
+    get nextSeq(): number {
+      return currentSeq;
+    },
+    push(
+      visibility: VisibilityScope,
+      payload: GameEvent,
+      phase: EventPhase = defaultPhase,
+      dayNumber: number = state.dayNumber,
+    ): void {
+      const envelope = buildEventEnvelope({
+        seq: currentSeq,
+        villageId: state.villageId,
+        occurredAt,
+        phase,
+        dayNumber,
+        visibility,
+        payload,
+      });
+      currentSeq += 1;
+      emitted.push(envelope);
+    },
+  };
 }
 
 export function buildEventEnvelope(params: {
@@ -38,6 +88,22 @@ export function buildEventEnvelope(params: {
     visibility: params.visibility,
     payload: params.payload,
   };
+}
+
+export function upsertGuardAbilityRecord(
+  records: readonly AbilityHistoryRecord[],
+  record: AbilityHistoryRecord,
+): AbilityHistoryRecord[] {
+  const idx = records.findIndex(
+    (entry) =>
+      entry.dayNumber === record.dayNumber &&
+      entry.actorPlayerId === record.actorPlayerId &&
+      entry.kind === "guard",
+  );
+  if (idx >= 0) {
+    return records.map((entry, i) => (i === idx ? record : entry));
+  }
+  return [...records, record];
 }
 
 function toNonEmptyArray<T>(items: readonly T[]): readonly [T, ...T[]] | null {
@@ -95,77 +161,85 @@ function buildRevealedRoles(players: readonly PlayerState[]): readonly {
   return revealed;
 }
 
-function findPlayerById(
-  players: readonly PlayerState[],
-  playerId: PlayerId,
-): PlayerState | null {
-  for (const player of players) {
-    if (player.playerId === playerId) {
-      return player;
+function resolveNightTargetOrFallback(
+  state: VillageState,
+  actorId: PlayerId,
+  actionKind: "fortune" | "guard",
+  rngState: number,
+): {
+  readonly target: PlayerState | null;
+  readonly isFallback: boolean;
+  readonly rngState: number;
+} {
+  const submitted = state.nightActions[actorId];
+  if (
+    submitted !== undefined &&
+    submitted.actionKind === actionKind &&
+    submitted.targetPlayerId !== actorId
+  ) {
+    const candidate = findPlayerById(state.players, submitted.targetPlayerId);
+    if (candidate?.alive) {
+      return { target: candidate, isFallback: false, rngState };
     }
   }
-  return null;
+  const candidates = toNonEmptyArray(
+    state.players.filter((p) => p.alive && p.playerId !== actorId),
+  );
+  if (candidates !== null) {
+    const [picked, nextRng] = pickOne(rngState, candidates);
+    return { target: picked, isFallback: true, rngState: nextRng };
+  }
+  return { target: null, isFallback: false, rngState };
 }
 
-export function resolveNight(
+function resolvePluralityTarget(
+  entries: Iterable<readonly [PlayerId, number]>,
+  rngState: number,
+): { readonly targetId: PlayerId | null; readonly rngState: number } {
+  let maxVotes = 0;
+  const collected: (readonly [PlayerId, number])[] = [];
+  for (const entry of entries) {
+    collected.push(entry);
+    if (entry[1] > maxVotes) {
+      maxVotes = entry[1];
+    }
+  }
+  const topTargets: PlayerId[] = [];
+  for (const [targetId, count] of collected) {
+    if (count === maxVotes) {
+      topTargets.push(targetId);
+    }
+  }
+  const nonEmptyTop = toNonEmptyArray(topTargets);
+  if (nonEmptyTop === null) {
+    return { targetId: null, rngState };
+  }
+  const [picked, nextRng] = pickOne(rngState, nonEmptyTop);
+  return { targetId: picked, rngState: nextRng };
+}
+
+function resolveSeerFortunes(
   state: VillageState,
-  nowMs: number,
-): ResolutionOutput {
-  const occurredAt = new Date(nowMs).toISOString();
-  let rngState = state.rngState;
-  let nextSeq = state.nextSeq;
-  const emitted: GameEventEnvelope[] = [];
-  const nextAbilityRecords: AbilityHistoryRecord[] | undefined =
-    state.abilityRecords !== undefined ? [...state.abilityRecords] : undefined;
-
-  const pushNightEvent = (
-    visibility: VisibilityScope,
-    payload: GameEvent,
-    phase: EventPhase = "night",
-    dayNumber: number = state.dayNumber,
-  ): void => {
-    const envelope = buildEventEnvelope({
-      seq: nextSeq,
-      villageId: state.villageId,
-      occurredAt,
-      phase,
-      dayNumber,
-      visibility,
-      payload,
-    });
-    nextSeq += 1;
-    emitted.push(envelope);
-  };
-
+  initialRngState: number,
+  buffer: EventBuffer,
+  nextAbilityRecords: AbilityHistoryRecord[] | undefined,
+): number {
+  let rngState = initialRngState;
   for (const player of state.players) {
     if (!player.alive || player.role !== "seer") {
       continue;
     }
-    const submitted = state.nightActions[player.playerId];
-    let target: PlayerState | null = null;
-    if (
-      submitted !== undefined &&
-      submitted.actionKind === "fortune" &&
-      submitted.targetPlayerId !== player.playerId
-    ) {
-      const candidate = findPlayerById(state.players, submitted.targetPlayerId);
-      if (candidate?.alive) {
-        target = candidate;
-      }
-    }
-    if (target === null) {
-      const candidates = toNonEmptyArray(
-        state.players.filter((p) => p.alive && p.playerId !== player.playerId),
-      );
-      if (candidates !== null) {
-        const [picked, nextRng] = pickOne(rngState, candidates);
-        rngState = nextRng;
-        target = picked;
-      }
-    }
+    const resolved = resolveNightTargetOrFallback(
+      state,
+      player.playerId,
+      "fortune",
+      rngState,
+    );
+    rngState = resolved.rngState;
+    const target = resolved.target;
     if (target !== null && target.role !== null) {
       const speciesResult = ROLE_METADATA[target.role].speciesResult;
-      pushNightEvent(
+      buffer.push(
         { kind: "player", playerId: player.playerId },
         {
           kind: "fortune_result",
@@ -183,8 +257,17 @@ export function resolveNight(
       });
     }
   }
+  return rngState;
+}
 
+function resolveWolfAttack(
+  state: VillageState,
+  initialRngState: number,
+  buffer: EventBuffer,
+): { readonly attackTargetId: PlayerId | null; readonly rngState: number } {
+  let rngState = initialRngState;
   let attackTargetId: PlayerId | null = null;
+
   if (state.dayNumber === 1) {
     for (const player of state.players) {
       if (player.isDummy && player.alive) {
@@ -192,153 +275,135 @@ export function resolveNight(
         break;
       }
     }
-  } else {
-    const aliveWolves = state.players.filter(
-      (p) => p.alive && p.role === "werewolf",
+    return { attackTargetId, rngState };
+  }
+
+  const aliveWolves = state.players.filter(
+    (p) => p.alive && p.role === "werewolf",
+  );
+  const voteCounts = new Map<PlayerId, number>();
+  const firstVoter = new Map<PlayerId, PlayerId>();
+
+  for (const wolf of aliveWolves) {
+    const submitted = state.nightActions[wolf.playerId];
+    if (submitted === undefined || submitted.actionKind !== "attack") {
+      continue;
+    }
+    const candidate = findPlayerById(state.players, submitted.targetPlayerId);
+    if (
+      candidate === null ||
+      !candidate.alive ||
+      candidate.role === "werewolf"
+    ) {
+      continue;
+    }
+    voteCounts.set(
+      candidate.playerId,
+      (voteCounts.get(candidate.playerId) ?? 0) + 1,
     );
-    const voteCounts = new Map<PlayerId, number>();
-    const firstVoter = new Map<PlayerId, PlayerId>();
-
-    for (const wolf of aliveWolves) {
-      const submitted = state.nightActions[wolf.playerId];
-      if (submitted === undefined || submitted.actionKind !== "attack") {
-        continue;
-      }
-      const candidate = findPlayerById(state.players, submitted.targetPlayerId);
-      if (
-        candidate === null ||
-        !candidate.alive ||
-        candidate.role === "werewolf"
-      ) {
-        continue;
-      }
-      voteCounts.set(
-        candidate.playerId,
-        (voteCounts.get(candidate.playerId) ?? 0) + 1,
-      );
-      if (!firstVoter.has(candidate.playerId)) {
-        firstVoter.set(candidate.playerId, wolf.playerId);
-      }
-    }
-
-    let selectedByPlayerId: PlayerId | null = null;
-    if (voteCounts.size > 0) {
-      let maxVotes = 0;
-      for (const count of voteCounts.values()) {
-        if (count > maxVotes) {
-          maxVotes = count;
-        }
-      }
-      const topTargets: PlayerId[] = [];
-      for (const [targetId, count] of voteCounts.entries()) {
-        if (count === maxVotes) {
-          topTargets.push(targetId);
-        }
-      }
-      const nonEmptyTop = toNonEmptyArray(topTargets);
-      if (nonEmptyTop !== null) {
-        const [picked, nextRng] = pickOne(rngState, nonEmptyTop);
-        rngState = nextRng;
-        attackTargetId = picked;
-        selectedByPlayerId = firstVoter.get(picked) ?? null;
-      }
-    } else {
-      const nonWolves = toNonEmptyArray(
-        state.players.filter((p) => p.alive && p.role !== "werewolf"),
-      );
-      const firstWolf = aliveWolves[0];
-      if (nonWolves !== null && firstWolf !== undefined) {
-        const [picked, nextRng] = pickOne(rngState, nonWolves);
-        rngState = nextRng;
-        attackTargetId = picked.playerId;
-        selectedByPlayerId = firstWolf.playerId;
-      }
-    }
-
-    if (attackTargetId !== null && selectedByPlayerId !== null) {
-      pushNightEvent(
-        { kind: "wolves" },
-        {
-          kind: "wolf_attack_selected",
-          selectedByPlayerId,
-          targetPlayerId: attackTargetId,
-        },
-      );
+    if (!firstVoter.has(candidate.playerId)) {
+      firstVoter.set(candidate.playerId, wolf.playerId);
     }
   }
 
+  let selectedByPlayerId: PlayerId | null = null;
+  if (voteCounts.size > 0) {
+    const plurality = resolvePluralityTarget(voteCounts.entries(), rngState);
+    rngState = plurality.rngState;
+    if (plurality.targetId !== null) {
+      attackTargetId = plurality.targetId;
+      selectedByPlayerId = firstVoter.get(plurality.targetId) ?? null;
+    }
+  } else {
+    const nonWolves = toNonEmptyArray(
+      state.players.filter((p) => p.alive && p.role !== "werewolf"),
+    );
+    const firstWolf = aliveWolves[0];
+    if (nonWolves !== null && firstWolf !== undefined) {
+      const [picked, nextRng] = pickOne(rngState, nonWolves);
+      rngState = nextRng;
+      attackTargetId = picked.playerId;
+      selectedByPlayerId = firstWolf.playerId;
+    }
+  }
+
+  if (attackTargetId !== null && selectedByPlayerId !== null) {
+    buffer.push(
+      { kind: "wolves" },
+      {
+        kind: "wolf_attack_selected",
+        selectedByPlayerId,
+        targetPlayerId: attackTargetId,
+      },
+    );
+  }
+
+  return { attackTargetId, rngState };
+}
+
+function resolveBodyguardProtections(
+  state: VillageState,
+  initialRngState: number,
+  buffer: EventBuffer,
+  initialAbilityRecords: AbilityHistoryRecord[] | undefined,
+): {
+  readonly protectedIds: ReadonlySet<PlayerId>;
+  readonly rngState: number;
+  readonly nextAbilityRecords: AbilityHistoryRecord[] | undefined;
+} {
+  let rngState = initialRngState;
+  let nextAbilityRecords = initialAbilityRecords;
   const protectedIds = new Set<PlayerId>();
-  if (state.dayNumber >= 2) {
-    for (const player of state.players) {
-      if (!player.alive || player.role !== "bodyguard") {
-        continue;
-      }
-      const submitted = state.nightActions[player.playerId];
-      let guardTargetId: PlayerId | null = null;
-      if (
-        submitted !== undefined &&
-        submitted.actionKind === "guard" &&
-        submitted.targetPlayerId !== player.playerId
-      ) {
-        const candidate = findPlayerById(
-          state.players,
-          submitted.targetPlayerId,
+
+  if (state.dayNumber < 2) {
+    return { protectedIds, rngState, nextAbilityRecords };
+  }
+
+  for (const player of state.players) {
+    if (!player.alive || player.role !== "bodyguard") {
+      continue;
+    }
+    const resolved = resolveNightTargetOrFallback(
+      state,
+      player.playerId,
+      "guard",
+      rngState,
+    );
+    rngState = resolved.rngState;
+    if (resolved.target !== null) {
+      const guardTargetId = resolved.target.playerId;
+      protectedIds.add(guardTargetId);
+      if (resolved.isFallback) {
+        buffer.push(
+          { kind: "player", playerId: player.playerId },
+          {
+            kind: "guard_submitted",
+            bodyguardPlayerId: player.playerId,
+            targetPlayerId: guardTargetId,
+          },
         );
-        if (candidate?.alive) {
-          guardTargetId = candidate.playerId;
+        if (nextAbilityRecords !== undefined) {
+          nextAbilityRecords = upsertGuardAbilityRecord(nextAbilityRecords, {
+            dayNumber: state.dayNumber,
+            actorPlayerId: player.playerId,
+            kind: "guard",
+            targetPlayerId: guardTargetId,
+          });
         }
-      }
-      if (guardTargetId === null) {
-        const candidates = toNonEmptyArray(
-          state.players.filter(
-            (p) => p.alive && p.playerId !== player.playerId,
-          ),
-        );
-        if (candidates !== null) {
-          const [picked, nextRng] = pickOne(rngState, candidates);
-          rngState = nextRng;
-          guardTargetId = picked.playerId;
-        }
-      }
-      if (guardTargetId !== null) {
-        protectedIds.add(guardTargetId);
       }
     }
   }
 
-  const victimPlayerIds: PlayerId[] =
-    attackTargetId !== null && !protectedIds.has(attackTargetId)
-      ? [attackTargetId]
-      : [];
+  return { protectedIds, rngState, nextAbilityRecords };
+}
 
-  const updatedPlayers: PlayerState[] = state.players.map((player) => {
-    const killed = victimPlayerIds.includes(player.playerId);
-    return {
-      ...player,
-      alive: killed ? false : player.alive,
-      dailySpeechCount: 0,
-      lastSpeechAtMs: null,
-    };
-  });
-
-  pushNightEvent(
-    { kind: "public" },
-    {
-      kind: "night_victims_revealed",
-      victimPlayerIds,
-    },
-  );
-
-  const updatedHistory = upsertDailyHistory(
-    state.dailyHistory,
-    state.dayNumber,
-    (existing) => ({
-      dayNumber: state.dayNumber,
-      executedPlayerId: existing !== null ? existing.executedPlayerId : null,
-      victimPlayerIds,
-    }),
-  );
-
+function buildDayDigest(params: {
+  readonly state: VillageState;
+  readonly updatedPlayers: readonly PlayerState[];
+  readonly updatedHistory: readonly DailyHistoryEntry[];
+  readonly victimPlayerIds: readonly PlayerId[];
+}): Extract<GameEvent, { readonly kind: "day_digest" }> {
+  const { state, updatedPlayers, updatedHistory, victimPlayerIds } = params;
   const dayHistoryEntry = updatedHistory.find(
     (entry) => entry.dayNumber === state.dayNumber,
   );
@@ -347,16 +412,22 @@ export function resolveNight(
     state.latestVoteTally.dayNumber === state.dayNumber
       ? state.latestVoteTally
       : null;
-  const voteTalliedEvent =
-    matchingTally === null
-      ? [...state.events]
-          .reverse()
-          .find(
-            (event) =>
-              event.dayNumber === state.dayNumber &&
-              event.payload.kind === "vote_tallied",
-          )
-      : undefined;
+
+  let voteTalliedEvent: GameEventEnvelope | undefined;
+  if (matchingTally === null) {
+    for (let i = state.events.length - 1; i >= 0; i -= 1) {
+      const event = state.events[i];
+      if (
+        event !== undefined &&
+        event.dayNumber === state.dayNumber &&
+        event.payload.kind === "vote_tallied"
+      ) {
+        voteTalliedEvent = event;
+        break;
+      }
+    }
+  }
+
   const digestVoteCounts =
     matchingTally !== null
       ? matchingTally.counts
@@ -372,25 +443,52 @@ export function resolveNight(
         ? voteTalliedEvent.payload.ballots
         : [];
 
-  pushNightEvent(
-    { kind: "public" },
-    {
-      kind: "day_digest",
-      dayNumber: state.dayNumber,
-      executedPlayerId:
-        dayHistoryEntry !== undefined ? dayHistoryEntry.executedPlayerId : null,
-      victimPlayerIds,
-      voteCounts: digestVoteCounts,
-      voteBallots: digestVoteBallots,
-      alivePlayerIds: updatedPlayers
-        .filter((p) => p.alive)
-        .map((p) => p.playerId),
-    },
-  );
+  return {
+    kind: "day_digest",
+    dayNumber: state.dayNumber,
+    executedPlayerId:
+      dayHistoryEntry !== undefined ? dayHistoryEntry.executedPlayerId : null,
+    victimPlayerIds,
+    voteCounts: digestVoteCounts,
+    voteBallots: digestVoteBallots,
+    alivePlayerIds: updatedPlayers
+      .filter((p) => p.alive)
+      .map((p) => p.playerId),
+  };
+}
+
+function finalizePhaseOrEndGame(params: {
+  readonly state: VillageState;
+  readonly nowMs: number;
+  readonly rngState: number;
+  readonly updatedPlayers: readonly PlayerState[];
+  readonly updatedHistory: readonly DailyHistoryEntry[];
+  readonly nextAbilityRecords: readonly AbilityHistoryRecord[] | undefined;
+  readonly latestVoteTally: LatestVoteTally | undefined;
+  readonly fromPhase: "night" | "vote";
+  readonly toPhase: "day" | "night";
+  readonly nextDayNumber: number;
+  readonly nextPhaseDurationMs: number;
+  readonly buffer: EventBuffer;
+}): ResolutionOutput {
+  const {
+    state,
+    nowMs,
+    rngState,
+    updatedPlayers,
+    updatedHistory,
+    nextAbilityRecords,
+    latestVoteTally,
+    fromPhase,
+    toPhase,
+    nextDayNumber,
+    nextPhaseDurationMs,
+    buffer,
+  } = params;
 
   const winner = evaluateWinner(updatedPlayers);
   if (winner !== null) {
-    pushNightEvent(
+    buffer.push(
       { kind: "public" },
       {
         kind: "game_ended",
@@ -408,54 +506,136 @@ export function resolveNight(
       phase: "epilogue",
       phaseEndsAtMs: null,
       rngState,
-      nextSeq,
+      nextSeq: buffer.nextSeq,
       players: updatedPlayers,
       votes: {},
       nightActions: {},
       dailyHistory: updatedHistory,
-      events: [...state.events, ...emitted],
+      events: [...state.events, ...buffer.emitted],
       ...(nextAbilityRecords !== undefined
         ? { abilityRecords: nextAbilityRecords }
         : {}),
-      latestVoteTally: undefined,
+      latestVoteTally,
     };
-    return { state: nextState, emittedEvents: emitted };
+    return { state: nextState, emittedEvents: buffer.emitted };
   }
 
-  const nextDayNumber = state.dayNumber + 1;
-  const nextPhaseEndsAtMs = nowMs + state.config.dayDurationMs;
-  pushNightEvent(
+  const nextPhaseEndsAtMs = nowMs + nextPhaseDurationMs;
+  buffer.push(
     { kind: "public" },
     {
       kind: "phase_changed",
-      fromPhase: "night",
-      toPhase: "day",
+      fromPhase,
+      toPhase,
       dayNumber: nextDayNumber,
       phaseEndsAt: new Date(nextPhaseEndsAtMs).toISOString(),
     },
-    "day",
+    toPhase,
     nextDayNumber,
   );
 
   const nextState: VillageState = {
     ...state,
-    phase: "day",
+    phase: toPhase,
     dayNumber: nextDayNumber,
     phaseEndsAtMs: nextPhaseEndsAtMs,
     rngState,
-    nextSeq,
+    nextSeq: buffer.nextSeq,
     players: updatedPlayers,
     votes: {},
     nightActions: {},
     dailyHistory: updatedHistory,
-    events: [...state.events, ...emitted],
+    events: [...state.events, ...buffer.emitted],
     ...(nextAbilityRecords !== undefined
       ? { abilityRecords: nextAbilityRecords }
       : {}),
-    latestVoteTally: undefined,
+    latestVoteTally,
   };
 
-  return { state: nextState, emittedEvents: emitted };
+  return { state: nextState, emittedEvents: buffer.emitted };
+}
+
+export function resolveNight(
+  state: VillageState,
+  nowMs: number,
+): ResolutionOutput {
+  const buffer = createEventBuffer(state, nowMs, "night");
+  let rngState = state.rngState;
+  let nextAbilityRecords: AbilityHistoryRecord[] | undefined =
+    state.abilityRecords !== undefined ? [...state.abilityRecords] : undefined;
+
+  rngState = resolveSeerFortunes(state, rngState, buffer, nextAbilityRecords);
+
+  const attack = resolveWolfAttack(state, rngState, buffer);
+  rngState = attack.rngState;
+
+  const protection = resolveBodyguardProtections(
+    state,
+    rngState,
+    buffer,
+    nextAbilityRecords,
+  );
+  rngState = protection.rngState;
+  nextAbilityRecords = protection.nextAbilityRecords;
+
+  const victimPlayerIds: PlayerId[] =
+    attack.attackTargetId !== null &&
+    !protection.protectedIds.has(attack.attackTargetId)
+      ? [attack.attackTargetId]
+      : [];
+
+  const updatedPlayers: PlayerState[] = state.players.map((player) => {
+    const killed = victimPlayerIds.includes(player.playerId);
+    return {
+      ...player,
+      alive: killed ? false : player.alive,
+      dailySpeechCount: 0,
+      lastSpeechAtMs: null,
+    };
+  });
+
+  buffer.push(
+    { kind: "public" },
+    {
+      kind: "night_victims_revealed",
+      victimPlayerIds,
+    },
+  );
+
+  const updatedHistory = upsertDailyHistory(
+    state.dailyHistory,
+    state.dayNumber,
+    (existing) => ({
+      dayNumber: state.dayNumber,
+      executedPlayerId: existing !== null ? existing.executedPlayerId : null,
+      victimPlayerIds,
+    }),
+  );
+
+  buffer.push(
+    { kind: "public" },
+    buildDayDigest({
+      state,
+      updatedPlayers,
+      updatedHistory,
+      victimPlayerIds,
+    }),
+  );
+
+  return finalizePhaseOrEndGame({
+    state,
+    nowMs,
+    rngState,
+    updatedPlayers,
+    updatedHistory,
+    nextAbilityRecords,
+    latestVoteTally: undefined,
+    fromPhase: "night",
+    toPhase: "day",
+    nextDayNumber: state.dayNumber + 1,
+    nextPhaseDurationMs: state.config.dayDurationMs,
+    buffer,
+  });
 }
 
 export function resolveDay(
@@ -496,31 +676,10 @@ export function resolveVote(
   state: VillageState,
   nowMs: number,
 ): ResolutionOutput {
-  const occurredAt = new Date(nowMs).toISOString();
+  const buffer = createEventBuffer(state, nowMs, "vote");
   let rngState = state.rngState;
-  let nextSeq = state.nextSeq;
-  const emitted: GameEventEnvelope[] = [];
   const nextAbilityRecords: AbilityHistoryRecord[] | undefined =
     state.abilityRecords !== undefined ? [...state.abilityRecords] : undefined;
-
-  const pushVoteEvent = (
-    visibility: VisibilityScope,
-    payload: GameEvent,
-    phase: EventPhase = "vote",
-    dayNumber: number = state.dayNumber,
-  ): void => {
-    const envelope = buildEventEnvelope({
-      seq: nextSeq,
-      villageId: state.villageId,
-      occurredAt,
-      phase,
-      dayNumber,
-      visibility,
-      payload,
-    });
-    nextSeq += 1;
-    emitted.push(envelope);
-  };
 
   const alivePlayers = state.players.filter((p) => p.alive);
   const ballots: {
@@ -568,7 +727,7 @@ export function resolveVote(
     }
   }
 
-  pushVoteEvent(
+  buffer.push(
     { kind: "public" },
     {
       kind: "vote_tallied",
@@ -577,31 +736,23 @@ export function resolveVote(
     },
   );
 
-  let maxVotes = 0;
-  for (const entry of counts) {
-    if (entry.count > maxVotes) {
-      maxVotes = entry.count;
-    }
-  }
-
-  const topCandidates = toNonEmptyArray(
-    counts
-      .filter((entry) => entry.count === maxVotes)
-      .map((entry) => entry.targetPlayerId),
+  const plurality = resolvePluralityTarget(
+    counts.map((entry) => [entry.targetPlayerId, entry.count] as const),
+    rngState,
   );
+  rngState = plurality.rngState;
 
   let executedTarget: PlayerState | null = null;
   let updatedPlayers: PlayerState[] = [...state.players];
 
-  if (topCandidates !== null) {
-    const [executedId, nextRng] = pickOne(rngState, topCandidates);
-    rngState = nextRng;
+  if (plurality.targetId !== null) {
+    const executedId = plurality.targetId;
     updatedPlayers = state.players.map((player) =>
       player.playerId === executedId ? { ...player, alive: false } : player,
     );
     executedTarget = findPlayerById(updatedPlayers, executedId);
 
-    pushVoteEvent(
+    buffer.push(
       { kind: "public" },
       {
         kind: "player_executed",
@@ -614,7 +765,7 @@ export function resolveVote(
     const speciesResult = ROLE_METADATA[executedTarget.role].speciesResult;
     for (const player of updatedPlayers) {
       if (player.alive && player.role === "medium") {
-        pushVoteEvent(
+        buffer.push(
           { kind: "medium" },
           {
             kind: "medium_result",
@@ -646,76 +797,24 @@ export function resolveVote(
     }),
   );
 
-  const latestVoteTally = {
+  const latestVoteTally: LatestVoteTally = {
     dayNumber: state.dayNumber,
     counts,
     ballots,
   };
 
-  const winner = evaluateWinner(updatedPlayers);
-  if (winner !== null) {
-    pushVoteEvent(
-      { kind: "public" },
-      {
-        kind: "game_ended",
-        winner,
-        reason: gameEndReason(winner),
-        revealedRoles: buildRevealedRoles(updatedPlayers),
-      },
-      "epilogue",
-      state.dayNumber,
-    );
-
-    const nextState: VillageState = {
-      ...state,
-      status: "epilogue",
-      phase: "epilogue",
-      phaseEndsAtMs: null,
-      rngState,
-      nextSeq,
-      players: updatedPlayers,
-      votes: {},
-      nightActions: {},
-      dailyHistory: updatedHistory,
-      events: [...state.events, ...emitted],
-      ...(nextAbilityRecords !== undefined
-        ? { abilityRecords: nextAbilityRecords }
-        : {}),
-      latestVoteTally,
-    };
-    return { state: nextState, emittedEvents: emitted };
-  }
-
-  const nextPhaseEndsAtMs = nowMs + state.config.nightDurationMs;
-  pushVoteEvent(
-    { kind: "public" },
-    {
-      kind: "phase_changed",
-      fromPhase: "vote",
-      toPhase: "night",
-      dayNumber: state.dayNumber,
-      phaseEndsAt: new Date(nextPhaseEndsAtMs).toISOString(),
-    },
-    "night",
-    state.dayNumber,
-  );
-
-  const nextState: VillageState = {
-    ...state,
-    phase: "night",
-    phaseEndsAtMs: nextPhaseEndsAtMs,
+  return finalizePhaseOrEndGame({
+    state,
+    nowMs,
     rngState,
-    nextSeq,
-    players: updatedPlayers,
-    votes: {},
-    nightActions: {},
-    dailyHistory: updatedHistory,
-    events: [...state.events, ...emitted],
-    ...(nextAbilityRecords !== undefined
-      ? { abilityRecords: nextAbilityRecords }
-      : {}),
+    updatedPlayers,
+    updatedHistory,
+    nextAbilityRecords,
     latestVoteTally,
-  };
-
-  return { state: nextState, emittedEvents: emitted };
+    fromPhase: "vote",
+    toPhase: "night",
+    nextDayNumber: state.dayNumber,
+    nextPhaseDurationMs: state.config.nightDurationMs,
+    buffer,
+  });
 }

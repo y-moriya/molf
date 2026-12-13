@@ -2341,4 +2341,226 @@ describe("@molf/engine visibility & security", () => {
       expect(leanState.events).toHaveLength(0);
     });
   });
+
+  describe("8. 狩人 abilityRecords と events フォールバックの一貫性", () => {
+    function setupNight2WithLivingBodyguard(villageIdRaw: string) {
+      const clock = new TestClock();
+      const { state: started } = setupStartedVillage({
+        villageIdRaw,
+        composition: EIGHT_PLAYER_COMPOSITION,
+        hopeRoles: [
+          { hopeRole: "villager", participantKind: "human" },
+          { hopeRole: "villager", participantKind: "human" },
+          { hopeRole: "werewolf", participantKind: "human" },
+          { hopeRole: "madman", participantKind: "human" },
+          { hopeRole: "seer", participantKind: "human" },
+          { hopeRole: "medium", participantKind: "human" },
+          { hopeRole: "bodyguard", participantKind: "human" },
+        ],
+        openVote: true,
+        clock,
+        rngSeed: 101,
+      });
+
+      const seer = findPlayerByRole(started, "seer");
+      const bodyguard = findPlayerByRole(started, "bodyguard");
+      const wolf = findPlayerByRole(started, "werewolf");
+
+      let state = mustApply(
+        started,
+        {
+          kind: "advance_phase",
+          expectedPhase: "night",
+          expectedDayNumber: 1,
+        },
+        clock.advance(60_000),
+      );
+      state = mustApply(
+        state,
+        {
+          kind: "advance_phase",
+          expectedPhase: "day",
+          expectedDayNumber: 2,
+        },
+        clock.advance(60_000),
+      );
+
+      const executeTarget = state.players.find(
+        (p) =>
+          p.alive &&
+          p.playerId !== bodyguard.playerId &&
+          p.playerId !== wolf.playerId &&
+          p.playerId !== seer.playerId &&
+          !p.isDummy,
+      );
+      if (executeTarget === undefined) {
+        throw new Error("Missing executeTarget");
+      }
+      for (const p of state.players) {
+        if (!p.alive || p.userId === null) continue;
+        const target =
+          p.playerId === executeTarget.playerId
+            ? seer.playerId
+            : executeTarget.playerId;
+        state = mustApply(
+          state,
+          {
+            kind: "cast_vote",
+            clientActionId: clock.nextActionId("vote"),
+            actor: makePrincipal(p.userId),
+            targetPlayerId: target,
+          },
+          clock.advance(100),
+        );
+      }
+
+      state = mustApply(
+        state,
+        {
+          kind: "advance_phase",
+          expectedPhase: "vote",
+          expectedDayNumber: 2,
+        },
+        clock.advance(60_000),
+      );
+      expect(state.phase).toBe("night");
+      expect(state.dayNumber).toBe(2);
+      const aliveBg = state.players.find(
+        (p) => p.playerId === bodyguard.playerId && p.alive,
+      );
+      expect(aliveBg).toBeDefined();
+
+      return { state, clock, bodyguard, seer, wolf };
+    }
+
+    it("resubmitting a guard target in the same night produces 1 upserted record and matches events fallback", () => {
+      const {
+        state: night2,
+        clock,
+        bodyguard,
+        seer,
+        wolf,
+      } = setupNight2WithLivingBodyguard("v_guard_upsert_01");
+
+      const candidates = night2.players.filter(
+        (p) =>
+          p.alive &&
+          p.playerId !== bodyguard.playerId &&
+          p.playerId !== seer.playerId &&
+          p.playerId !== wolf.playerId,
+      );
+      const firstTarget = candidates[0] ?? seer;
+      const secondTarget = seer;
+      expect(firstTarget.playerId).not.toBe(secondTarget.playerId);
+
+      const bgPrincipal = makePrincipal(mustUserIdOf(bodyguard));
+      const afterFirst = mustApply(
+        night2,
+        {
+          kind: "submit_night_action",
+          clientActionId: clock.nextActionId("guard"),
+          actor: bgPrincipal,
+          actionKind: "guard",
+          targetPlayerId: firstTarget.playerId,
+        },
+        clock.advance(100),
+      );
+      const afterSecond = mustApply(
+        afterFirst,
+        {
+          kind: "submit_night_action",
+          clientActionId: clock.nextActionId("guard"),
+          actor: bgPrincipal,
+          actionKind: "guard",
+          targetPlayerId: secondTarget.playerId,
+        },
+        clock.advance(100),
+      );
+
+      const day2Guards = (afterSecond.abilityRecords ?? []).filter(
+        (r) =>
+          r.dayNumber === 2 &&
+          r.actorPlayerId === bodyguard.playerId &&
+          r.kind === "guard",
+      );
+      expect(day2Guards).toEqual([
+        {
+          dayNumber: 2,
+          actorPlayerId: bodyguard.playerId,
+          kind: "guard",
+          targetPlayerId: secondTarget.playerId,
+        },
+      ]);
+
+      const bgViewer: Viewer = {
+        kind: "user",
+        userId: mustUserIdOf(bodyguard),
+      };
+      const withRecords = projectStateForViewer(afterSecond, bgViewer);
+      const fromEvents = projectStateForViewer(
+        { ...afterSecond, abilityRecords: undefined },
+        bgViewer,
+      );
+      expect(withRecords.privateAbilityHistory).toEqual([
+        {
+          dayNumber: 2,
+          kind: "guard",
+          targetPlayerId: secondTarget.playerId,
+        },
+      ]);
+      expect(fromEvents).toEqual(withRecords);
+    });
+
+    it("fallback random guard on night >= 2 records guard_submitted and matches events fallback", () => {
+      const {
+        state: night2,
+        clock,
+        bodyguard,
+        seer,
+      } = setupNight2WithLivingBodyguard("v_guard_fallback_01");
+
+      const day3 = mustApply(
+        night2,
+        {
+          kind: "advance_phase",
+          expectedPhase: "night",
+          expectedDayNumber: 2,
+        },
+        clock.advance(60_000),
+      );
+
+      const bgViewer: Viewer = {
+        kind: "user",
+        userId: mustUserIdOf(bodyguard),
+      };
+      const seerViewer: Viewer = {
+        kind: "user",
+        userId: mustUserIdOf(seer),
+      };
+
+      const bgEvents = projectEventsForViewer(day3.events, bgViewer, day3);
+      const guardEvents = eventsOfKind(bgEvents, "guard_submitted");
+      expect(guardEvents).toHaveLength(1);
+      const fallbackTargetId = guardEvents[0]?.payload.targetPlayerId;
+      expect(fallbackTargetId).toBeDefined();
+      expect(fallbackTargetId).not.toBe(bodyguard.playerId);
+
+      const seerEvents = projectEventsForViewer(day3.events, seerViewer, day3);
+      expect(eventsOfKind(seerEvents, "guard_submitted")).toHaveLength(0);
+
+      const withRecords = projectStateForViewer(day3, bgViewer);
+      const fromEvents = projectStateForViewer(
+        { ...day3, abilityRecords: undefined },
+        bgViewer,
+      );
+      expect(withRecords.privateAbilityHistory).toEqual([
+        {
+          dayNumber: 2,
+          kind: "guard",
+          targetPlayerId: fallbackTargetId,
+        },
+      ]);
+      expect(fromEvents).toEqual(withRecords);
+    });
+  });
 });

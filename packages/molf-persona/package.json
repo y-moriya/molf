@@ -3,8 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./log-extract": "./src/log-extract/index.ts"
   },
   "dependencies": {
     "@molf/engine": "workspace:*"

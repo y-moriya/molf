@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createPersonaDraftFromVanilla,
+  PERSONA_LIMITS,
   parsePersonaDocument,
   patchPersonaDraft,
   ROLE_IDS,
@@ -42,6 +43,15 @@ describe("@molf/persona", () => {
         [...SITUATION_TAGS].sort(),
       );
       expect(result.value).toEqual(VANILLA_PERSONA);
+    });
+
+    it("exports PERSONA_LIMITS matching boundary validation caps", () => {
+      expect(PERSONA_LIMITS.nameMax).toBe(64);
+      expect(PERSONA_LIMITS.lengthRangeMin).toBe(20);
+      expect(PERSONA_LIMITS.lengthRangeMax).toBe(400);
+      expect(PERSONA_LIMITS.fewShotExamplesMaxCount).toBe(12);
+      expect(PERSONA_LIMITS.fewShotTotalUtteranceCharsMax).toBe(2400);
+      expect(PERSONA_LIMITS.conversationSummaryMax).toBe(1000);
     });
   });
 
