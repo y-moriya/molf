@@ -15,7 +15,7 @@ import {
 } from "@molf/mcp";
 import { VANILLA_PERSONA } from "@molf/persona";
 import { redactSecrets } from "./config";
-import type { RunnerLlmAdapter } from "./llm-adapter";
+import type { LlmDecisionOutput, RunnerLlmAdapter } from "./llm-adapter";
 import {
   applyNotebookPatch,
   loadNotebook,
@@ -91,24 +91,13 @@ export interface MolfGameDriverResult {
   readonly finalResult: Record<string, unknown> | null;
 }
 
-const DEFAULT_WAKE_ON: readonly WakeOnCondition[] = [
-  "phase_change",
-  "vote_start",
-  "night_action_required",
-  "resolution",
-  "day_digest",
-  "game_end",
-  "deadline_approaching",
-  "speech_batch",
-  "mention_or_question",
-  "system_message",
-];
+const DEFAULT_WAKE_ON: readonly WakeOnCondition[] = WAKE_ON_CONDITIONS;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readToolText(res: unknown): string {
+export function readToolText(res: unknown): string {
   if (!isPlainObject(res) || !Array.isArray(res.content)) {
     return "";
   }
@@ -125,7 +114,7 @@ function readToolText(res: unknown): string {
   return parts.join("\n");
 }
 
-function parseToolPayload(res: unknown): Record<string, unknown> {
+export function parseToolPayload(res: unknown): Record<string, unknown> {
   if (isPlainObject(res) && isPlainObject(res.structuredContent)) {
     return res.structuredContent;
   }
@@ -161,6 +150,35 @@ function isUnknownTurnContextError(message: string): boolean {
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+function extractAppliedSeq(res: Record<string, unknown>): number | null {
+  if (typeof res.appliedEventSeq === "number") {
+    return res.appliedEventSeq;
+  }
+  if (typeof res.seq === "number") {
+    return res.seq;
+  }
+  return null;
+}
+
+function bumpNotebookSeq(
+  notebook: VillageNotebookState,
+  res: Record<string, unknown>,
+): VillageNotebookState {
+  const seq = extractAppliedSeq(res);
+  if (seq === null) {
+    return notebook;
+  }
+  return {
+    ...notebook,
+    lastSeq: Math.max(notebook.lastSeq, seq),
+  };
+}
+
+type DriverCallToolFn = (
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
 
 export class MolfGameDriver {
   private stopRequested = false;
@@ -198,6 +216,169 @@ export class MolfGameDriver {
       ...partial,
     };
     this.options.onStatusChange?.(this.status);
+  }
+
+  private async handleTerminalStatus(params: {
+    readonly status: string | undefined;
+    readonly notebook: VillageNotebookState;
+    readonly waitCalls: number;
+    readonly decisionTurns: number;
+    readonly callTool: DriverCallToolFn;
+    readonly saveBeforeFetch?: boolean;
+  }): Promise<MolfGameDriverResult | null> {
+    const { status, notebook, waitCalls, decisionTurns, callTool } = params;
+    if (status === "epilogue" || status === "archived") {
+      if (params.saveBeforeFetch) {
+        saveNotebook(notebook, this.options.notebookDir);
+      }
+      const finalResult = await callTool("get_game_result", {
+        villageId: this.options.villageId,
+        responseFormat: "text_only",
+      });
+      const totals = summarizeNotebookUsage(notebook);
+      this.updateStatus({
+        state: "finished",
+        currentPhase: status,
+        lastSeq: notebook.lastSeq,
+        waitCalls,
+        decisionTurns,
+        ...totals,
+      });
+      return {
+        villageId: this.options.villageId,
+        playerId: notebook.playerId,
+        finalStatus: status,
+        waitCalls,
+        decisionTurns,
+        ...totals,
+        finalResult,
+      };
+    }
+    if (status === "abandoned") {
+      if (params.saveBeforeFetch) {
+        saveNotebook(notebook, this.options.notebookDir);
+      }
+      const totals = summarizeNotebookUsage(notebook);
+      this.updateStatus({ state: "finished", currentPhase: "abandoned" });
+      return {
+        villageId: this.options.villageId,
+        playerId: notebook.playerId,
+        finalStatus: "abandoned",
+        waitCalls,
+        decisionTurns,
+        ...totals,
+        finalResult: null,
+      };
+    }
+    return null;
+  }
+
+  private async applyTurnDecision(params: {
+    readonly decision: LlmDecisionOutput;
+    readonly packet: TurnContextPacket;
+    readonly day: number;
+    readonly notebook: VillageNotebookState;
+    readonly spokenDays: Set<number>;
+    readonly votedDays: Set<number>;
+    readonly nightActedDays: Set<number>;
+    readonly lastSpeechSentAtMs: number;
+    readonly speechCooldownMs: number;
+    readonly callTool: DriverCallToolFn;
+  }): Promise<{
+    notebook: VillageNotebookState;
+    lastSpeechSentAtMs: number;
+  }> {
+    const {
+      decision,
+      packet,
+      day,
+      spokenDays,
+      votedDays,
+      nightActedDays,
+      speechCooldownMs,
+      callTool,
+    } = params;
+    let notebook = params.notebook;
+    let lastSpeechSentAtMs = params.lastSpeechSentAtMs;
+
+    if (
+      decision.nightAction !== null &&
+      packet.phaseInfo.phase === "night" &&
+      !nightActedDays.has(day)
+    ) {
+      try {
+        const actionRes = await callTool("submit_night_action", {
+          villageId: this.options.villageId,
+          actionKind: decision.nightAction.actionKind,
+          targetPlayerId: decision.nightAction.targetPlayerId,
+          responseFormat: "text_only",
+        });
+        nightActedDays.add(day);
+        notebook = bumpNotebookSeq(notebook, actionRes);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!isIgnorableActionError(msg)) {
+          throw err;
+        }
+      }
+    }
+
+    if (
+      decision.vote !== null &&
+      packet.phaseInfo.phase === "vote" &&
+      !votedDays.has(day)
+    ) {
+      try {
+        const voteRes = await callTool("cast_vote", {
+          villageId: this.options.villageId,
+          targetPlayerId: decision.vote.targetPlayerId,
+          responseFormat: "text_only",
+        });
+        votedDays.add(day);
+        notebook = bumpNotebookSeq(notebook, voteRes);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!isIgnorableActionError(msg)) {
+          throw err;
+        }
+      }
+    }
+
+    for (const speech of decision.speeches) {
+      if (
+        speech.channel === "public" &&
+        packet.phaseInfo.phase === "day" &&
+        lastSpeechSentAtMs > 0
+      ) {
+        const elapsed = Date.now() - lastSpeechSentAtMs;
+        if (elapsed < speechCooldownMs) {
+          await sleep(speechCooldownMs - elapsed);
+        }
+      }
+      try {
+        const speechRes = await callTool("post_speech", {
+          villageId: this.options.villageId,
+          channel: speech.channel,
+          content: speech.content,
+          ...(speech.replyToSeq !== undefined
+            ? { replyToSeq: speech.replyToSeq }
+            : {}),
+          responseFormat: "text_only",
+        });
+        if (speech.channel === "public") {
+          spokenDays.add(day);
+          lastSpeechSentAtMs = Date.now();
+        }
+        notebook = bumpNotebookSeq(notebook, speechRes);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!isIgnorableActionError(msg)) {
+          throw err;
+        }
+      }
+    }
+
+    return { notebook, lastSpeechSentAtMs };
   }
 
   async run(): Promise<MolfGameDriverResult> {
@@ -323,8 +504,11 @@ export class MolfGameDriver {
     const waitTimeoutSeconds = this.options.waitTimeoutSeconds ?? 45;
     const speechCooldownMs = this.options.speechCooldownMs ?? 5_100;
 
-    const executeDecisionTurn = async (wakeReason: string): Promise<void> => {
-      const packet = await fetchTurnContextPacket();
+    const executeDecisionTurn = async (
+      wakeReason: string,
+      preloadedPacket?: TurnContextPacket,
+    ): Promise<void> => {
+      const packet = preloadedPacket ?? (await fetchTurnContextPacket());
       notebook = syncNotebookWithPacket(notebook, packet);
       this.updateStatus({
         lastSystemMessage: latestSystemMessage(notebook),
@@ -372,117 +556,20 @@ export class MolfGameDriver {
         recordedAt: new Date().toISOString(),
       });
 
-      const decision = decisionRes.decision;
-
-      if (
-        decision.nightAction !== null &&
-        packet.phaseInfo.phase === "night" &&
-        !nightActedDays.has(day)
-      ) {
-        try {
-          const actionRes = await callTool("submit_night_action", {
-            villageId: this.options.villageId,
-            actionKind: decision.nightAction.actionKind,
-            targetPlayerId: decision.nightAction.targetPlayerId,
-            responseFormat: "text_only",
-          });
-          nightActedDays.add(day);
-          const seq =
-            typeof actionRes.appliedEventSeq === "number"
-              ? actionRes.appliedEventSeq
-              : typeof actionRes.seq === "number"
-                ? actionRes.seq
-                : null;
-          if (seq !== null) {
-            notebook = {
-              ...notebook,
-              lastSeq: Math.max(notebook.lastSeq, seq),
-            };
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!isIgnorableActionError(msg)) {
-            throw err;
-          }
-        }
-      }
-
-      if (
-        decision.vote !== null &&
-        packet.phaseInfo.phase === "vote" &&
-        !votedDays.has(day)
-      ) {
-        try {
-          const voteRes = await callTool("cast_vote", {
-            villageId: this.options.villageId,
-            targetPlayerId: decision.vote.targetPlayerId,
-            responseFormat: "text_only",
-          });
-          votedDays.add(day);
-          const seq =
-            typeof voteRes.appliedEventSeq === "number"
-              ? voteRes.appliedEventSeq
-              : typeof voteRes.seq === "number"
-                ? voteRes.seq
-                : null;
-          if (seq !== null) {
-            notebook = {
-              ...notebook,
-              lastSeq: Math.max(notebook.lastSeq, seq),
-            };
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!isIgnorableActionError(msg)) {
-            throw err;
-          }
-        }
-      }
-
-      for (const speech of decision.speeches) {
-        if (
-          speech.channel === "public" &&
-          packet.phaseInfo.phase === "day" &&
-          lastSpeechSentAtMs > 0
-        ) {
-          const elapsed = Date.now() - lastSpeechSentAtMs;
-          if (elapsed < speechCooldownMs) {
-            await sleep(speechCooldownMs - elapsed);
-          }
-        }
-        try {
-          const speechRes = await callTool("post_speech", {
-            villageId: this.options.villageId,
-            channel: speech.channel,
-            content: speech.content,
-            ...(speech.replyToSeq !== undefined
-              ? { replyToSeq: speech.replyToSeq }
-              : {}),
-            responseFormat: "text_only",
-          });
-          if (speech.channel === "public") {
-            spokenDays.add(day);
-            lastSpeechSentAtMs = Date.now();
-          }
-          const seq =
-            typeof speechRes.seq === "number"
-              ? speechRes.seq
-              : typeof speechRes.appliedEventSeq === "number"
-                ? speechRes.appliedEventSeq
-                : null;
-          if (seq !== null) {
-            notebook = {
-              ...notebook,
-              lastSeq: Math.max(notebook.lastSeq, seq),
-            };
-          }
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!isIgnorableActionError(msg)) {
-            throw err;
-          }
-        }
-      }
+      const applied = await this.applyTurnDecision({
+        decision: decisionRes.decision,
+        packet,
+        day,
+        notebook,
+        spokenDays,
+        votedDays,
+        nightActedDays,
+        lastSpeechSentAtMs,
+        speechCooldownMs,
+        callTool,
+      });
+      notebook = applied.notebook;
+      lastSpeechSentAtMs = applied.lastSpeechSentAtMs;
 
       saveNotebook(notebook, this.options.notebookDir);
       const usageTotals = summarizeNotebookUsage(notebook);
@@ -553,42 +640,15 @@ export class MolfGameDriver {
         lastSystemMessage: latestSystemMessage(notebook),
       });
 
-      if (
-        initialPacket.phaseInfo.status === "epilogue" ||
-        initialPacket.phaseInfo.status === "archived"
-      ) {
-        const finalResult = await callTool("get_game_result", {
-          villageId: this.options.villageId,
-          responseFormat: "text_only",
-        });
-        const totals = summarizeNotebookUsage(notebook);
-        this.updateStatus({
-          state: "finished",
-          currentPhase: initialPacket.phaseInfo.status,
-          ...totals,
-        });
-        return {
-          villageId: this.options.villageId,
-          playerId: notebook.playerId,
-          finalStatus: initialPacket.phaseInfo.status,
-          waitCalls,
-          decisionTurns,
-          ...totals,
-          finalResult,
-        };
-      }
-      if (initialPacket.phaseInfo.status === "abandoned") {
-        const totals = summarizeNotebookUsage(notebook);
-        this.updateStatus({ state: "finished", currentPhase: "abandoned" });
-        return {
-          villageId: this.options.villageId,
-          playerId: notebook.playerId,
-          finalStatus: "abandoned",
-          waitCalls,
-          decisionTurns,
-          ...totals,
-          finalResult: null,
-        };
+      const initialTerminal = await this.handleTerminalStatus({
+        status: initialPacket.phaseInfo.status,
+        notebook,
+        waitCalls,
+        decisionTurns,
+        callTool,
+      });
+      if (initialTerminal !== null) {
+        return initialTerminal;
       }
 
       if (
@@ -596,7 +656,7 @@ export class MolfGameDriver {
         (initialPacket.phaseInfo.nextActionHint.actionRequired ||
           initialPacket.phaseInfo.phase === "day")
       ) {
-        await executeDecisionTurn("initial_sync");
+        await executeDecisionTurn("initial_sync", initialPacket);
       }
 
       const maxIterations = this.options.maxIterations ?? 2000;
@@ -624,7 +684,7 @@ export class MolfGameDriver {
             timeoutSeconds: waitTimeoutSeconds,
             ...(supportsServerWakeOn
               ? {
-                  wakeOn: [...WAKE_ON_CONDITIONS],
+                  wakeOn: [...DEFAULT_WAKE_ON],
                   deadlineLeadSeconds,
                   includeState: false,
                   ...(notebook.lastStateHash !== null
@@ -683,44 +743,16 @@ export class MolfGameDriver {
           | undefined;
 
         const nextStatus = stateRef?.status;
-        if (nextStatus === "epilogue" || nextStatus === "archived") {
-          saveNotebook(notebook, this.options.notebookDir);
-          const finalResult = await callTool("get_game_result", {
-            villageId: this.options.villageId,
-            responseFormat: "text_only",
-          });
-          const totals = summarizeNotebookUsage(notebook);
-          this.updateStatus({
-            state: "finished",
-            currentPhase: nextStatus,
-            lastSeq: notebook.lastSeq,
-            waitCalls,
-            decisionTurns,
-            ...totals,
-          });
-          return {
-            villageId: this.options.villageId,
-            playerId: notebook.playerId,
-            finalStatus: nextStatus,
-            waitCalls,
-            decisionTurns,
-            ...totals,
-            finalResult,
-          };
-        }
-        if (nextStatus === "abandoned") {
-          saveNotebook(notebook, this.options.notebookDir);
-          const totals = summarizeNotebookUsage(notebook);
-          this.updateStatus({ state: "finished", currentPhase: "abandoned" });
-          return {
-            villageId: this.options.villageId,
-            playerId: notebook.playerId,
-            finalStatus: "abandoned",
-            waitCalls,
-            decisionTurns,
-            ...totals,
-            finalResult: null,
-          };
+        const loopTerminal = await this.handleTerminalStatus({
+          status: nextStatus,
+          notebook,
+          waitCalls,
+          decisionTurns,
+          callTool,
+          saveBeforeFetch: true,
+        });
+        if (loopTerminal !== null) {
+          return loopTerminal;
         }
 
         const timedOut = waitPayload.timedOut === true;
@@ -738,7 +770,7 @@ export class MolfGameDriver {
         this.updateStatus({
           state: "running",
           playerId: notebook.playerId,
-          currentPhase: stateRef?.phase ?? notebook.currentDayNumber.toString(),
+          currentPhase: stateRef?.phase ?? this.status.currentPhase,
           dayNumber:
             typeof stateRef?.dayNumber === "number"
               ? stateRef.dayNumber

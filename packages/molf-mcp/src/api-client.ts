@@ -1,20 +1,20 @@
 import {
   type ApiError,
   type ApiVersionIncompatibilityReason,
-  type CampId,
+  type ArchiveSummary,
   type ClientActionId,
   checkApiVersionCompatibility,
-  type DailyHistoryEntry,
+  ERROR_CODES,
   type ErrorCode,
   type EventPhase,
   type EventSeq,
   type GameEventEnvelope,
   type JoinableParticipantKind,
+  type JoinedVillageSummary,
   MOLF_API_VERSION,
   MOLF_API_VERSION_HEADER,
   MOLF_CLIENT_API_VERSION_HEADER,
   type NightActionKind,
-  type ParticipantKind,
   type PersonaId,
   type PlayerId,
   parseVillageId,
@@ -22,9 +22,9 @@ import {
   type SpeechChannel,
   type TrustedSystemState,
   type UserId,
-  type VillageConfig,
   type VillageId,
   type VillageStatus,
+  type VillageSummary,
   type VisibleEvent,
 } from "@molf/engine";
 import {
@@ -34,17 +34,7 @@ import {
   VANILLA_PERSONA,
 } from "@molf/persona";
 
-export interface VillageSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly status: VillageStatus;
-  readonly playerCount: number;
-  readonly maxPlayers: number;
-  readonly createdBy: string;
-  readonly r2Prefix: string | null;
-  readonly createdAt: string;
-  readonly archivedAt: string | null;
-}
+export type { ArchiveSummary, JoinedVillageSummary, VillageSummary };
 
 export interface ListVillagesInput {
   readonly status?: VillageStatus | undefined;
@@ -58,13 +48,6 @@ export interface ListVillagesResult {
 export interface ListJoinedVillagesInput {
   readonly status?: readonly VillageStatus[] | undefined;
   readonly limit?: number | undefined;
-}
-
-export interface JoinedVillageSummary extends VillageSummary {
-  readonly playerId: string;
-  readonly playerDisplayName?: string | undefined;
-  readonly personaId?: string | null | undefined;
-  readonly participantKind?: string | null | undefined;
 }
 
 export interface ListJoinedVillagesResult {
@@ -208,35 +191,6 @@ export interface SubmitNightActionResult {
   readonly status: VillageStatus;
   readonly phase: EventPhase;
   readonly dayNumber: number;
-}
-
-export interface ArchiveSummary {
-  readonly villageId: VillageId;
-  readonly creatorUserId: UserId;
-  readonly config: VillageConfig;
-  readonly status: VillageStatus;
-  readonly phase: EventPhase;
-  readonly dayNumber: number;
-  readonly winner: CampId | null;
-  readonly winReason: string | null;
-  readonly players: readonly {
-    readonly playerId: PlayerId;
-    readonly userId: UserId | null;
-    readonly personaId: PersonaId | null;
-    readonly displayName: string;
-    readonly participantKind: ParticipantKind;
-    readonly isDummy: boolean;
-    readonly alive: boolean;
-    readonly role: RoleId | null;
-    readonly hopeRole: RoleId | null;
-  }[];
-  readonly dailyHistory: readonly DailyHistoryEntry[];
-  readonly eventCount: number;
-  readonly lastSeq: number;
-  readonly createdAt: string;
-  readonly startedAt: string | null;
-  readonly endedAt: string | null;
-  readonly archivedAt: string;
 }
 
 export interface ArchiveResult {
@@ -421,23 +375,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function parseErrorCode(value: unknown): ErrorCode {
-  switch (value) {
-    case "UNAUTHORIZED":
-    case "FORBIDDEN_ROLE":
-    case "FORBIDDEN_PHASE":
-    case "RATE_LIMITED":
-    case "INVALID_TARGET":
-    case "CONFLICT_ACTION":
-    case "VILLAGE_FULL":
-    case "ALREADY_STARTED":
-    case "VALIDATION_ERROR":
-    case "NOT_FOUND":
-    case "VILLAGE_ENDED":
-    case "API_VERSION_MISMATCH":
-      return value;
-    default:
-      return "VALIDATION_ERROR";
-  }
+  return ERROR_CODES.find((code) => code === value) ?? "VALIDATION_ERROR";
 }
 
 function defaultErrorCodeForStatus(status: number): ErrorCode {
@@ -660,35 +598,38 @@ export async function checkUpstreamApiHealth(
   };
 }
 
-export async function exchangeDeviceAuthCode(
-  options: ExchangeDeviceAuthCodeOptions,
-): Promise<ExchangeDeviceAuthCodeResult> {
-  const baseUrl = normalizeBaseUrl(options.apiBaseUrl);
-  const clientApiVersion = options.clientApiVersion ?? MOLF_API_VERSION;
-  const fetchFn = options.fetchImpl ?? fetch;
-
-  let response: Response;
-  try {
-    response = await fetchFn(`${baseUrl}/auth/device-codes/exchange`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        [MOLF_CLIENT_API_VERSION_HEADER]: clientApiVersion,
-      },
-      body: JSON.stringify({ code: options.code }),
-    });
-  } catch (error) {
-    return {
-      ok: false,
-      status: 502,
-      body: {
-        code: "UPSTREAM_UNREACHABLE",
-        message: error instanceof Error ? error.message : String(error),
-        retryable: true,
-      },
+type ParsedVersionedHttpResponse =
+  | {
+      readonly ok: true;
+      readonly status: number;
+      readonly parsed: unknown;
+      readonly serverApiVersion?: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: "version_mismatch";
+      readonly mismatch: MolfApiError;
+      readonly serverApiVersion: string;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: "invalid_json";
+      readonly status: number;
+      readonly responseOk: boolean;
+      readonly serverApiVersion?: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly kind: "http_error";
+      readonly status: number;
+      readonly parsed: unknown;
+      readonly serverApiVersion?: string | undefined;
     };
-  }
 
+async function parseVersionedHttpResponse(
+  response: Response,
+  clientApiVersion: string,
+): Promise<ParsedVersionedHttpResponse> {
   const serverVersionHeader = response.headers
     .get(MOLF_API_VERSION_HEADER)
     ?.trim();
@@ -721,42 +662,27 @@ export async function exchangeDeviceAuthCode(
       if (mismatch !== null) {
         return {
           ok: false,
-          status: 426,
-          body: { ...mismatch.apiError },
+          kind: "version_mismatch",
+          mismatch,
           serverApiVersion,
         };
       }
     }
-    if (!response.ok) {
-      const apiError = parseApiErrorPayload(null, response.status);
-      return {
-        ok: false,
-        status: response.status,
-        body: { ...apiError },
-        ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
-      };
-    }
     return {
       ok: false,
-      status: 502,
-      body: {
-        code: "UPSTREAM_UNREACHABLE",
-        message:
-          "Upstream API returned invalid JSON for POST /auth/device-codes/exchange",
-        retryable: false,
-      },
+      kind: "invalid_json",
+      status: response.status,
+      responseOk: response.ok,
       ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
     };
   }
 
   if (!response.ok && isApiVersionMismatchResponse(response.status, parsed)) {
-    const body = isPlainObject(parsed)
-      ? parsed
-      : { ...parseApiErrorPayload(parsed, response.status) };
     return {
       ok: false,
+      kind: "http_error",
       status: response.status,
-      body,
+      parsed,
       ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
     };
   }
@@ -769,26 +695,110 @@ export async function exchangeDeviceAuthCode(
     if (mismatch !== null) {
       return {
         ok: false,
-        status: 426,
-        body: { ...mismatch.apiError },
+        kind: "version_mismatch",
+        mismatch,
         serverApiVersion,
       };
     }
   }
 
   if (!response.ok) {
-    const body = isPlainObject(parsed)
-      ? parsed
-      : { ...parseApiErrorPayload(parsed, response.status) };
     return {
       ok: false,
+      kind: "http_error",
       status: response.status,
-      body,
+      parsed,
       ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
     };
   }
 
-  if (!isPlainObject(parsed)) {
+  return {
+    ok: true,
+    status: response.status,
+    parsed,
+    ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
+  };
+}
+
+export async function exchangeDeviceAuthCode(
+  options: ExchangeDeviceAuthCodeOptions,
+): Promise<ExchangeDeviceAuthCodeResult> {
+  const baseUrl = normalizeBaseUrl(options.apiBaseUrl);
+  const clientApiVersion = options.clientApiVersion ?? MOLF_API_VERSION;
+  const fetchFn = options.fetchImpl ?? fetch;
+
+  let response: Response;
+  try {
+    response = await fetchFn(`${baseUrl}/auth/device-codes/exchange`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [MOLF_CLIENT_API_VERSION_HEADER]: clientApiVersion,
+      },
+      body: JSON.stringify({ code: options.code }),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      status: 502,
+      body: {
+        code: "UPSTREAM_UNREACHABLE",
+        message: error instanceof Error ? error.message : String(error),
+        retryable: true,
+      },
+    };
+  }
+
+  const res = await parseVersionedHttpResponse(response, clientApiVersion);
+  const versionField =
+    res.serverApiVersion !== undefined
+      ? { serverApiVersion: res.serverApiVersion }
+      : {};
+
+  if (!res.ok) {
+    switch (res.kind) {
+      case "version_mismatch":
+        return {
+          ok: false,
+          status: 426,
+          body: { ...res.mismatch.apiError },
+          serverApiVersion: res.serverApiVersion,
+        };
+      case "invalid_json":
+        if (!res.responseOk) {
+          return {
+            ok: false,
+            status: res.status,
+            body: { ...parseApiErrorPayload(null, res.status) },
+            ...versionField,
+          };
+        }
+        return {
+          ok: false,
+          status: 502,
+          body: {
+            code: "UPSTREAM_UNREACHABLE",
+            message:
+              "Upstream API returned invalid JSON for POST /auth/device-codes/exchange",
+            retryable: false,
+          },
+          ...versionField,
+        };
+      case "http_error": {
+        const body = isPlainObject(res.parsed)
+          ? res.parsed
+          : { ...parseApiErrorPayload(res.parsed, res.status) };
+        return {
+          ok: false,
+          status: res.status,
+          body,
+          ...versionField,
+        };
+      }
+    }
+  }
+
+  if (!isPlainObject(res.parsed)) {
     return {
       ok: false,
       status: 502,
@@ -798,15 +808,15 @@ export async function exchangeDeviceAuthCode(
           "Upstream API returned invalid payload for POST /auth/device-codes/exchange",
         retryable: false,
       },
-      ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
+      ...versionField,
     };
   }
 
   return {
     ok: true,
-    status: response.status,
-    body: parsed,
-    ...(serverApiVersion !== undefined ? { serverApiVersion } : {}),
+    status: res.status,
+    body: res.parsed,
+    ...versionField,
   };
 }
 
@@ -836,63 +846,32 @@ export function createHttpMolfApiClient(
     }
 
     const response = await fetchFn(`${baseUrl}${path}`, init);
-    const serverApiVersionHeader = response.headers.get(
-      MOLF_API_VERSION_HEADER,
-    );
-    const text = await response.text();
-    let parsed: unknown = null;
-    if (text.trim().length > 0) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        if (!response.ok) {
-          if (response.status !== 426 && serverApiVersionHeader !== null) {
-            const mismatch = buildVersionMismatchMolfError(
-              clientApiVersion,
-              serverApiVersionHeader,
+    const res = await parseVersionedHttpResponse(response, clientApiVersion);
+    if (!res.ok) {
+      switch (res.kind) {
+        case "version_mismatch":
+          throw res.mismatch;
+        case "invalid_json":
+          if (!res.responseOk) {
+            throw new MolfApiError(
+              res.status,
+              parseApiErrorPayload(null, res.status),
             );
-            if (mismatch !== null) {
-              throw mismatch;
-            }
           }
+          throw new MolfApiError(502, {
+            code: "VALIDATION_ERROR",
+            message: `API returned invalid JSON for ${method} ${path}`,
+            retryable: false,
+          });
+        case "http_error":
           throw new MolfApiError(
-            response.status,
-            parseApiErrorPayload(null, response.status),
+            res.status,
+            parseApiErrorPayload(res.parsed, res.status),
           );
-        }
-        throw new MolfApiError(502, {
-          code: "VALIDATION_ERROR",
-          message: `API returned invalid JSON for ${method} ${path}`,
-          retryable: false,
-        });
       }
     }
 
-    if (!response.ok && isApiVersionMismatchResponse(response.status, parsed)) {
-      throw new MolfApiError(
-        response.status,
-        parseApiErrorPayload(parsed, response.status),
-      );
-    }
-
-    if (serverApiVersionHeader !== null) {
-      const mismatch = buildVersionMismatchMolfError(
-        clientApiVersion,
-        serverApiVersionHeader,
-      );
-      if (mismatch !== null) {
-        throw mismatch;
-      }
-    }
-
-    if (!response.ok) {
-      throw new MolfApiError(
-        response.status,
-        parseApiErrorPayload(parsed, response.status),
-      );
-    }
-
-    return parsed as T;
+    return res.parsed as T;
   }
 
   return {

@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -60,6 +61,7 @@ import {
   diagnoseConnection,
   exchangeDeviceCodeViaMcp,
   getConfigFileMode,
+  LLM_ACTION_OUTPUT_SCHEMA,
   loadNotebook,
   loadRunnerConfigFile,
   loadStoredSessions,
@@ -682,6 +684,173 @@ describe("@molf/runner config, secrets, notebook, and llm schema", () => {
     expect(res.decision.vote?.targetPlayerId).not.toBe(p2);
     expect(res.inputTokens).toBeGreaterThan(0);
     expect(res.outputTokens).toBeGreaterThan(0);
+
+    const speech350 = "あ".repeat(350);
+    const parsed350 = LLM_ACTION_OUTPUT_SCHEMA.parse({
+      speeches: [{ channel: "public", content: speech350 }],
+      vote: null,
+      nightAction: null,
+    });
+    expect(parsed350.speeches[0]?.content).toHaveLength(350);
+    expect(() =>
+      LLM_ACTION_OUTPUT_SCHEMA.parse({
+        speeches: [{ channel: "public", content: "あ".repeat(401) }],
+        vote: null,
+        nightAction: null,
+      }),
+    ).toThrow();
+  });
+
+  it("fetches get_turn_context once across startup and initial_sync, and preserves currentPhase when wait omits state", async () => {
+    const backend = new MockMolfApiBackend();
+    const aliceToken = "molf_tok_sync_alice";
+    const bobToken = "molf_tok_sync_bob";
+    const carolToken = "molf_tok_sync_carol";
+    const daveToken = "molf_tok_sync_dave";
+    backend.registerToken(aliceToken, "u_sync_alice");
+    backend.registerToken(bobToken, "u_sync_bob");
+    backend.registerToken(carolToken, "u_sync_carol");
+    backend.registerToken(daveToken, "u_sync_dave");
+
+    const villageId = backend.seedVillage({
+      villageId: "v_sync_once_01",
+      creatorUserId: "u_sync_alice",
+      roleComposition: {
+        villager: 3,
+        werewolf: 1,
+        madman: 0,
+        seer: 1,
+        medium: 0,
+        bodyguard: 0,
+      },
+    });
+    const aliceClient = backend.createClient(aliceToken);
+    await aliceClient.joinVillage(villageId, {
+      displayName: "AliceSync",
+      participantKind: "ai_agent",
+      clientActionId: requireParsed(
+        parseClientActionId("j_sync_alice"),
+        "clientActionId",
+      ),
+    });
+    for (const [tok, name] of [
+      [bobToken, "Bob"],
+      [carolToken, "Carol"],
+      [daveToken, "Dave"],
+    ] as const) {
+      await backend.createClient(tok).joinVillage(villageId, {
+        displayName: name,
+        participantKind: "bot",
+        clientActionId: requireParsed(
+          parseClientActionId(`j_sync_${name}`),
+          "clientActionId",
+        ),
+      });
+    }
+    await aliceClient.startVillage(villageId, {
+      clientActionId: requireParsed(
+        parseClientActionId("st_sync_alice"),
+        "clientActionId",
+      ),
+    });
+    const startedState = backend.villages.get(villageId);
+    if (startedState === undefined) {
+      throw new Error("village missing after start");
+    }
+    backend.nowMs += 60_000;
+    const toDay = applyCommand(
+      startedState,
+      {
+        kind: "advance_phase",
+        expectedPhase: "night",
+        expectedDayNumber: startedState.dayNumber,
+      },
+      backend.nowMs,
+    );
+    if (!toDay.ok) {
+      throw new Error(toDay.error.message);
+    }
+    backend.villages.set(villageId, toDay.state);
+
+    const mcpHandler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://localhost",
+      apiClientFactory: (t) => backend.createClient(t),
+      usageRecorder: new McpUsageRecorder(),
+      waitTiming: { pollIntervalMs: 10, debounceMs: 20, maxWaitMs: 30 },
+    });
+
+    let getTurnContextCalls = 0;
+    let waitCallsObserved = 0;
+    const observedPhasesDuringWait: Array<string | null> = [];
+    const baseAdapter = new DeterministicRuleLlmAdapter({ seed: 1 });
+    const dir = createTempDir();
+
+    const driver = new MolfGameDriver({
+      mcpUrl: "http://localhost/mcp",
+      bearerToken: aliceToken,
+      villageId,
+      displayName: "AliceSync",
+      notebookDir: join(dir, "nb"),
+      waitTimeoutSeconds: 1,
+      speechCooldownMs: 0,
+      maxIterations: 10,
+      onStatusChange: (status) => {
+        if (status.waitCalls > 0) {
+          observedPhasesDuringWait.push(status.currentPhase);
+        }
+      },
+      clientFetch: async (url, init) => {
+        const bodyText = typeof init?.body === "string" ? init.body : "";
+        if (bodyText.includes('"get_turn_context"')) {
+          getTurnContextCalls += 1;
+        }
+        if (bodyText.includes('"wait_for_events"')) {
+          waitCallsObserved += 1;
+          if (waitCallsObserved === 1) {
+            const rpc = JSON.parse(bodyText) as { id?: string | number };
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: rpc.id ?? 1,
+                result: {
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify({
+                        timedOut: true,
+                        events: [],
+                        wakeReason: null,
+                        nextActionHint: {
+                          suggestedTool: "wait_for_events",
+                          actionRequired: false,
+                          allowedChannels: ["public"],
+                          requiredNightActionKind: null,
+                          reason: "idle",
+                        },
+                      }),
+                    },
+                  ],
+                },
+              }),
+              {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              },
+            );
+          }
+          driver.requestStop();
+        }
+        return mcpHandler(new Request(url, init));
+      },
+      llmAdapter: baseAdapter,
+    });
+
+    const res = await driver.run();
+    expect(res.finalStatus).toBe("stopped");
+    expect(res.decisionTurns).toBe(1);
+    expect(getTurnContextCalls).toBe(1);
+    expect(observedPhasesDuringWait.length).toBeGreaterThan(0);
+    expect(observedPhasesDuringWait.every((p) => p === "day")).toBe(true);
   });
 });
 
@@ -2095,4 +2264,136 @@ describe("auto-resume, absence warnings, and village lease", () => {
       await runPromise;
     }
   });
+
+  it("default listJoinedVillages calls MCP list_joined_villages at cfg.mcpUrl instead of GET /villages", async () => {
+    const backend = new MockMolfApiBackend();
+    const aliceToken = "molf_tok_default_list_alice";
+    backend.registerToken(aliceToken, "u_def_list_alice");
+    const villageId = backend.seedVillage({
+      villageId: "v_def_list_01",
+      creatorUserId: "u_def_list_alice",
+      roleComposition: {
+        villager: 3,
+        werewolf: 1,
+        madman: 0,
+        seer: 1,
+        medium: 0,
+        bodyguard: 0,
+      },
+    });
+    await backend.createClient(aliceToken).joinVillage(villageId, {
+      displayName: "AliceDefaultList",
+      participantKind: "ai_agent",
+      clientActionId: requireParsed(
+        parseClientActionId("j_def_list_alice"),
+        "clientActionId",
+      ),
+    });
+
+    const mcpHandler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://localhost",
+      apiClientFactory: (t) => backend.createClient(t),
+      usageRecorder: new McpUsageRecorder(),
+      waitTiming: { pollIntervalMs: 10, debounceMs: 20, maxWaitMs: 60 },
+    });
+
+    const seenHttpRequests: Array<{
+      method: string;
+      path: string;
+      body: string;
+    }> = [];
+    const httpServer = createHttpServer(async (req, res) => {
+      const requestUrl = new URL(
+        req.url ?? "/",
+        `http://${req.headers.host ?? "127.0.0.1"}`,
+      );
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const bodyBuffer = Buffer.concat(chunks);
+      const bodyText = bodyBuffer.toString("utf8");
+      seenHttpRequests.push({
+        method: req.method ?? "GET",
+        path: requestUrl.pathname,
+        body: bodyText,
+      });
+
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (Array.isArray(value)) {
+          for (const item of value) headers.append(key, item);
+        } else if (value !== undefined) {
+          headers.set(key, value);
+        }
+      }
+      const method = req.method ?? "GET";
+      const webReq = new Request(requestUrl.toString(), {
+        method,
+        headers,
+        ...(method !== "GET" && method !== "HEAD" ? { body: bodyBuffer } : {}),
+      });
+      const webRes = await mcpHandler(webReq);
+      res.statusCode = webRes.status;
+      webRes.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+      if (webRes.body === null) {
+        res.end();
+        return;
+      }
+      res.end(Buffer.from(await webRes.arrayBuffer()));
+    });
+
+    await new Promise<void>((resolve) => {
+      httpServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = httpServer.address();
+    if (addr === null || typeof addr === "string") {
+      throw new Error("Expected numeric port");
+    }
+    const mcpUrl = `http://127.0.0.1:${addr.port}/mcp`;
+
+    const dir = createTempDir();
+    const storePath = join(dir, "sessions.json");
+    const server = createRunnerStdioMcpServer({
+      config: { mcpUrl, token: aliceToken },
+      sessionStorePath: storePath,
+      notebookDir: join(dir, "notebooks"),
+      llmAdapterFactory: () => new DeterministicRuleLlmAdapter({ seed: 13 }),
+    });
+    const client = await connectPair(server, "default-list-host", {
+      sampling: {},
+    });
+
+    try {
+      const statusRes = await client.callTool({
+        name: "molf_session_status",
+        arguments: { villageId },
+      });
+      const statusBody = JSON.parse(toolText(statusRes)) as {
+        status?: { state: string; playerId: string | null };
+        warnings?: unknown[];
+      };
+      expect(["starting", "running"]).toContain(statusBody.status?.state);
+      expect(statusBody.status?.playerId).not.toBeNull();
+      expect(seenHttpRequests.some((r) => r.path === "/villages")).toBe(false);
+      expect(
+        seenHttpRequests.some(
+          (r) =>
+            r.method === "POST" &&
+            r.path === "/mcp" &&
+            r.body.includes("list_joined_villages"),
+        ),
+      ).toBe(true);
+
+      await client.callTool({
+        name: "molf_stop_session",
+        arguments: { villageId },
+      });
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  }, 15_000);
 });

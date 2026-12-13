@@ -1,17 +1,4 @@
-import type {
-  CampId,
-  DailyHistoryEntry,
-  EventPhase,
-  GameEventEnvelope,
-  ParticipantKind,
-  PersonaId,
-  PlayerId,
-  RoleId,
-  UserId,
-  VillageConfig,
-  VillageId,
-  VillageStatus,
-} from "@molf/engine";
+export type { ArchivePlayerSummary, ArchiveSummary } from "@molf/engine";
 
 export interface Env {
   readonly VILLAGE_DO: DurableObjectNamespace;
@@ -29,39 +16,3 @@ export interface Env {
 }
 
 export const DEFAULT_EPILOGUE_DURATION_MS = 24 * 60 * 60 * 1000;
-
-export interface ArchivePlayerSummary {
-  readonly playerId: PlayerId;
-  readonly userId: UserId | null;
-  readonly personaId: PersonaId | null;
-  readonly displayName: string;
-  readonly participantKind: ParticipantKind;
-  readonly isDummy: boolean;
-  readonly alive: boolean;
-  readonly role: RoleId | null;
-  readonly hopeRole: RoleId | null;
-}
-
-export interface ArchiveSummary {
-  readonly villageId: VillageId;
-  readonly creatorUserId: UserId;
-  readonly config: VillageConfig;
-  readonly status: VillageStatus;
-  readonly phase: EventPhase;
-  readonly dayNumber: number;
-  readonly winner: CampId | null;
-  readonly winReason: string | null;
-  readonly players: readonly ArchivePlayerSummary[];
-  readonly dailyHistory: readonly DailyHistoryEntry[];
-  readonly eventCount: number;
-  readonly lastSeq: number;
-  readonly createdAt: string;
-  readonly startedAt: string | null;
-  readonly endedAt: string | null;
-  readonly archivedAt: string;
-}
-
-export interface ArchiveDocument {
-  readonly summary: ArchiveSummary;
-  readonly events: readonly GameEventEnvelope[];
-}

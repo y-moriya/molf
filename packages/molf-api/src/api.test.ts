@@ -2,6 +2,8 @@ import {
   MOLF_API_VERSION,
   MOLF_API_VERSION_HEADER,
   MOLF_CLIENT_API_VERSION_HEADER,
+  type PlayerId,
+  parsePersonaId,
   parseUserId,
   parseVillageId,
 } from "@molf/engine";
@@ -202,15 +204,19 @@ class MockD1Database implements D1Database {
   readonly personas: MockPersonaRow[] = [];
   readonly systemBroadcasts: Record<string, unknown>[] = [];
   readonly systemDeliveries: Record<string, unknown>[] = [];
+  readonly preparedQueries: string[] = [];
+  batchCalls = 0;
   failOnUpdateLastUsed = false;
 
   prepare(query: string): D1PreparedStatement {
+    this.preparedQueries.push(query);
     return new MockD1PreparedStatement(this, query);
   }
 
   async batch<T = unknown>(
     statements: D1PreparedStatement[],
   ): Promise<D1Result<T>[]> {
+    this.batchCalls += 1;
     const results: D1Result<T>[] = [];
     for (const stmt of statements) {
       results.push(await stmt.run<T>());
@@ -244,9 +250,21 @@ class MockD1Database implements D1Database {
         id: found.id,
         user_id: found.user_id,
         scope: found.scope,
+        default_persona_id: found.default_persona_id,
         revoked_at: found.revoked_at,
         last_used_at: found.last_used_at,
       };
+    }
+    if (
+      query.includes(
+        "SELECT COUNT(*) AS count FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL",
+      )
+    ) {
+      const userId = bindings[0];
+      const count = this.tokens.filter(
+        (t) => t.user_id === userId && t.revoked_at === null,
+      ).length;
+      return { count };
     }
     if (query.includes("FROM api_tokens WHERE id = ? AND user_id = ?")) {
       const [id, userId] = bindings;
@@ -371,6 +389,15 @@ class MockD1Database implements D1Database {
         )
         .slice(0, 50)
         .map((r) => ({ ...r }));
+    }
+    if (query.includes("FROM system_deliveries WHERE broadcast_id IN")) {
+      const broadcastIdSet = new Set(bindings);
+      return this.systemDeliveries
+        .filter((d) => broadcastIdSet.has(d.broadcast_id))
+        .sort((a, b) =>
+          String(a.village_id ?? "").localeCompare(String(b.village_id ?? "")),
+        )
+        .map((d) => ({ ...d }));
     }
     if (query.includes("FROM system_deliveries WHERE broadcast_id = ?")) {
       const broadcastId = bindings[0];
@@ -655,6 +682,30 @@ class MockD1Database implements D1Database {
       const idx = this.sessions.findIndex((s) => s.id === id);
       if (idx >= 0) {
         this.sessions.splice(idx, 1);
+      }
+      return 1;
+    }
+    if (query.includes("DELETE FROM sessions WHERE expires_at")) {
+      const cutoff = bindings[0];
+      if (typeof cutoff === "string") {
+        for (let i = this.sessions.length - 1; i >= 0; i -= 1) {
+          const row = this.sessions[i];
+          if (row !== undefined && row.expires_at < cutoff) {
+            this.sessions.splice(i, 1);
+          }
+        }
+      }
+      return 1;
+    }
+    if (query.includes("DELETE FROM device_auth_codes WHERE expires_at")) {
+      const cutoff = bindings[0];
+      if (typeof cutoff === "string") {
+        for (let i = this.deviceCodes.length - 1; i >= 0; i -= 1) {
+          const row = this.deviceCodes[i];
+          if (row !== undefined && row.expires_at < cutoff) {
+            this.deviceCodes.splice(i, 1);
+          }
+        }
       }
       return 1;
     }
@@ -1301,6 +1352,7 @@ describe("auth.ts", () => {
         userId: "u_alice",
         authMethod: "api_token",
         tokenId: "tok_valid",
+        defaultPersonaId: null,
       },
       viewer: { kind: "user", userId: "u_alice" },
     });
@@ -4055,5 +4107,479 @@ describe("app.ts", () => {
       env,
     );
     expect(badFormatExchange.status).toBe(401);
+  });
+
+  it("batches system_deliveries queries on GET and writes via batch on POST /admin/system-messages", async () => {
+    const { env, db } = createTestEnv({
+      doHandler: async () =>
+        new Response(JSON.stringify({ ok: true, seq: 12 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+    const adminToken = `${TOKEN_PREFIX}admin_batch`;
+    await seedValidToken(db, adminToken, { user_id: "u_admin_batch" });
+    db.users.push({
+      id: "u_admin_batch",
+      discord_user_id: "278096992876494849",
+      display_name: "Admin",
+      avatar_url: null,
+      role: "admin",
+      created_at: new Date().toISOString(),
+    });
+    for (let i = 1; i <= 12; i += 1) {
+      db.villages.push({
+        id: `v_batch_${i}`,
+        title: `Batch ${i}`,
+        status: "recruiting",
+        player_count: 1,
+        max_players: 8,
+        created_by: "u_admin_batch",
+        r2_prefix: null,
+        created_at: new Date().toISOString(),
+        archived_at: null,
+      });
+    }
+
+    db.batchCalls = 0;
+    const postRes = await app.fetch(
+      new Request("https://api.test/admin/system-messages", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          scope: "all",
+          title: "Batch Broadcast",
+          body: "Hello villages",
+        }),
+      }),
+      env,
+    );
+    expect(postRes.status).toBe(200);
+    const postJson = (await postRes.json()) as { deliveredCount: number };
+    expect(postJson.deliveredCount).toBe(12);
+    expect(db.batchCalls).toBe(1);
+
+    await app.fetch(
+      new Request("https://api.test/admin/system-messages", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          scope: "all",
+          title: "Second Broadcast",
+          body: "Hello again",
+        }),
+      }),
+      env,
+    );
+
+    db.preparedQueries.length = 0;
+    const getRes = await app.fetch(
+      new Request("https://api.test/admin/system-messages", {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      env,
+    );
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as {
+      broadcasts: { id: string; deliveries: Record<string, unknown>[] }[];
+    };
+    expect(getJson.broadcasts).toHaveLength(2);
+    expect(getJson.broadcasts[0]?.deliveries).toHaveLength(12);
+    expect(getJson.broadcasts[0]?.deliveries[0]).not.toHaveProperty(
+      "broadcast_id",
+    );
+    const deliveryQueries = db.preparedQueries.filter((q) =>
+      q.includes("FROM system_deliveries"),
+    );
+    expect(deliveryQueries).toHaveLength(1);
+    expect(deliveryQueries[0]).toContain("WHERE broadcast_id IN");
+  });
+
+  it("enforces per-user active API token cap (50) and returns 400 VALIDATION_ERROR", async () => {
+    const { env, db } = createTestEnv();
+    const callerToken = `${TOKEN_PREFIX}cap_caller`;
+    await seedValidToken(db, callerToken, {
+      id: "tok_caller",
+      user_id: "u_tok_cap",
+    });
+    for (let i = 1; i <= 49; i += 1) {
+      await seedValidToken(db, `${TOKEN_PREFIX}extra_${i}`, {
+        id: `tok_extra_${i}`,
+        user_id: "u_tok_cap",
+      });
+    }
+    await seedValidToken(db, `${TOKEN_PREFIX}revoked_extra`, {
+      id: "tok_revoked_extra",
+      user_id: "u_tok_cap",
+      revoked_at: new Date().toISOString(),
+    });
+
+    const cappedRes = await app.fetch(
+      new Request("https://api.test/tokens", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${callerToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Over Cap" }),
+      }),
+      env,
+    );
+    expect(cappedRes.status).toBe(400);
+    const cappedJson = (await cappedRes.json()) as { code: string };
+    expect(cappedJson.code).toBe("VALIDATION_ERROR");
+
+    const delRes = await app.fetch(
+      new Request("https://api.test/tokens/tok_extra_1", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${callerToken}` },
+      }),
+      env,
+    );
+    expect(delRes.status).toBe(200);
+
+    const allowedRes = await app.fetch(
+      new Request("https://api.test/tokens", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${callerToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "Within Cap" }),
+      }),
+      env,
+    );
+    expect(allowedRes.status).toBe(201);
+  });
+
+  it("skips D1 avatar/persona queries and caches R2 archive for archived includeAvatars=0 and sets Cache-Control", async () => {
+    const { env, db, r2 } = createTestEnv();
+    let r2GetCalls = 0;
+    const origGet = r2.get.bind(r2);
+    r2.get = async (key: string) => {
+      r2GetCalls += 1;
+      return origGet(key);
+    };
+
+    const archVillageId = parseVillageId("v_arch_opt");
+    const archCreatorId = parseUserId("u_arch_c");
+    const archPersonaId = parsePersonaId("persona-arch-1");
+    if (
+      archVillageId === null ||
+      archCreatorId === null ||
+      archPersonaId === null
+    ) {
+      throw new Error("Invalid test identifiers");
+    }
+
+    const summary: ArchiveSummary = {
+      villageId: archVillageId,
+      creatorUserId: archCreatorId,
+      config: {
+        name: "Archived Opt Village",
+        roleComposition: {
+          villager: 3,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 0,
+          bodyguard: 0,
+        },
+        openVote: true,
+        dummyDisplayName: "初日犠牲者",
+        dayDurationMs: 300_000,
+        voteDurationMs: 60_000,
+        nightDurationMs: 60_000,
+        speechCooldownMs: 5_000,
+        maxSpeechLength: 300,
+        maxDailySpeeches: 30,
+      },
+      status: "archived",
+      phase: "epilogue",
+      dayNumber: 2,
+      winner: "villager",
+      winReason: "All werewolves eliminated",
+      players: [
+        {
+          playerId: "p_01" as PlayerId,
+          userId: archCreatorId,
+          personaId: archPersonaId,
+          displayName: "Alice",
+          participantKind: "human",
+          isDummy: false,
+          alive: true,
+          role: "villager",
+          hopeRole: "villager",
+        },
+      ],
+      dailyHistory: [],
+      eventCount: 2,
+      lastSeq: 2,
+      createdAt: "2026-12-06T00:00:00.000Z",
+      startedAt: "2026-12-06T00:01:00.000Z",
+      endedAt: "2026-12-06T00:05:00.000Z",
+      archivedAt: "2026-12-06T00:06:00.000Z",
+    };
+    const ev1 = JSON.stringify({
+      seq: 1,
+      villageId: "v_arch_opt",
+      occurredAt: "2026-12-06T00:00:00.000Z",
+      phase: "recruiting",
+      dayNumber: 0,
+      visibility: { kind: "public" },
+      payload: {
+        kind: "village_created",
+        name: "Archived Opt Village",
+        creatorUserId: "u_arch_c",
+        maxPlayers: 5,
+        roleComposition: summary.config.roleComposition,
+      },
+    });
+    const ev2 = JSON.stringify({
+      seq: 2,
+      villageId: "v_arch_opt",
+      occurredAt: "2026-12-06T00:01:00.000Z",
+      phase: "day",
+      dayNumber: 1,
+      visibility: { kind: "public" },
+      payload: {
+        kind: "speech_public",
+        speakerId: "p_01",
+        content: "hello",
+      },
+    });
+    await r2.put("archives/v_arch_opt/summary.json", JSON.stringify(summary));
+    await r2.put("archives/v_arch_opt/events.jsonl", `${ev1}\n${ev2}\n`);
+    db.villages.push({
+      id: "v_arch_opt",
+      title: "Archived Opt Village",
+      status: "archived",
+      player_count: 1,
+      max_players: 5,
+      created_by: "u_arch_c",
+      r2_prefix: "archives/v_arch_opt",
+      created_at: "2026-12-06T00:00:00.000Z",
+      archived_at: "2026-12-06T00:06:00.000Z",
+    });
+
+    db.preparedQueries.length = 0;
+    const page1 = await app.fetch(
+      new Request(
+        "https://api.test/villages/v_arch_opt/events?afterSeq=0&limit=1&includeAvatars=0",
+      ),
+      env,
+    );
+    expect(page1.status).toBe(200);
+    expect(page1.headers.get("Cache-Control")).toBe("private, max-age=300");
+    const page1Json = (await page1.json()) as Record<string, unknown>;
+    expect(page1Json.userAvatars).toBeUndefined();
+    expect(page1Json.personaNames).toBeUndefined();
+    expect(r2GetCalls).toBe(2);
+    expect(
+      db.preparedQueries.some(
+        (q) => q.includes("FROM users") || q.includes("FROM personas"),
+      ),
+    ).toBe(false);
+
+    const page2 = await app.fetch(
+      new Request(
+        "https://api.test/villages/v_arch_opt/snapshot?afterSeq=1&limit=10&includeAvatars=0",
+      ),
+      env,
+    );
+    expect(page2.status).toBe(200);
+    expect(page2.headers.get("Cache-Control")).toBe("private, max-age=300");
+    expect(r2GetCalls).toBe(2);
+
+    const archiveRes = await app.fetch(
+      new Request("https://api.test/villages/v_arch_opt/archive"),
+      env,
+    );
+    expect(archiveRes.status).toBe(200);
+    expect(archiveRes.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(r2GetCalls).toBe(2);
+  });
+
+  it("skips second api_tokens query on /personas and /personas/active when using api_token", async () => {
+    const { env, db } = createTestEnv();
+    const rawToken = `${TOKEN_PREFIX}persona_skip`;
+    await seedValidToken(db, rawToken, {
+      id: "tok_persona_skip",
+      user_id: "u_persona_skip",
+      default_persona_id: "persona-skip-01",
+    });
+    const personaDraft = createPersonaDraftFromVanilla({
+      id: "persona-skip-01",
+      name: "スキップ検証",
+      nowIso: "2026-12-06T00:00:00.000Z",
+    });
+    if (!personaDraft.ok) {
+      throw new Error(`personaDraft failed: ${personaDraft.errors.join(", ")}`);
+    }
+    db.personas.push({
+      id: "persona-skip-01",
+      owner_user_id: "u_persona_skip",
+      name: "スキップ検証",
+      source: personaDraft.value.source,
+      schema_version: personaDraft.value.schemaVersion,
+      document_json: JSON.stringify(personaDraft.value),
+      visibility: "private",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    db.preparedQueries.length = 0;
+    const listRes = await app.fetch(
+      new Request("https://api.test/personas", {
+        headers: { Authorization: `Bearer ${rawToken}` },
+      }),
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { activePersonaId: string };
+    expect(listJson.activePersonaId).toBe("persona-skip-01");
+    expect(
+      db.preparedQueries.some((q) =>
+        q.includes("SELECT default_persona_id FROM api_tokens WHERE id = ?"),
+      ),
+    ).toBe(false);
+
+    db.preparedQueries.length = 0;
+    const activeRes = await app.fetch(
+      new Request("https://api.test/personas/active", {
+        headers: { Authorization: `Bearer ${rawToken}` },
+      }),
+      env,
+    );
+    expect(activeRes.status).toBe(200);
+    const activeJson = (await activeRes.json()) as {
+      isDefaultVanilla: boolean;
+      persona: { id: string };
+    };
+    expect(activeJson.isDefaultVanilla).toBe(false);
+    expect(activeJson.persona.id).toBe("persona-skip-01");
+    expect(
+      db.preparedQueries.some((q) =>
+        q.includes("SELECT default_persona_id FROM api_tokens WHERE id = ?"),
+      ),
+    ).toBe(false);
+  });
+
+  it("returns isAdmin on GET /me based on ARCHIVE_ADMIN_DISCORD_USER_ID", async () => {
+    const { env: baseEnv, db } = createTestEnv();
+    const env: Env = {
+      ...baseEnv,
+      ARCHIVE_ADMIN_DISCORD_USER_ID: "999000111222",
+    };
+
+    const adminToken = `${TOKEN_PREFIX}me_admin`;
+    const regularToken = `${TOKEN_PREFIX}me_regular`;
+    const noDiscordToken = `${TOKEN_PREFIX}me_no_discord`;
+
+    await seedValidToken(db, adminToken, {
+      id: "tok_me_admin",
+      user_id: "u_me_admin",
+    });
+    await seedValidToken(db, regularToken, {
+      id: "tok_me_regular",
+      user_id: "u_me_regular",
+    });
+    await seedValidToken(db, noDiscordToken, {
+      id: "tok_me_no_discord",
+      user_id: "u_me_no_discord",
+    });
+
+    const nowIso = new Date().toISOString();
+    db.users.push(
+      {
+        id: "u_me_admin",
+        discord_user_id: "999000111222",
+        display_name: "Admin",
+        avatar_url: null,
+        role: "player",
+        created_at: nowIso,
+      },
+      {
+        id: "u_me_regular",
+        discord_user_id: "111222333444",
+        display_name: "Regular",
+        avatar_url: null,
+        role: "player",
+        created_at: nowIso,
+      },
+      {
+        id: "u_me_no_discord",
+        discord_user_id: null,
+        display_name: "NoDiscord",
+        avatar_url: null,
+        role: "player",
+        created_at: nowIso,
+      },
+    );
+
+    const adminRes = await app.fetch(
+      new Request("https://api.test/me", {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+      env,
+    );
+    expect(adminRes.status).toBe(200);
+    expect(await adminRes.json()).toEqual({
+      user: {
+        userId: "u_me_admin",
+        discordUserId: "999000111222",
+        displayName: "Admin",
+        avatarUrl: null,
+        role: "player",
+        authMethod: "api_token",
+        isAdmin: true,
+      },
+    });
+
+    const regularRes = await app.fetch(
+      new Request("https://api.test/me", {
+        headers: { Authorization: `Bearer ${regularToken}` },
+      }),
+      env,
+    );
+    expect(regularRes.status).toBe(200);
+    expect(await regularRes.json()).toEqual({
+      user: {
+        userId: "u_me_regular",
+        discordUserId: "111222333444",
+        displayName: "Regular",
+        avatarUrl: null,
+        role: "player",
+        authMethod: "api_token",
+        isAdmin: false,
+      },
+    });
+
+    const noDiscordRes = await app.fetch(
+      new Request("https://api.test/me", {
+        headers: { Authorization: `Bearer ${noDiscordToken}` },
+      }),
+      env,
+    );
+    expect(noDiscordRes.status).toBe(200);
+    expect(await noDiscordRes.json()).toEqual({
+      user: {
+        userId: "u_me_no_discord",
+        discordUserId: null,
+        displayName: "NoDiscord",
+        avatarUrl: null,
+        role: "player",
+        authMethod: "api_token",
+        isAdmin: false,
+      },
+    });
   });
 });

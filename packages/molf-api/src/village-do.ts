@@ -70,10 +70,17 @@ type ScheduledTaskRow = {
   readonly fire_at: number;
 };
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
   });
 }
 
@@ -574,6 +581,11 @@ export class VillageDO extends DurableObject<Env> {
     readonly avatars: Record<string, string>;
     readonly fetchedAtMs: number;
   } | null = null;
+  private personaNameCache: {
+    readonly key: string;
+    readonly names: Record<string, string>;
+    readonly fetchedAtMs: number;
+  } | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -595,6 +607,7 @@ export class VillageDO extends DurableObject<Env> {
     this.cachedVillage = null;
     this.recentEvents = [];
     this.avatarCache = null;
+    this.personaNameCache = null;
   }
 
   private ensureTables(): void {
@@ -1009,6 +1022,53 @@ export class VillageDO extends DurableObject<Env> {
         fetchedAtMs: nowMs,
       };
       return avatars;
+    } catch {
+      return {};
+    }
+  }
+
+  private async getPersonaNamesCached(
+    state: VillageState,
+  ): Promise<Record<string, string>> {
+    const personaIds = [
+      ...new Set(
+        state.players
+          .map((p) => p.personaId)
+          .filter((id): id is PersonaId => id !== null),
+      ),
+    ];
+    if (personaIds.length === 0) {
+      return {};
+    }
+    const cacheKey = personaIds.slice().sort().join(",");
+    const nowMs = Date.now();
+    if (
+      this.personaNameCache !== null &&
+      this.personaNameCache.key === cacheKey &&
+      nowMs - this.personaNameCache.fetchedAtMs < AVATAR_CACHE_TTL_MS
+    ) {
+      return this.personaNameCache.names;
+    }
+
+    try {
+      const placeholders = personaIds.map(() => "?").join(", ");
+      const res = await this.env.DB.prepare(
+        `SELECT id, name FROM personas WHERE id IN (${placeholders})`,
+      )
+        .bind(...personaIds)
+        .all<{ readonly id: string; readonly name: string }>();
+      const names: Record<string, string> = {};
+      for (const row of res.results ?? []) {
+        if (typeof row.id === "string" && typeof row.name === "string") {
+          names[row.id] = row.name;
+        }
+      }
+      this.personaNameCache = {
+        key: cacheKey,
+        names,
+        fetchedAtMs: nowMs,
+      };
+      return names;
     } catch {
       return {};
     }
@@ -1760,18 +1820,32 @@ export class VillageDO extends DurableObject<Env> {
     const lastSliced = sliced[sliced.length - 1];
     const trustedSystemState = projectStateForViewer(loaded.state, viewer);
     const visibleEvents = projectEventsForViewer(sliced, viewer, loaded.state);
-    const userAvatars = includeAvatars
-      ? await this.getPlayerAvatarsCached(loaded.state)
-      : undefined;
+    const shouldLoadPersonaNames =
+      includeAvatars &&
+      (loaded.state.status === "epilogue" ||
+        loaded.state.status === "archived");
+    const [userAvatars, personaNames] = includeAvatars
+      ? await Promise.all([
+          this.getPlayerAvatarsCached(loaded.state),
+          shouldLoadPersonaNames
+            ? this.getPersonaNamesCached(loaded.state)
+            : Promise.resolve<Record<string, string>>({}),
+        ])
+      : [undefined, undefined];
 
-    return jsonResponse({
-      latestSeq,
-      hasMoreEvents,
-      nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
-      trustedSystemState,
-      events: visibleEvents,
-      ...(userAvatars !== undefined ? { userAvatars } : {}),
-    });
+    return jsonResponse(
+      {
+        latestSeq,
+        hasMoreEvents,
+        nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
+        trustedSystemState,
+        events: visibleEvents,
+        ...(userAvatars !== undefined ? { userAvatars } : {}),
+        ...(personaNames !== undefined ? { personaNames } : {}),
+      },
+      200,
+      includeAvatars ? { "X-Molf-Enriched": "1" } : undefined,
+    );
   }
 
   private async handleInternalSnapshot(

@@ -176,9 +176,11 @@ function createMockEnv(metrics: Metrics): {
   env: Env;
   r2Objects: Map<string, string>;
   d1Users: Map<string, string>;
+  d1Personas: Map<string, string>;
 } {
   const r2Objects = new Map<string, string>();
   const d1Users = new Map<string, string>();
+  const d1Personas = new Map<string, string>();
 
   const makeStmt = (query: string, bindings: unknown[] = []) => {
     const stmt: D1PreparedStatement = {
@@ -208,6 +210,27 @@ function createMockEnv(metrics: Metrics): {
           const rows = bindings
             .filter((id): id is string => typeof id === "string")
             .map((id) => ({ id, avatar_url: d1Users.get(id) ?? null }));
+          return {
+            results: rows as unknown as T[],
+            success: true,
+            meta: {
+              duration: 0,
+              size_after: 0,
+              rows_read: rows.length,
+              rows_written: 0,
+              last_row_id: 0,
+              changed_db: false,
+              changes: 0,
+            },
+          };
+        }
+        if (query.includes("SELECT id, name FROM personas")) {
+          const rows = bindings
+            .filter((id): id is string => typeof id === "string")
+            .flatMap((id) => {
+              const name = d1Personas.get(id);
+              return name !== undefined ? [{ id, name }] : [];
+            });
           return {
             results: rows as unknown as T[],
             success: true,
@@ -282,7 +305,7 @@ function createMockEnv(metrics: Metrics): {
     DB,
     ARCHIVES,
   };
-  return { env, r2Objects, d1Users };
+  return { env, r2Objects, d1Users, d1Personas };
 }
 
 function mustUserId(raw: string): UserId {
@@ -698,5 +721,92 @@ describe("VillageDO optimized storage, caching, and D1 usage", () => {
     });
     expect(dedupRes.status).toBe(200);
     expect(dedupRes.json.deduplicated).toBe(true);
+  });
+
+  it("enriches serveEventsPage with userAvatars, personaNames, and X-Molf-Enriched header when includeAvatars is true", async () => {
+    const { VillageDO } = await import("./village-do");
+    const mockStorage = createSqliteStorageMock();
+    const { env, d1Users, d1Personas } = createMockEnv(mockStorage.metrics);
+    const ctx = {
+      storage: mockStorage.storage,
+      acceptWebSocket() {},
+      getWebSockets() {
+        return [];
+      },
+    } as unknown as DurableObjectState;
+
+    const doInstance = new VillageDO(ctx, env);
+    const villageId = mustVillageId("v_do_enrich_01");
+    const creator = mustUserId("u_enr_1");
+    d1Users.set(creator, "https://example.com/u_enr_1.png");
+    d1Personas.set("persona-enr-1", "えんりっち");
+
+    await doJson(doInstance, "/internal/create", {
+      method: "POST",
+      body: {
+        villageId,
+        creatorUserId: creator,
+        name: "Enrich Village",
+        rngSeed: 1,
+        roleComposition: {
+          villager: 3,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 0,
+          bodyguard: 0,
+        },
+      },
+    });
+    await doJson(doInstance, "/internal/command", {
+      method: "POST",
+      body: {
+        viewer: { kind: "user", userId: creator },
+        command: {
+          kind: "join_village",
+          clientActionId: mustActionId("join_enr_1"),
+          actor: { userId: creator, authMethod: "api_token" },
+          displayName: "Creator",
+          participantKind: "ai_agent",
+          personaId: "persona-enr-1",
+        },
+      },
+    });
+
+    const recruitingRes = await doInstance.fetch(
+      new Request("https://village-do/internal/snapshot?afterSeq=0&limit=50", {
+        headers: {
+          "X-Molf-Viewer": JSON.stringify({ kind: "user", userId: creator }),
+        },
+      }),
+    );
+    expect(recruitingRes.status).toBe(200);
+    expect(recruitingRes.headers.get("X-Molf-Enriched")).toBe("1");
+    const recruitingBody = (await recruitingRes.json()) as {
+      userAvatars: Record<string, string>;
+      personaNames: Record<string, string>;
+    };
+    expect(recruitingBody.userAvatars).toEqual({
+      p_01: "https://example.com/u_enr_1.png",
+    });
+    expect(recruitingBody.personaNames).toEqual({});
+
+    mockStorage.metrics.d1PrepareCalls = 0;
+    const bareRes = await doInstance.fetch(
+      new Request(
+        "https://village-do/internal/events?afterSeq=0&limit=50&includeAvatars=0",
+        {
+          headers: {
+            "X-Molf-Viewer": JSON.stringify({ kind: "user", userId: creator }),
+          },
+        },
+      ),
+    );
+    expect(bareRes.status).toBe(200);
+    expect(bareRes.headers.get("X-Molf-Enriched")).toBeNull();
+    expect(mockStorage.metrics.d1PrepareCalls).toBe(0);
+    const bareBody = (await bareRes.json()) as Record<string, unknown>;
+    expect(bareBody.userAvatars).toBeUndefined();
+    expect(bareBody.personaNames).toBeUndefined();
   });
 });

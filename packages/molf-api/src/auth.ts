@@ -67,7 +67,6 @@ export type AuthResult =
   | {
       readonly kind: "unauthorized";
       readonly error: ApiError;
-      readonly clearSessionCookie?: boolean | undefined;
     };
 
 export function generateRandomHex(byteLength: number): string {
@@ -260,6 +259,7 @@ interface ValidatedTokenRow {
   readonly id: string;
   readonly userId: string;
   readonly scope: string;
+  readonly defaultPersonaId: string | null;
   readonly revokedAt: string | null;
   readonly lastUsedAt: string | null;
 }
@@ -273,6 +273,7 @@ function parseTokenRow(
   const id = row.id;
   const userId = row.user_id;
   const scope = row.scope;
+  const defaultPersonaId = row.default_persona_id ?? null;
   const revokedAt = row.revoked_at;
   const lastUsedAt = row.last_used_at ?? null;
   if (
@@ -280,12 +281,13 @@ function parseTokenRow(
     id.length === 0 ||
     typeof userId !== "string" ||
     typeof scope !== "string" ||
+    (defaultPersonaId !== null && typeof defaultPersonaId !== "string") ||
     (revokedAt !== null && typeof revokedAt !== "string") ||
     (lastUsedAt !== null && typeof lastUsedAt !== "string")
   ) {
     return null;
   }
-  return { id, userId, scope, revokedAt, lastUsedAt };
+  return { id, userId, scope, defaultPersonaId, revokedAt, lastUsedAt };
 }
 
 const TOKEN_LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
@@ -347,6 +349,7 @@ function parseSessionRow(
 
 export interface AuthenticateRequestOptions {
   readonly uiOrigin?: string | undefined;
+  readonly waitUntil?: ((promise: Promise<unknown>) => void) | undefined;
 }
 
 export async function authenticateRequest(
@@ -368,7 +371,7 @@ export async function authenticateRequest(
       const tokenHash = await hashToken(extracted.token);
       const rawRow = await db
         .prepare(
-          "SELECT id, user_id, scope, revoked_at, last_used_at FROM api_tokens WHERE token_hash = ?",
+          "SELECT id, user_id, scope, default_persona_id, revoked_at, last_used_at FROM api_tokens WHERE token_hash = ?",
         )
         .bind(tokenHash)
         .first();
@@ -390,13 +393,19 @@ export async function authenticateRequest(
       }
 
       if (shouldUpdateTokenLastUsed(row.lastUsedAt, Date.now())) {
-        await recordTokenLastUsedBestEffort(db, row.id);
+        const updatePromise = recordTokenLastUsedBestEffort(db, row.id);
+        if (options?.waitUntil !== undefined) {
+          options.waitUntil(updatePromise);
+        } else {
+          await updatePromise;
+        }
       }
 
       const principal: Principal = {
         userId,
         authMethod: "api_token",
         tokenId: row.id,
+        defaultPersonaId: row.defaultPersonaId,
       };
       return {
         kind: "authenticated",

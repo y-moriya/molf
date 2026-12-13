@@ -1,38 +1,34 @@
-import { createHash } from "node:crypto";
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { ROLE_IDS, type RoleId } from "@molf/engine";
-import { createHttpMolfApiClient, type JoinedVillageSummary } from "@molf/mcp";
+import { ROLE_IDS, type RoleId, VILLAGE_STATUSES } from "@molf/engine";
+import type { JoinedVillageSummary } from "@molf/mcp";
 import { z } from "zod";
 import {
-  deriveMcpOriginUrl,
   type RunnerConfig,
   redactSecrets,
   resolveRunnerConfig,
 } from "./config";
-import { type DriverSessionStatus, MolfGameDriver } from "./driver";
+import {
+  type DriverSessionStatus,
+  MolfGameDriver,
+  parseToolPayload,
+  readToolText,
+} from "./driver";
+import { VillageLeaseManager } from "./lease";
 import {
   ExternalHttpLlmAdapter,
   McpSamplingLlmAdapter,
   type RunnerLlmAdapter,
 } from "./llm-adapter";
+import { ManagedSessionManager } from "./managed-session-store";
 import {
   getDefaultSessionStorePath,
-  loadStoredSessions,
   type ManagedSessionOrigin,
   removeStoredSession,
   type StoredVillageSession,
-  saveStoredSessions,
   upsertStoredSession,
 } from "./session-store";
 
@@ -85,6 +81,28 @@ const TERMINAL_VILLAGE_STATUSES = new Set([
   "abandoned",
 ]);
 
+const JOINED_VILLAGES_RESPONSE_SCHEMA = z.object({
+  villages: z
+    .array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        status: z.enum(VILLAGE_STATUSES),
+        playerCount: z.number(),
+        maxPlayers: z.number(),
+        createdBy: z.string(),
+        r2Prefix: z.string().nullable(),
+        createdAt: z.string(),
+        archivedAt: z.string().nullable(),
+        playerId: z.string(),
+        playerDisplayName: z.string().optional(),
+        personaId: z.string().nullable().optional(),
+        participantKind: z.string().nullable().optional(),
+      }),
+    )
+    .default([]),
+});
+
 export function selectDefaultLlmAdapter(
   server: McpServer,
   config: RunnerConfig,
@@ -124,6 +142,8 @@ export function createRunnerStdioMcpServer(
   const config = options.config ?? resolveRunnerConfig();
   const sessionStorePath =
     options.sessionStorePath ?? getDefaultSessionStorePath();
+  const sessionManager = new ManagedSessionManager(sessionStorePath);
+  const leaseManager = new VillageLeaseManager(sessionStorePath);
   const autoResumeEnabled = options.autoResume ?? true;
   const unavailable = new Map<
     string,
@@ -139,147 +159,67 @@ export function createRunnerStdioMcpServer(
       if (token === undefined || token.length === 0) {
         throw new Error("MISSING_TOKEN");
       }
-      const client = createHttpMolfApiClient({
-        apiBaseUrl: deriveMcpOriginUrl(cfg.mcpUrl),
-        bearerToken: token,
+      const client = new Client(
+        { name: "molf-runner", version: "0.1.0" },
+        { capabilities: {} },
+      );
+      const transport = new StreamableHTTPClientTransport(new URL(cfg.mcpUrl), {
+        requestInit: {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+        ...(options.driverClientFetch !== undefined
+          ? { fetch: options.driverClientFetch }
+          : {}),
       });
-      const result = await Promise.race([
-        client.listJoinedVillages({ limit: 100 }),
-        new Promise<never>((_resolve, reject) =>
-          setTimeout(
-            () => reject(new Error("list_joined_villages timed out")),
-            5000,
-          ),
-        ),
-      ]);
-      return result.villages;
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          (async () => {
+            await client.connect(transport);
+            const res = await client.callTool(
+              { name: "list_joined_villages", arguments: { limit: 100 } },
+              undefined,
+              { timeout: 5_000 },
+            );
+            if (res.isError === true) {
+              throw new Error(
+                `MCP tool list_joined_villages failed: ${readToolText(res)}`,
+              );
+            }
+            const payload = parseToolPayload(res);
+            const parsed = JOINED_VILLAGES_RESPONSE_SCHEMA.safeParse(payload);
+            return parsed.success ? parsed.data.villages : [];
+          })(),
+          new Promise<never>((_resolve, reject) => {
+            timeoutId = setTimeout(
+              () => reject(new Error("list_joined_villages timed out")),
+              5_000,
+            );
+          }),
+        ]);
+      } finally {
+        if (timeoutId !== undefined) {
+          clearTimeout(timeoutId);
+        }
+        await client.close().catch(() => {});
+        await transport.close().catch(() => {});
+      }
     });
 
-  function persistStoredSession(entry: StoredVillageSession): void {
-    try {
-      const current = loadStoredSessions(sessionStorePath);
-      saveStoredSessions(upsertStoredSession(current, entry), sessionStorePath);
-    } catch {
-      // 記録の保存はベストエフォート（ドライバ自体は継続する）
-    }
-  }
-
-  function persistFromStatus(
-    params: StartManagedParams,
-    status: DriverSessionStatus,
-  ): void {
-    if (status.playerId === null || status.playerId.length === 0) {
-      return;
-    }
-    const existing = loadStoredSessions(sessionStorePath).find(
-      (s) => s.villageId === params.villageId,
+  function isRunning(entry: ActiveSessionEntry | undefined): boolean {
+    return (
+      entry !== undefined &&
+      (entry.status.state === "starting" || entry.status.state === "running")
     );
-    persistStoredSession({
-      villageId: params.villageId,
-      playerId: status.playerId,
-      displayName: params.displayName,
-      personaId: params.personaId ?? existing?.personaId ?? null,
-      participantKind:
-        params.participantKind ?? existing?.participantKind ?? null,
-      origin: existing?.origin ?? params.origin,
-      enabled: existing?.enabled ?? true,
-      lastKnownStatus: existing?.lastKnownStatus ?? null,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  function leasePathFor(villageId: string): string {
-    const hash = createHash("sha256")
-      .update(villageId)
-      .digest("hex")
-      .slice(0, 16);
-    return join(dirname(sessionStorePath), "leases", `${hash}.lease`);
-  }
-
-  function isProcessAlive(pid: number): boolean {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
-  }
-
-  function acquireVillageLease(
-    villageId: string,
-  ): { release: () => void } | null {
-    const path = leasePathFor(villageId);
-    try {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    } catch {
-      // リース基点を作れない環境では排他を諦めて続行する（同プロセス内はMapで排他）
-      return { release: () => undefined };
-    }
-    const content = `${JSON.stringify({
-      pid: process.pid,
-      villageId,
-      acquiredAt: new Date().toISOString(),
-    })}\n`;
-    const release = (): void => {
-      try {
-        unlinkSync(path);
-      } catch {
-        // already released
-      }
-    };
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const fd = openSync(path, "wx", 0o600);
-        try {
-          writeFileSync(fd, content);
-        } finally {
-          closeSync(fd);
-        }
-        return { release };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-          return { release: () => undefined };
-        }
-        let holderPid: number | null = null;
-        try {
-          const holder: unknown = JSON.parse(readFileSync(path, "utf8"));
-          if (
-            typeof holder === "object" &&
-            holder !== null &&
-            typeof (holder as { pid?: unknown }).pid === "number"
-          ) {
-            holderPid = (holder as { pid: number }).pid;
-          }
-        } catch {
-          holderPid = null;
-        }
-        if (
-          holderPid !== null &&
-          holderPid !== process.pid &&
-          isProcessAlive(holderPid)
-        ) {
-          return null;
-        }
-        try {
-          unlinkSync(path);
-        } catch {
-          return null;
-        }
-      }
-    }
-    return null;
   }
 
   function startManagedSession(params: StartManagedParams): StartManagedResult {
-    const existing = sessions.get(params.villageId);
-    if (
-      existing !== undefined &&
-      (existing.status.state === "starting" ||
-        existing.status.state === "running")
-    ) {
+    if (isRunning(sessions.get(params.villageId))) {
       return { kind: "conflict" };
     }
-    const lease = acquireVillageLease(params.villageId);
+    const lease = leaseManager.acquire(params.villageId);
     if (lease === null) {
       return { kind: "conflict" };
     }
@@ -318,7 +258,7 @@ export function createRunnerStdioMcpServer(
         if (entry !== undefined) {
           entry.status = nextStatus;
         }
-        persistFromStatus(params, nextStatus);
+        sessionManager.persistFromStatus(params, nextStatus.playerId);
       },
     });
 
@@ -333,7 +273,7 @@ export function createRunnerStdioMcpServer(
       params.resumePlayerId !== undefined &&
       params.resumePlayerId.length > 0
     ) {
-      persistFromStatus(params, driver.getStatus());
+      sessionManager.persistFromStatus(params, driver.getStatus().playerId);
     }
 
     entry.promise = driver
@@ -343,22 +283,9 @@ export function createRunnerStdioMcpServer(
         entry.status = driver.getStatus();
         lease.release();
         if (res.finalStatus !== "stopped") {
-          try {
-            saveStoredSessions(
-              removeStoredSession(
-                loadStoredSessions(sessionStorePath),
-                params.villageId,
-              ),
-              sessionStorePath,
-            );
-          } catch {
-            // ベストエフォート
-          }
+          sessionManager.remove(params.villageId);
         } else if (res.playerId !== null) {
-          persistFromStatus(params, {
-            ...driver.getStatus(),
-            playerId: res.playerId,
-          });
+          sessionManager.persistFromStatus(params, res.playerId);
         }
       })
       .catch((err) => {
@@ -395,7 +322,7 @@ export function createRunnerStdioMcpServer(
       return;
     }
     const now = new Date().toISOString();
-    let stored = loadStoredSessions(sessionStorePath);
+    let stored = sessionManager.loadFromDisk();
     for (const village of joined) {
       if (TERMINAL_VILLAGE_STATUSES.has(village.status)) {
         stored = removeStoredSession(stored, village.id);
@@ -418,11 +345,7 @@ export function createRunnerStdioMcpServer(
         updatedAt: now,
       });
     }
-    try {
-      saveStoredSessions(stored, sessionStorePath);
-    } catch {
-      // ベストエフォート
-    }
+    sessionManager.replaceAll(stored);
     for (const storedSession of stored) {
       if (!storedSession.enabled) {
         continue;
@@ -433,12 +356,7 @@ export function createRunnerStdioMcpServer(
       ) {
         continue;
       }
-      const running = sessions.get(storedSession.villageId);
-      if (
-        running !== undefined &&
-        (running.status.state === "starting" ||
-          running.status.state === "running")
-      ) {
+      if (isRunning(sessions.get(storedSession.villageId))) {
         continue;
       }
       startManagedSession({
@@ -474,13 +392,6 @@ export function createRunnerStdioMcpServer(
       });
     }
     return resumePromise;
-  }
-
-  function isRunning(entry: ActiveSessionEntry | undefined): boolean {
-    return (
-      entry !== undefined &&
-      (entry.status.state === "starting" || entry.status.state === "running")
-    );
   }
 
   function buildWarning(storedSession: StoredVillageSession): {
@@ -581,11 +492,7 @@ export function createRunnerStdioMcpServer(
       }
 
       const existing = sessions.get(args.villageId);
-      if (
-        existing !== undefined &&
-        (existing.status.state === "starting" ||
-          existing.status.state === "running")
-      ) {
+      if (isRunning(existing) && existing !== undefined) {
         return {
           content: [
             {
@@ -671,7 +578,7 @@ export function createRunnerStdioMcpServer(
     },
     async (args) => {
       await ensureResumeStarted();
-      const storedSessions = loadStoredSessions(sessionStorePath);
+      const storedSessions = sessionManager.loadFromDisk();
       if (args.villageId !== undefined) {
         const entry = sessions.get(args.villageId);
         const stored =
@@ -766,21 +673,7 @@ export function createRunnerStdioMcpServer(
       }
       entry.driver.requestStop();
       const stopStatus = entry.driver.getStatus();
-      const storedSessionsNow = loadStoredSessions(sessionStorePath);
-      const existingStored = storedSessionsNow.find(
-        (s) => s.villageId === args.villageId,
-      );
-      persistStoredSession({
-        villageId: args.villageId,
-        playerId: existingStored?.playerId ?? stopStatus.playerId ?? "",
-        displayName: existingStored?.displayName ?? "Muse-Player",
-        personaId: existingStored?.personaId ?? null,
-        participantKind: existingStored?.participantKind ?? null,
-        origin: existingStored?.origin ?? "runner",
-        enabled: false,
-        lastKnownStatus: existingStored?.lastKnownStatus ?? null,
-        updatedAt: new Date().toISOString(),
-      });
+      sessionManager.disableSession(args.villageId, stopStatus.playerId);
       return {
         content: [
           {

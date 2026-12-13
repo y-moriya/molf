@@ -34,6 +34,7 @@ import { describe, expect, it } from "vitest";
 import {
   type CreateVillageResult,
   createHttpMolfApiClient,
+  type GetEventsInput,
   type JoinedVillageSummary,
   type MolfApiClient,
   MolfApiError,
@@ -3369,6 +3370,263 @@ describe("DO optimization: WebSocket push wait and single-fetch get_events", () 
       expect(getEventsCalls).toBe(2);
     } finally {
       await client.close();
+    }
+  });
+
+  it("village-rules resource calls getSnapshot once with { afterSeq: 0, limit: 5 } and never calls getEvents", async () => {
+    const villageId = mustVillageId("v_rules_snapshot");
+    const state = makeBaseState({ villageId, phase: "day", dayNumber: 2 });
+    const createdEvent = makeTestEvent(
+      1,
+      0,
+      "recruiting",
+      {
+        kind: "village_created",
+        name: "ルール確認村",
+        creatorUserId: mustUserId("u_creator_01"),
+        maxPlayers: 5,
+        roleComposition: {
+          villager: 2,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 0,
+          bodyguard: 1,
+        },
+      },
+      villageId,
+    );
+    const snapshotCalls: Array<{
+      readonly villageId: VillageId;
+      readonly options: GetEventsInput | undefined;
+    }> = [];
+    let getEventsCalls = 0;
+
+    const apiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async (vId, options) => {
+        snapshotCalls.push({ villageId: vId, options });
+        return {
+          latestSeq: 25,
+          hasMoreEvents: true,
+          trustedSystemState: state,
+          events: [createdEvent],
+        };
+      },
+      getEvents: async () => {
+        getEventsCalls += 1;
+        throw new Error("getEvents must not be called by village-rules");
+      },
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => ({ persona: VANILLA_PERSONA }),
+      getPersona: async () => ({ persona: VANILLA_PERSONA }),
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const handler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://127.0.0.1:8787",
+      apiClientFactory: () => apiClient,
+    });
+    const client = new Client(
+      { name: "test-rules-snapshot", version: "0.1.0" },
+      { capabilities: {} },
+    );
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        fetch: async (input, init) => {
+          const req = new Request(input, init);
+          req.headers.set("Authorization", "Bearer molf_tok_test_rules");
+          return handler(req);
+        },
+      },
+    );
+    await client.connect(transport);
+    try {
+      const resource = await client.readResource({
+        uri: `molf://villages/${villageId}/rules`,
+      });
+      expect(snapshotCalls).toEqual([
+        { villageId, options: { afterSeq: 0, limit: 5 } },
+      ]);
+      expect(getEventsCalls).toBe(0);
+
+      const parsed = JSON.parse(
+        (resource.contents[0] as { text: string }).text,
+      ) as {
+        villageId: string;
+        name: string | null;
+        maxPlayers: number;
+        mechanics: { format: string };
+      };
+      expect(parsed.villageId).toBe(villageId);
+      expect(parsed.name).toBe("ルール確認村");
+      expect(parsed.maxPlayers).toBe(5);
+      expect(parsed.mechanics.format).toBe("CARD");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("buildTurnContextPacket trims large speech lists within maxTokens while preserving self-referencing speeches over older non-self speeches", () => {
+    const villageId = mustVillageId("v_turn_trim_large");
+    const p1 = makePlayerId(1);
+    const p2 = makePlayerId(2);
+    const p3 = makePlayerId(3);
+    const state = makeBaseState({
+      villageId,
+      phase: "day",
+      dayNumber: 3,
+    });
+
+    const events: VisibleEvent[] = [
+      makeTestEvent(
+        11,
+        3,
+        "day",
+        {
+          kind: "speech_public",
+          speakerId: p1,
+          content: "本日は占い結果を整理してから投票先を決めたいと思います。",
+        },
+        villageId,
+      ),
+      makeTestEvent(
+        12,
+        3,
+        "day",
+        {
+          kind: "speech_public",
+          speakerId: p2,
+          content: "その方針に賛成です。対抗の有無も確認しましょう。",
+          replyToSeq: makeEventSeq(11),
+        },
+        villageId,
+      ),
+      makeTestEvent(
+        13,
+        3,
+        "day",
+        {
+          kind: "speech_public",
+          speakerId: p3,
+          content:
+            "通常発言13: 本日の議論材料として昨日の投票傾向とラインの整合性を長めに振り返ります。",
+        },
+        villageId,
+      ),
+      makeTestEvent(
+        14,
+        3,
+        "day",
+        {
+          kind: "speech_public",
+          speakerId: p2,
+          content:
+            "通常発言14: 霊能結果と護衛先の候補について、生存者全員の視点を順番に整理しています。",
+        },
+        villageId,
+      ),
+      makeTestEvent(
+        15,
+        3,
+        "day",
+        {
+          kind: "speech_public",
+          speakerId: p3,
+          content: "Aliceさん、今日の最重要容疑者は誰だと考えていますか？",
+        },
+        villageId,
+      ),
+      makeTestEvent(
+        16,
+        3,
+        "day",
+        {
+          kind: "speech_public",
+          speakerId: p2,
+          content: `${p1} の昨日の発言との整合性を確認したいです。`,
+        },
+        villageId,
+      ),
+    ];
+
+    for (let i = 17; i <= 200; i += 1) {
+      events.push(
+        makeTestEvent(
+          i,
+          3,
+          "day",
+          {
+            kind: "speech_public",
+            speakerId: i % 2 === 0 ? p2 : p3,
+            content: `長文の通常議論ログ番号 ${i}: 過去の投票履歴・COタイミング・ライン考察を詳細に確認しています。矛盾がないか検証中です。`,
+          },
+          villageId,
+        ),
+      );
+    }
+
+    const packet = buildTurnContextPacket({
+      trustedSystemState: state,
+      allEvents: events,
+      latestSeq: 200,
+      persona: VANILLA_PERSONA,
+      maxTokens: 1800,
+    });
+
+    expect(packet.budget.estimatedTokens).toBeLessThanOrEqual(1800);
+    expect(packet.budget.truncatedTodaySpeeches).toBe(true);
+    expect(packet.budget.omittedOlderSpeechCount).toBeGreaterThan(0);
+
+    const keptSeqs = packet.todaySpeeches.map((s) => Number(s.seq));
+    expect(keptSeqs).toContain(12);
+    expect(keptSeqs).toContain(15);
+    expect(keptSeqs).toContain(16);
+    expect(keptSeqs).not.toContain(13);
+    expect(keptSeqs).not.toContain(14);
+
+    for (let i = 1; i < keptSeqs.length; i += 1) {
+      const current = keptSeqs[i];
+      const previous = keptSeqs[i - 1];
+      expect(current).toBeDefined();
+      expect(previous).toBeDefined();
+      if (current !== undefined && previous !== undefined) {
+        expect(current).toBeGreaterThan(previous);
+      }
     }
   });
 });

@@ -1,10 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { PlayerId } from "@molf/engine";
+import {
+  NIGHT_ACTION_KINDS,
+  type PlayerId,
+  SPEECH_CHANNELS,
+} from "@molf/engine";
 import {
   estimateTokens,
   measureUtf8Bytes,
   type TurnContextPacket,
 } from "@molf/mcp";
+import { PERSONA_LIMITS } from "@molf/persona";
 import { z } from "zod";
 import { redactSecrets } from "./config";
 import type { SuspicionMemoEntry } from "./notebook";
@@ -13,8 +18,8 @@ export const LLM_ACTION_OUTPUT_SCHEMA = z.object({
   speeches: z
     .array(
       z.object({
-        channel: z.enum(["public", "wolf", "monologue", "grave"]),
-        content: z.string().min(1).max(300),
+        channel: z.enum(SPEECH_CHANNELS),
+        content: z.string().min(1).max(PERSONA_LIMITS.lengthRangeMax),
         replyToSeq: z.number().int().positive().optional(),
       }),
     )
@@ -28,7 +33,7 @@ export const LLM_ACTION_OUTPUT_SCHEMA = z.object({
     .default(null),
   nightAction: z
     .object({
-      actionKind: z.enum(["fortune", "guard", "attack"]),
+      actionKind: z.enum(NIGHT_ACTION_KINDS),
       targetPlayerId: z.string().min(1),
     })
     .nullable()
