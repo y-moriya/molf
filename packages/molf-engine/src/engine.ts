@@ -12,7 +12,9 @@ import {
   validateRoleComposition,
 } from "./roles";
 import {
+  type AbilityHistoryRecord,
   type ApiError,
+  type ApplyCommandOptions,
   DEFAULT_VILLAGE_CONFIG_VALUES,
   type EngineResult,
   type GameEvent,
@@ -29,7 +31,7 @@ import {
   type VillageState,
   type VisibilityScope,
 } from "./types";
-import { canReferenceSeq } from "./visibility";
+import { canReferenceEnvelope, canReferenceSeq } from "./visibility";
 
 export interface CreateVillageInput {
   readonly villageId: VillageId;
@@ -83,7 +85,7 @@ function findPlayerById(
   return null;
 }
 
-function getActionCacheKey(command: VillageCommand): string | null {
+export function getActionCacheKey(command: VillageCommand): string | null {
   if (command.clientActionId === undefined) {
     return null;
   }
@@ -296,6 +298,7 @@ export function createVillage(
     dailyHistory: [],
     events: [createdEvent],
     processedActions: {},
+    abilityRecords: [],
   };
 
   return {
@@ -764,6 +767,7 @@ function handlePostSpeech(
   state: VillageState,
   command: Extract<VillageCommand, { readonly kind: "post_speech" }>,
   nowMs: number,
+  options?: ApplyCommandOptions,
 ): EngineResult {
   if (state.status === "archived" || state.status === "abandoned") {
     return errorResult({
@@ -886,12 +890,17 @@ function handlePostSpeech(
   }
 
   if (command.replyToSeq !== undefined) {
-    const allowed = canReferenceSeq(
-      command.replyToSeq,
-      command.channel,
-      { kind: "user", userId: command.actor.userId },
-      state,
-    );
+    const viewer = { kind: "user", userId: command.actor.userId } as const;
+    const allowed =
+      options?.replyTargetEnvelope !== undefined
+        ? options.replyTargetEnvelope !== null &&
+          canReferenceEnvelope(
+            options.replyTargetEnvelope,
+            command.channel,
+            viewer,
+            state,
+          )
+        : canReferenceSeq(command.replyToSeq, command.channel, viewer, state);
     if (!allowed) {
       return errorResult({
         code: "INVALID_TARGET",
@@ -1117,6 +1126,8 @@ function handleSubmitNightAction(
   );
   nextSeq += 1;
 
+  let nextAbilityRecords: readonly AbilityHistoryRecord[] | undefined =
+    state.abilityRecords;
   if (command.actionKind === "guard") {
     emitted.push(
       buildEventEnvelope({
@@ -1134,6 +1145,17 @@ function handleSubmitNightAction(
       }),
     );
     nextSeq += 1;
+    if (state.abilityRecords !== undefined) {
+      nextAbilityRecords = [
+        ...state.abilityRecords,
+        {
+          dayNumber: state.dayNumber,
+          actorPlayerId: actor.playerId,
+          kind: "guard",
+          targetPlayerId: target.playerId,
+        },
+      ];
+    }
   }
 
   const nextState: VillageState = {
@@ -1147,6 +1169,9 @@ function handleSubmitNightAction(
       },
     },
     events: [...state.events, ...emitted],
+    ...(nextAbilityRecords !== undefined
+      ? { abilityRecords: nextAbilityRecords }
+      : {}),
   };
 
   return {
@@ -1321,6 +1346,7 @@ function executeCommand(
   state: VillageState,
   command: VillageCommand,
   nowMs: number,
+  options?: ApplyCommandOptions,
 ): EngineResult {
   switch (command.kind) {
     case "join_village":
@@ -1332,7 +1358,7 @@ function executeCommand(
     case "update_village_settings":
       return handleUpdateVillageSettings(state, command, nowMs);
     case "post_speech":
-      return handlePostSpeech(state, command, nowMs);
+      return handlePostSpeech(state, command, nowMs, options);
     case "cast_vote":
       return handleCastVote(state, command, nowMs);
     case "submit_night_action":
@@ -1354,6 +1380,7 @@ export function applyCommand(
   state: VillageState,
   command: VillageCommand,
   nowMs: number,
+  options?: ApplyCommandOptions,
 ): EngineResult {
   if (!Number.isFinite(nowMs)) {
     return errorResult({
@@ -1386,7 +1413,7 @@ export function applyCommand(
     }
   }
 
-  const result = executeCommand(state, command, nowMs);
+  const result = executeCommand(state, command, nowMs, options);
   if (!result.ok) {
     return result;
   }

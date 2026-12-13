@@ -1,4 +1,5 @@
 import {
+  type AbilityHistoryRecord,
   type ApiError,
   type CampId,
   type ClientActionId,
@@ -10,6 +11,7 @@ import {
   type GameEventEnvelope,
   type GamePhase,
   type JoinableParticipantKind,
+  type LatestVoteTally,
   type NightActionKind,
   PARTICIPANT_KINDS,
   type ParticipantKind,
@@ -831,6 +833,8 @@ export function parseAfterSeqQuery(
   return { ok: true, value: parsed };
 }
 
+export const MAX_EVENTS_LIMIT = 500;
+
 export function parseEventsLimitQuery(
   raw: string | null,
 ): ValidationResult<number> {
@@ -845,7 +849,7 @@ export function parseEventsLimitQuery(
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
     return validationError("limit must be at least 1");
   }
-  return { ok: true, value: Math.min(parsed, 50) };
+  return { ok: true, value: Math.min(parsed, MAX_EVENTS_LIMIT) };
 }
 
 export function parseVillageStatusQuery(
@@ -1756,6 +1760,69 @@ function parseDailyHistoryArray(
   return entries;
 }
 
+function parseAbilityRecordsArray(
+  raw: unknown,
+): readonly AbilityHistoryRecord[] | null {
+  if (!Array.isArray(raw)) {
+    return null;
+  }
+  const records: AbilityHistoryRecord[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item) || !isNonNegativeSafeInt(item.dayNumber)) {
+      return null;
+    }
+    if (
+      typeof item.actorPlayerId !== "string" ||
+      typeof item.targetPlayerId !== "string"
+    ) {
+      return null;
+    }
+    const actorPlayerId = parsePlayerId(item.actorPlayerId);
+    const targetPlayerId = parsePlayerId(item.targetPlayerId);
+    if (actorPlayerId === null || targetPlayerId === null) {
+      return null;
+    }
+    if (
+      item.kind !== "fortune" &&
+      item.kind !== "medium" &&
+      item.kind !== "guard"
+    ) {
+      return null;
+    }
+    let result: SpeciesResult | undefined;
+    if (item.result !== undefined) {
+      const parsedResult = parseSpeciesResult(item.result);
+      if (parsedResult === null) {
+        return null;
+      }
+      result = parsedResult;
+    }
+    records.push({
+      dayNumber: item.dayNumber,
+      actorPlayerId,
+      kind: item.kind,
+      targetPlayerId,
+      ...(result !== undefined ? { result } : {}),
+    });
+  }
+  return records;
+}
+
+function parseLatestVoteTally(raw: unknown): LatestVoteTally | null {
+  if (!isPlainObject(raw) || !isNonNegativeSafeInt(raw.dayNumber)) {
+    return null;
+  }
+  const parsed = parseVoteCountsAndBallots(raw.counts, raw.ballots);
+  if (parsed === null) {
+    return null;
+  }
+  return {
+    dayNumber: raw.dayNumber,
+    counts: parsed.counts,
+    ballots: parsed.ballots,
+  };
+}
+
 export function parseVillageStateSnapshot(
   raw: unknown,
   events: readonly GameEventEnvelope[],
@@ -1773,7 +1840,12 @@ export function parseVillageStateSnapshot(
     !isNonNegativeSafeInt(raw.nextPlayerIndex) ||
     !Array.isArray(raw.players) ||
     !isPlainObject(raw.votes) ||
-    !isPlainObject(raw.nightActions) ||
+    !isPlainObject(raw.nightActions)
+  ) {
+    return null;
+  }
+  if (
+    raw.processedActions !== undefined &&
     !isPlainObject(raw.processedActions)
   ) {
     return null;
@@ -1846,26 +1918,46 @@ export function parseVillageStateSnapshot(
   }
 
   const processedActions: Record<string, ProcessedActionRecord> = {};
-  for (const [k, v] of Object.entries(raw.processedActions)) {
-    if (
-      !isPlainObject(v) ||
-      typeof v.fingerprint !== "string" ||
-      !Array.isArray(v.emittedEvents)
-    ) {
-      return null;
-    }
-    const emitted: GameEventEnvelope[] = [];
-    for (const item of v.emittedEvents) {
-      const env = parseGameEventEnvelope(item);
-      if (env === null) {
+  if (isPlainObject(raw.processedActions)) {
+    for (const [k, v] of Object.entries(raw.processedActions)) {
+      if (
+        !isPlainObject(v) ||
+        typeof v.fingerprint !== "string" ||
+        !Array.isArray(v.emittedEvents)
+      ) {
         return null;
       }
-      emitted.push(env);
+      const emitted: GameEventEnvelope[] = [];
+      for (const item of v.emittedEvents) {
+        const env = parseGameEventEnvelope(item);
+        if (env === null) {
+          return null;
+        }
+        emitted.push(env);
+      }
+      processedActions[k] = {
+        fingerprint: v.fingerprint,
+        emittedEvents: emitted,
+      };
     }
-    processedActions[k] = {
-      fingerprint: v.fingerprint,
-      emittedEvents: emitted,
-    };
+  }
+
+  let abilityRecords: readonly AbilityHistoryRecord[] | undefined;
+  if (raw.abilityRecords !== undefined) {
+    const parsedAbility = parseAbilityRecordsArray(raw.abilityRecords);
+    if (parsedAbility === null) {
+      return null;
+    }
+    abilityRecords = parsedAbility;
+  }
+
+  let latestVoteTally: LatestVoteTally | undefined;
+  if (raw.latestVoteTally !== undefined) {
+    const parsedTally = parseLatestVoteTally(raw.latestVoteTally);
+    if (parsedTally === null) {
+      return null;
+    }
+    latestVoteTally = parsedTally;
   }
 
   return {
@@ -1885,6 +1977,8 @@ export function parseVillageStateSnapshot(
     dailyHistory,
     events,
     processedActions,
+    ...(abilityRecords !== undefined ? { abilityRecords } : {}),
+    ...(latestVoteTally !== undefined ? { latestVoteTally } : {}),
   };
 }
 

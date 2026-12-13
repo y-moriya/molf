@@ -3089,3 +3089,286 @@ describe("Phase 5: API version propagation, /health?checkApi=1, and /auth/exchan
     ).toBe(true);
   });
 });
+
+describe("DO optimization: WebSocket push wait and single-fetch get_events", () => {
+  it("waitForVillageEvents uses zero polling requests when WebSocket push subscription succeeds and falls back on early close", async () => {
+    const villageId = mustVillageId("v_push_wait_01");
+    const p1 = makePlayerId(1);
+    const p2 = makePlayerId(2);
+    const state = makeBaseState({ villageId, phase: "day", dayNumber: 2 });
+
+    let getEventsCalls = 0;
+    let subscribeCalls = 0;
+    let closeCalls = 0;
+    let pushFrameHandler:
+      | ((frame: {
+          type: "events";
+          events: readonly VisibleEvent[];
+          latestSeq: number;
+          trustedSystemState?: TrustedSystemState;
+        }) => void)
+      | null = null;
+    let closeHandler:
+      | ((ev: { code?: number; reason?: string }) => void)
+      | null = null;
+
+    const apiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async () => {
+        throw new Error("unused");
+      },
+      getEvents: async (_vId, input) => {
+        getEventsCalls += 1;
+        const afterSeq = input?.afterSeq ?? 0;
+        const ev = makeTestEvent(
+          11,
+          2,
+          "vote",
+          {
+            kind: "phase_changed",
+            fromPhase: "day",
+            toPhase: "vote",
+            dayNumber: 2,
+            phaseEndsAt: "2026-01-01T00:05:00.000Z",
+          },
+          villageId,
+        );
+        return {
+          latestSeq: 11,
+          hasMoreEvents: false,
+          trustedSystemState: makeBaseState({
+            villageId,
+            phase: "vote",
+            dayNumber: 2,
+          }),
+          events: ev.seq > afterSeq ? [ev] : [],
+        };
+      },
+      subscribeVillageEvents: async (_vId, subInput) => {
+        subscribeCalls += 1;
+        pushFrameHandler = subInput.onFrame as typeof pushFrameHandler;
+        closeHandler = subInput.onClose ?? null;
+        // Send initial empty delta snapshot
+        queueMicrotask(() => {
+          subInput.onFrame({
+            type: "events",
+            events: [],
+            latestSeq: 10,
+            trustedSystemState: state,
+          });
+        });
+        return {
+          close() {
+            closeCalls += 1;
+          },
+        };
+      },
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => ({ persona: VANILLA_PERSONA }),
+      getPersona: async () => ({ persona: VANILLA_PERSONA }),
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    // 1. Quiet timeout via push: 1 subscription, 0 HTTP getEvents calls!
+    const timeoutRes = await waitForVillageEvents({
+      apiClient,
+      villageId,
+      afterSeq: 10,
+      timeoutSeconds: 1,
+      wakeOn: ["phase_change", "mention_or_question"],
+      includeState: false,
+    });
+    expect(timeoutRes.structuredContent.timedOut).toBe(true);
+    expect(subscribeCalls).toBe(1);
+    expect(closeCalls).toBe(1);
+    expect(getEventsCalls).toBe(0);
+
+    // 2. Immediate wake when push delivers mention speech
+    setTimeout(() => {
+      pushFrameHandler?.({
+        type: "events",
+        events: [
+          makeTestEvent(
+            11,
+            2,
+            "day",
+            {
+              kind: "speech_public",
+              speakerId: p2,
+              content: "Aliceさんどう思う？",
+            },
+            villageId,
+          ),
+        ],
+        latestSeq: 11,
+        trustedSystemState: state,
+      });
+    }, 20);
+
+    const mentionRes = await waitForVillageEvents({
+      apiClient,
+      villageId,
+      afterSeq: 10,
+      timeoutSeconds: 5,
+      wakeOn: ["mention_or_question"],
+      includeState: false,
+    });
+    expect(mentionRes.structuredContent.timedOut).toBe(false);
+    expect(mentionRes.structuredContent.wakeReason).toBe("mention_or_question");
+    expect(mentionRes.structuredContent.events).toHaveLength(1);
+    expect(getEventsCalls).toBe(0);
+
+    // 3. Fallback when WS closes unexpectedly before deadline
+    setTimeout(() => {
+      closeHandler?.({ code: 1006, reason: "network drop" });
+    }, 20);
+    const fallbackRes = await waitForVillageEvents({
+      apiClient,
+      villageId,
+      afterSeq: 10,
+      timeoutSeconds: 2,
+      wakeOn: ["phase_change"],
+      includeState: false,
+      timing: { pollIntervalMs: 20 },
+    });
+    expect(fallbackRes.structuredContent.timedOut).toBe(false);
+    expect(fallbackRes.structuredContent.wakeReason).toBe("phase_change");
+    expect(getEventsCalls).toBeGreaterThanOrEqual(1);
+    expect(p1).toBe(makePlayerId(1));
+  });
+
+  it("get_events skips redundant fetchAllVisibleEvents when includeState=false or single page from afterSeq=0", async () => {
+    const villageId = mustVillageId("v_get_events_opt");
+    const state = makeBaseState({ villageId, phase: "day", dayNumber: 2 });
+    const p1 = makePlayerId(1);
+    const sampleEvent = makeTestEvent(
+      1,
+      2,
+      "day",
+      { kind: "speech_public", speakerId: p1, content: "hello" },
+      villageId,
+    );
+    let getEventsCalls = 0;
+
+    const apiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async () => {
+        throw new Error("unused");
+      },
+      getEvents: async () => {
+        getEventsCalls += 1;
+        return {
+          latestSeq: 1,
+          hasMoreEvents: false,
+          trustedSystemState: state,
+          events: [sampleEvent],
+        };
+      },
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => ({ persona: VANILLA_PERSONA }),
+      getPersona: async () => ({ persona: VANILLA_PERSONA }),
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const handler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://127.0.0.1:8787",
+      apiClientFactory: () => apiClient,
+    });
+    const client = new Client(
+      { name: "test-opt", version: "0.1.0" },
+      { capabilities: {} },
+    );
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        fetch: async (input, init) => {
+          const req = new Request(input, init);
+          req.headers.set("Authorization", "Bearer molf_tok_test_opt");
+          return handler(req);
+        },
+      },
+    );
+    await client.connect(transport);
+    try {
+      await client.callTool({
+        name: "get_events",
+        arguments: { villageId, afterSeq: 0, includeState: true },
+      });
+      expect(getEventsCalls).toBe(1);
+
+      await client.callTool({
+        name: "get_events",
+        arguments: { villageId, afterSeq: 5, includeState: false },
+      });
+      expect(getEventsCalls).toBe(2);
+    } finally {
+      await client.close();
+    }
+  });
+});

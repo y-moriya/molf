@@ -197,6 +197,7 @@ export interface WsServerMessage {
   readonly type: "events" | "archived" | "error";
   readonly events?: readonly VisibleEvent[] | undefined;
   readonly latestSeq?: number | undefined;
+  readonly userAvatars?: Readonly<Record<string, string>> | undefined;
   readonly trustedSystemState?: TrustedSystemState | undefined;
   readonly villageId?: VillageId | undefined;
   readonly archivedAt?: string | undefined;

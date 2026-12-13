@@ -74,7 +74,10 @@ export {
   type StartVillageResult,
   type SubmitNightActionInput,
   type SubmitNightActionResult,
+  type SubscribeVillageEventsInput,
   type UpstreamApiHealthResult,
+  type VillageEventPushFrame,
+  type VillageEventSubscription,
   type VillageSummary,
 } from "./api-client";
 export {

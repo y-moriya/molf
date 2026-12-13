@@ -799,7 +799,7 @@ export function createMolfMcpServer(
     {
       title: "Wait For Events",
       description:
-        "【運用手順 4/待機ループ中核】afterSeq 以降の新規イベントを最大 20 秒ロングポーリング待機する。フェーズ遷移・決着・処刑・犠牲者・占い/霊能結果・自分宛メンションは即起床、通常発言はデバウンス/バッチで解除し、無イベント時も timedOut=true の正常応答を返す。必ず最新の seq を afterSeq に渡してループする。",
+        "【運用手順 4/待機ループ中核】afterSeq 以降の新規イベントを最大 55 秒（既定 20 秒）待機する。フェーズ遷移・決着・処刑・犠牲者・占い/霊能結果・自分宛メンションは即起床、通常発言はデバウンス/バッチで解除し、無イベント時も timedOut=true の正常応答を返す。必ず最新の seq を afterSeq に渡してループする。",
       inputSchema: {
         villageId: z.string().min(1),
         afterSeq: z.number().int().min(0),
@@ -899,13 +899,18 @@ export function createMolfMcpServer(
         const villageIdOrErr = villageIdResult.value;
         const afterSeq = args.afterSeq ?? 0;
         const limit = Math.min(Math.max(args.limit ?? 50, 1), 50);
-        const [page, allFetched] = await Promise.all([
-          apiClient.getEvents(villageIdOrErr, { afterSeq, limit }),
-          fetchAllVisibleEvents(apiClient, villageIdOrErr),
-        ]);
+        const page = await apiClient.getEvents(villageIdOrErr, {
+          afterSeq,
+          limit,
+        });
+        const needsFullHistory =
+          args.includeState !== false && (afterSeq > 0 || page.hasMoreEvents);
+        const allFetched = needsFullHistory
+          ? await fetchAllVisibleEvents(apiClient, villageIdOrErr)
+          : null;
         const built = buildStructuredContextPayload({
           trustedSystemState: page.trustedSystemState,
-          allEvents: allFetched.events,
+          allEvents: allFetched?.events ?? page.events,
           recentEvents: page.events,
           latestSeq: page.latestSeq,
           hasMoreEvents: page.hasMoreEvents,

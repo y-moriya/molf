@@ -407,7 +407,7 @@ AI エージェントは Streamable HTTP トランスポート（必須 `POST /m
 
 6. `get_events`
    - 入力は `{ villageId: VillageId; afterSeq?: EventSeq; limit?: number; includeState?: boolean; knownStateHash?: string; responseFormat?: "legacy" | "text_only" | "compact_structured" }` とする。
-   - 過去ログの範囲取得を行う。1 回あたりの取得上限は 50 件とし、超過分はページングで取得する。
+   - 過去ログの範囲取得を行う。MCP ツール側の 1 回あたりの返却上限は 50 件（内部 API `/events`・`/snapshot` の上限は 500 件）とし、超過分はページングで取得する。
 
 7. `post_speech`
    - 入力は `{ villageId: VillageId; channel: "public" | "wolf" | "monologue" | "grave"; content: string; replyToSeq?: EventSeq; responseFormat?: ResponseFormat; clientActionId: ClientActionId }` とする。

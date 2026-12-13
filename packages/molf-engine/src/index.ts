@@ -3,6 +3,7 @@ export {
   areAllAlivePlayersVoted,
   type CreateVillageInput,
   createVillage,
+  getActionCacheKey,
 } from "./engine";
 export {
   buildEventEnvelope,
@@ -22,7 +23,9 @@ export {
   validateRoleComposition,
 } from "./roles";
 export {
+  type AbilityHistoryRecord,
   type ApiError,
+  type ApplyCommandOptions,
   type CampId,
   type ClientActionId,
   type DailyHistoryEntry,
@@ -36,6 +39,7 @@ export {
   type GamePhase,
   isNonEmptyIdentifier,
   type JoinableParticipantKind,
+  type LatestVoteTally,
   type MaskedPlayerJoinedEvent,
   makeEventSeq,
   makePlayerId,
@@ -83,6 +87,7 @@ export {
   parseApiVersion,
 } from "./version";
 export {
+  canReferenceEnvelope,
   canReferenceSeq,
   projectEventForViewer,
   projectEventsForViewer,

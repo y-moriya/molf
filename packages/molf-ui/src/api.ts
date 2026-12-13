@@ -221,8 +221,12 @@ export async function fetchVillageEvents(
 
 export async function fetchAllVillageEvents(
   villageId: VillageId,
+  afterSeq = 0,
 ): Promise<VillageSnapshotResponse> {
-  const first = await fetchVillageSnapshot(villageId, 0, 50);
+  const first =
+    afterSeq > 0
+      ? await fetchVillageEvents(villageId, afterSeq, 500)
+      : await fetchVillageSnapshot(villageId, 0, 500);
   const allEvents: VisibleEvent[] = [...first.events];
   let latestSeq = first.latestSeq;
   let trustedSystemState = first.trustedSystemState;
@@ -234,10 +238,10 @@ export async function fetchAllVillageEvents(
   let cursorSeq =
     typeof first.nextAfterSeq === "number"
       ? first.nextAfterSeq
-      : (allEvents[allEvents.length - 1]?.seq ?? 0);
+      : (allEvents[allEvents.length - 1]?.seq ?? afterSeq);
 
   for (let page = 0; hasMore && page < 100; page += 1) {
-    const next = await fetchVillageEvents(villageId, cursorSeq, 50);
+    const next = await fetchVillageEvents(villageId, cursorSeq, 500);
     latestSeq = next.latestSeq;
     trustedSystemState = next.trustedSystemState;
     if (next.userAvatars !== undefined) {

@@ -14,7 +14,8 @@ import {
 } from "./context";
 
 export const WAIT_DEFAULTS = {
-  maxTimeoutSeconds: 20,
+  defaultTimeoutSeconds: 20,
+  maxTimeoutSeconds: 55,
   debounceMs: 800,
   maxWaitMs: 2_000,
   minBatchEvents: 4,
@@ -198,9 +199,9 @@ export function isHighPriorityEvent(
 }
 
 function clampTimeoutSeconds(raw: number | undefined): number {
-  const value = raw ?? WAIT_DEFAULTS.maxTimeoutSeconds;
+  const value = raw ?? WAIT_DEFAULTS.defaultTimeoutSeconds;
   if (!Number.isFinite(value)) {
-    return WAIT_DEFAULTS.maxTimeoutSeconds;
+    return WAIT_DEFAULTS.defaultTimeoutSeconds;
   }
   return Math.min(Math.max(value, 1), WAIT_DEFAULTS.maxTimeoutSeconds);
 }
@@ -224,34 +225,40 @@ function clampDeadlineLeadMs(raw: number | undefined): number {
 async function fetchIncrementalVisibleEvents(
   apiClient: MolfApiClient,
   villageId: VillageId,
-  previous: FetchedVisibleEvents,
+  previous: FetchedVisibleEvents | number,
+  maxPages = 20,
 ): Promise<FetchedVisibleEvents> {
-  let cursor = previous.latestSeq;
-  let latestSeq = previous.latestSeq;
-  let trustedSystemState = previous.trustedSystemState;
+  const afterSeq = typeof previous === "number" ? previous : previous.latestSeq;
+  let cursor = afterSeq;
+  let latestSeq = afterSeq;
+  let trustedSystemState: TrustedSystemState | null =
+    typeof previous === "number" ? null : previous.trustedSystemState;
+  const baseEvents = typeof previous === "number" ? [] : previous.events;
   const appended: VisibleEvent[] = [];
-  let truncated = previous.truncated;
+  let truncated = typeof previous === "number" ? false : previous.truncated;
 
-  for (let pageIndex = 0; pageIndex < 20; pageIndex += 1) {
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     const page = await apiClient.getEvents(villageId, {
       afterSeq: cursor,
-      limit: 50,
+      limit: 500,
     });
     latestSeq = Math.max(latestSeq, page.latestSeq);
     trustedSystemState = page.trustedSystemState;
 
     if (page.events.length === 0) {
+      truncated = typeof previous === "number" ? false : truncated;
       break;
     }
 
     for (const event of page.events) {
-      if (event.seq > previous.latestSeq) {
+      if (event.seq > afterSeq) {
         appended.push(event);
       }
     }
 
     const lastEvent = page.events[page.events.length - 1];
     if (!page.hasMoreEvents || lastEvent === undefined) {
+      truncated = false;
       break;
     }
     if (lastEvent.seq <= cursor) {
@@ -259,26 +266,46 @@ async function fetchIncrementalVisibleEvents(
       break;
     }
     cursor = lastEvent.seq;
-    if (pageIndex === 19) {
+    if (pageIndex === maxPages - 1) {
       truncated = true;
     }
   }
 
-  if (appended.length === 0) {
-    return {
-      latestSeq,
-      trustedSystemState,
-      events: previous.events,
-      truncated,
-    };
+  if (trustedSystemState === null) {
+    throw new Error("getEvents did not return trustedSystemState");
   }
 
   return {
     latestSeq,
     trustedSystemState,
-    events: [...previous.events, ...appended],
+    events: appended.length === 0 ? baseEvents : [...baseEvents, ...appended],
     truncated,
   };
+}
+
+function mergeVisibleEvents(
+  existing: readonly VisibleEvent[],
+  incoming: readonly VisibleEvent[],
+  minSeqExclusive: number,
+): readonly VisibleEvent[] {
+  if (incoming.length === 0) {
+    return existing;
+  }
+  const seen = new Set<number>();
+  for (const ev of existing) {
+    seen.add(ev.seq);
+  }
+  const additions: VisibleEvent[] = [];
+  for (const ev of incoming) {
+    if (ev.seq > minSeqExclusive && !seen.has(ev.seq)) {
+      seen.add(ev.seq);
+      additions.push(ev);
+    }
+  }
+  if (additions.length === 0) {
+    return existing;
+  }
+  return [...existing, ...additions].sort((a, b) => a.seq - b.seq);
 }
 
 function shouldWakeImmediatelyLegacy(
@@ -313,9 +340,13 @@ function viewerSpokeToday(
   events: readonly VisibleEvent[],
   viewerPlayerId: PlayerId | null,
   dayNumber: number,
+  dailySpeechCount?: number,
 ): boolean {
   if (viewerPlayerId === null) {
     return true;
+  }
+  if (dailySpeechCount !== undefined) {
+    return dailySpeechCount > 0;
   }
   return events.some(
     (event) =>
@@ -455,7 +486,12 @@ export function evaluateWakeCondition(params: {
     (nextActionHint.actionRequired ||
       (state.phase === "day" &&
         state.you.alive === true &&
-        !viewerSpokeToday(fetched.events, viewerId, state.dayNumber)))
+        !viewerSpokeToday(
+          fetched.events,
+          viewerId,
+          state.dayNumber,
+          state.you.dailySpeechCount,
+        )))
   ) {
     return "deadline_approaching";
   }
@@ -495,6 +531,103 @@ export function evaluateWakeCondition(params: {
   return null;
 }
 
+const ADAPTIVE_POLL_BACKOFF_MS = [1_000, 2_000, 4_000, 5_000] as const;
+
+function computeBatchWaitDurationMs(params: {
+  readonly wakeOnSet: ReadonlySet<WakeOnCondition> | null;
+  readonly newEventsCount: number;
+  readonly newSpeechesCount: number;
+  readonly firstNewEventAt: number | null;
+  readonly lastNewEventAt: number | null;
+  readonly firstNewSpeechAt: number | null;
+  readonly lastNewSpeechAt: number | null;
+  readonly currentNow: number;
+  readonly timing: WaitTimingConfig;
+  readonly state: TrustedSystemState | null;
+  readonly deadlineLeadMs: number;
+  readonly batchMaxWaitSeconds: number | undefined;
+}): number | null {
+  const {
+    wakeOnSet,
+    newEventsCount,
+    newSpeechesCount,
+    firstNewEventAt,
+    lastNewEventAt,
+    firstNewSpeechAt,
+    lastNewSpeechAt,
+    currentNow,
+    timing,
+    state,
+    deadlineLeadMs,
+    batchMaxWaitSeconds,
+  } = params;
+
+  if (wakeOnSet === null) {
+    if (
+      newEventsCount > 0 &&
+      firstNewEventAt !== null &&
+      lastNewEventAt !== null
+    ) {
+      const remainingDebounce = Math.max(
+        1,
+        timing.debounceMs - (currentNow - lastNewEventAt),
+      );
+      const remainingMaxWait = Math.max(
+        1,
+        timing.maxWaitMs - (currentNow - firstNewEventAt),
+      );
+      return Math.min(remainingDebounce, remainingMaxWait);
+    }
+    return null;
+  }
+
+  let waitMs: number | null = null;
+  const phaseEndsAtMs = state !== null ? getPhaseEndsAtMs(state) : null;
+  const remainingPhaseMs =
+    phaseEndsAtMs !== null ? phaseEndsAtMs - currentNow : null;
+
+  if (
+    wakeOnSet.has("deadline_approaching") &&
+    state !== null &&
+    state.status === "playing" &&
+    remainingPhaseMs !== null &&
+    remainingPhaseMs > deadlineLeadMs
+  ) {
+    waitMs = remainingPhaseMs - deadlineLeadMs;
+  }
+
+  if (
+    wakeOnSet.has("speech_batch") &&
+    newSpeechesCount > 0 &&
+    firstNewSpeechAt !== null &&
+    lastNewSpeechAt !== null
+  ) {
+    const configuredMaxWaitMs =
+      batchMaxWaitSeconds !== undefined
+        ? Math.max(500, batchMaxWaitSeconds * 1_000)
+        : Math.max(timing.maxWaitMs, 4_000);
+    const dynamicMaxWaitMs =
+      remainingPhaseMs !== null
+        ? Math.min(
+            configuredMaxWaitMs,
+            Math.max(400, remainingPhaseMs - deadlineLeadMs),
+          )
+        : configuredMaxWaitMs;
+    const remainingDebounce = Math.max(
+      1,
+      timing.debounceMs - (currentNow - lastNewSpeechAt),
+    );
+    const remainingMaxWait = Math.max(
+      1,
+      dynamicMaxWaitMs - (currentNow - firstNewSpeechAt),
+    );
+    const speechWait = Math.min(remainingDebounce, remainingMaxWait);
+    waitMs = waitMs !== null ? Math.min(waitMs, speechWait) : speechWait;
+  }
+
+  return waitMs;
+}
+
 export async function waitForVillageEvents(
   input: WaitForVillageEventsInput,
 ): Promise<BuiltStructuredContext> {
@@ -507,6 +640,8 @@ export async function waitForVillageEvents(
   const includeState = input.includeState ?? wakeOnSet === null;
   const sleep = input.sleepImpl ?? defaultSleep;
   const now = input.nowImpl ?? Date.now;
+  const useAdaptiveBackoff =
+    input.timing?.pollIntervalMs === undefined && input.sleepImpl === undefined;
 
   const timing: WaitTimingConfig = {
     debounceMs: input.timing?.debounceMs ?? WAIT_DEFAULTS.debounceMs,
@@ -523,162 +658,26 @@ export async function waitForVillageEvents(
   const deadline = startTime + timeoutMs;
   let lastProgressAt = startTime;
 
-  let fetched = await fetchAllVisibleEvents(input.apiClient, input.villageId);
-  let newEvents = fetched.events.filter((event) => event.seq > input.afterSeq);
+  let fetched: FetchedVisibleEvents | null = null;
+  let newEvents: VisibleEvent[] = [];
+  let newSpeeches: VisibleEvent[] = [];
 
-  let firstNewEventAt: number | null = newEvents.length > 0 ? now() : null;
-  let lastNewEventAt: number | null = firstNewEventAt;
-  let prevNewCount = newEvents.length;
+  let firstNewEventAt: number | null = null;
+  let lastNewEventAt: number | null = null;
+  let prevNewCount = 0;
 
-  let newSpeeches = newEvents.filter(isSpeechEvent);
-  let firstNewSpeechAt: number | null =
-    newSpeeches.length > 0 ? firstNewEventAt : null;
-  let lastNewSpeechAt: number | null = firstNewSpeechAt;
-  let prevSpeechCount = newSpeeches.length;
+  let firstNewSpeechAt: number | null = null;
+  let lastNewSpeechAt: number | null = null;
+  let prevSpeechCount = 0;
 
   let matchedWakeReason: WakeOnCondition | null = null;
 
-  while (true) {
-    const currentNow = now();
-
-    if (wakeOnSet !== null) {
-      matchedWakeReason = evaluateWakeCondition({
-        wakeOnSet,
-        newEvents,
-        fetched,
-        currentNowMs: currentNow,
-        deadlineLeadMs,
-        firstNewSpeechAtMs: firstNewSpeechAt,
-        lastNewSpeechAtMs: lastNewSpeechAt,
-        timing,
-        batchMaxWaitSeconds: input.batchMaxWaitSeconds,
-      });
-      if (matchedWakeReason !== null) {
-        break;
-      }
-    } else {
-      if (
-        shouldWakeImmediatelyLegacy(newEvents, fetched, timing.minBatchEvents)
-      ) {
-        break;
-      }
-      if (
-        newEvents.length > 0 &&
-        firstNewEventAt !== null &&
-        lastNewEventAt !== null
-      ) {
-        const debounceElapsed = currentNow - lastNewEventAt;
-        const batchElapsed = currentNow - firstNewEventAt;
-        if (
-          debounceElapsed >= timing.debounceMs ||
-          batchElapsed >= timing.maxWaitMs
-        ) {
-          break;
-        }
-      }
-    }
-
-    if (currentNow >= deadline) {
-      break;
-    }
-
-    if (
-      input.onProgress !== undefined &&
-      currentNow - lastProgressAt >= timing.progressIntervalMs
-    ) {
-      lastProgressAt = currentNow;
-      await input.onProgress({
-        progress: Math.min(currentNow - startTime, timeoutMs),
-        total: timeoutMs,
-        message: `Waiting for events in ${input.villageId} (afterSeq=${input.afterSeq})`,
-      });
-    }
-
-    let sleepDuration = Math.min(
-      timing.pollIntervalMs,
-      Math.max(1, deadline - currentNow),
-    );
-
-    if (wakeOnSet === null) {
-      if (
-        newEvents.length > 0 &&
-        firstNewEventAt !== null &&
-        lastNewEventAt !== null
-      ) {
-        const remainingDebounce = Math.max(
-          1,
-          timing.debounceMs - (currentNow - lastNewEventAt),
-        );
-        const remainingMaxWait = Math.max(
-          1,
-          timing.maxWaitMs - (currentNow - firstNewEventAt),
-        );
-        sleepDuration = Math.min(
-          sleepDuration,
-          remainingDebounce,
-          remainingMaxWait,
-        );
-      } else if (input.onProgress !== undefined) {
-        const remainingProgress = Math.max(
-          1,
-          timing.progressIntervalMs - (currentNow - lastProgressAt),
-        );
-        sleepDuration = Math.min(sleepDuration, remainingProgress);
-      }
-    } else {
-      if (
-        wakeOnSet.has("speech_batch") &&
-        newSpeeches.length > 0 &&
-        firstNewSpeechAt !== null &&
-        lastNewSpeechAt !== null
-      ) {
-        const phaseEndsAtMs = getPhaseEndsAtMs(fetched.trustedSystemState);
-        const remainingPhaseMs =
-          phaseEndsAtMs !== null ? phaseEndsAtMs - currentNow : null;
-        const configuredMaxWaitMs =
-          input.batchMaxWaitSeconds !== undefined
-            ? Math.max(500, input.batchMaxWaitSeconds * 1_000)
-            : Math.max(timing.maxWaitMs, 4_000);
-        const dynamicMaxWaitMs =
-          remainingPhaseMs !== null
-            ? Math.min(
-                configuredMaxWaitMs,
-                Math.max(400, remainingPhaseMs - deadlineLeadMs),
-              )
-            : configuredMaxWaitMs;
-        const remainingDebounce = Math.max(
-          1,
-          timing.debounceMs - (currentNow - lastNewSpeechAt),
-        );
-        const remainingMaxWait = Math.max(
-          1,
-          dynamicMaxWaitMs - (currentNow - firstNewSpeechAt),
-        );
-        sleepDuration = Math.min(
-          sleepDuration,
-          remainingDebounce,
-          remainingMaxWait,
-        );
-      }
-      if (input.onProgress !== undefined) {
-        const remainingProgress = Math.max(
-          1,
-          timing.progressIntervalMs - (currentNow - lastProgressAt),
-        );
-        sleepDuration = Math.min(sleepDuration, remainingProgress);
-      }
-    }
-
-    await sleep(sleepDuration);
-
-    fetched = await fetchIncrementalVisibleEvents(
-      input.apiClient,
-      input.villageId,
-      fetched,
-    );
-    newEvents = fetched.events.filter((event) => event.seq > input.afterSeq);
+  const applyFetchedSnapshot = (
+    nextFetched: FetchedVisibleEvents,
+  ): FetchedVisibleEvents => {
+    fetched = nextFetched;
+    newEvents = nextFetched.events.filter((e) => e.seq > input.afterSeq);
     newSpeeches = newEvents.filter(isSpeechEvent);
-
     const observedAt = now();
     if (newEvents.length > prevNewCount) {
       if (firstNewEventAt === null) {
@@ -694,21 +693,342 @@ export async function waitForVillageEvents(
       lastNewSpeechAt = observedAt;
       prevSpeechCount = newSpeeches.length;
     }
+    return nextFetched;
+  };
+
+  const evaluateCurrentWake = (currentNow: number): boolean => {
+    if (fetched === null) {
+      return false;
+    }
+    if (wakeOnSet !== null) {
+      matchedWakeReason = evaluateWakeCondition({
+        wakeOnSet,
+        newEvents,
+        fetched,
+        currentNowMs: currentNow,
+        deadlineLeadMs,
+        firstNewSpeechAtMs: firstNewSpeechAt,
+        lastNewSpeechAtMs: lastNewSpeechAt,
+        timing,
+        batchMaxWaitSeconds: input.batchMaxWaitSeconds,
+      });
+      return matchedWakeReason !== null;
+    }
+    if (
+      shouldWakeImmediatelyLegacy(newEvents, fetched, timing.minBatchEvents)
+    ) {
+      return true;
+    }
+    if (
+      newEvents.length > 0 &&
+      firstNewEventAt !== null &&
+      lastNewEventAt !== null
+    ) {
+      const debounceElapsed = currentNow - lastNewEventAt;
+      const batchElapsed = currentNow - firstNewEventAt;
+      if (
+        debounceElapsed >= timing.debounceMs ||
+        batchElapsed >= timing.maxWaitMs
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let wsClosed = false;
+  let wsArchived = false;
+  let pendingNotify: (() => void) | null = null;
+  let hasQueuedSignal = false;
+  const signalWake = (): void => {
+    if (pendingNotify !== null) {
+      const resolve = pendingNotify;
+      pendingNotify = null;
+      resolve();
+    } else {
+      hasQueuedSignal = true;
+    }
+  };
+  const waitForPushOrTimeout = async (ms: number): Promise<void> => {
+    if (hasQueuedSignal) {
+      hasQueuedSignal = false;
+      return;
+    }
+    if (input.sleepImpl !== undefined) {
+      let resolved = false;
+      await Promise.race([
+        new Promise<void>((resolve) => {
+          pendingNotify = () => {
+            if (!resolved) {
+              resolved = true;
+              resolve();
+            }
+          };
+        }),
+        sleep(ms).then(() => {
+          if (!resolved) {
+            resolved = true;
+            pendingNotify = null;
+          }
+        }),
+      ]);
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      const finish = () => {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        pendingNotify = null;
+        resolve();
+      };
+      pendingNotify = finish;
+      timerId = setTimeout(finish, ms);
+    });
+  };
+
+  let subscription: Awaited<
+    ReturnType<NonNullable<MolfApiClient["subscribeVillageEvents"]>>
+  > = null;
+  if (input.apiClient.subscribeVillageEvents !== undefined) {
+    subscription = await input.apiClient.subscribeVillageEvents(
+      input.villageId,
+      {
+        afterSeq: input.afterSeq,
+        onFrame: (frame) => {
+          if (frame.type === "archived") {
+            wsArchived = true;
+            signalWake();
+            return;
+          }
+          const prevEvents = fetched?.events ?? [];
+          const prevLatestSeq = fetched?.latestSeq ?? input.afterSeq;
+          const nextState =
+            frame.trustedSystemState ?? fetched?.trustedSystemState;
+          if (nextState === undefined) {
+            return;
+          }
+          const mergedEvents = mergeVisibleEvents(
+            prevEvents,
+            frame.events,
+            input.afterSeq,
+          );
+          fetched = applyFetchedSnapshot({
+            latestSeq: Math.max(prevLatestSeq, frame.latestSeq),
+            trustedSystemState: nextState,
+            events: mergedEvents,
+            truncated: fetched?.truncated ?? false,
+          });
+          signalWake();
+        },
+        onClose: () => {
+          wsClosed = true;
+          signalWake();
+        },
+        onError: () => {
+          wsClosed = true;
+          signalWake();
+        },
+      },
+    );
   }
 
+  try {
+    if (subscription !== null) {
+      while (!wsClosed) {
+        if (wsArchived) {
+          wsArchived = false;
+          fetched = applyFetchedSnapshot(
+            await fetchIncrementalVisibleEvents(
+              input.apiClient,
+              input.villageId,
+              input.afterSeq,
+            ),
+          );
+        }
+        const currentNow = now();
+        if (evaluateCurrentWake(currentNow)) {
+          break;
+        }
+        if (currentNow >= deadline) {
+          break;
+        }
+        if (
+          input.onProgress !== undefined &&
+          currentNow - lastProgressAt >= timing.progressIntervalMs
+        ) {
+          lastProgressAt = currentNow;
+          await input.onProgress({
+            progress: Math.min(currentNow - startTime, timeoutMs),
+            total: timeoutMs,
+            message: `Waiting for events in ${input.villageId} (afterSeq=${input.afterSeq})`,
+          });
+        }
+        let sleepDuration = Math.max(1, deadline - currentNow);
+        const batchWait = computeBatchWaitDurationMs({
+          wakeOnSet,
+          newEventsCount: newEvents.length,
+          newSpeechesCount: newSpeeches.length,
+          firstNewEventAt,
+          lastNewEventAt,
+          firstNewSpeechAt,
+          lastNewSpeechAt,
+          currentNow,
+          timing,
+          state: fetched?.trustedSystemState ?? null,
+          deadlineLeadMs,
+          batchMaxWaitSeconds: input.batchMaxWaitSeconds,
+        });
+        if (batchWait !== null) {
+          sleepDuration = Math.min(sleepDuration, batchWait);
+        }
+        if (input.onProgress !== undefined) {
+          const remainingProgress = Math.max(
+            1,
+            timing.progressIntervalMs - (currentNow - lastProgressAt),
+          );
+          sleepDuration = Math.min(sleepDuration, remainingProgress);
+        }
+        await waitForPushOrTimeout(sleepDuration);
+      }
+    }
+  } finally {
+    if (subscription !== null) {
+      subscription.close();
+    }
+  }
+
+  if (wsArchived) {
+    wsArchived = false;
+    fetched = applyFetchedSnapshot(
+      await fetchIncrementalVisibleEvents(
+        input.apiClient,
+        input.villageId,
+        input.afterSeq,
+      ),
+    );
+    evaluateCurrentWake(now());
+  }
+
+  if (
+    (subscription === null || wsClosed) &&
+    matchedWakeReason === null &&
+    (wakeOnSet !== null || !evaluateCurrentWake(now())) &&
+    now() < deadline
+  ) {
+    if (fetched === null) {
+      fetched = applyFetchedSnapshot(
+        await fetchIncrementalVisibleEvents(
+          input.apiClient,
+          input.villageId,
+          input.afterSeq,
+        ),
+      );
+    }
+
+    let idlePolls = 0;
+    while (true) {
+      const currentNow = now();
+      if (evaluateCurrentWake(currentNow)) {
+        break;
+      }
+      if (currentNow >= deadline) {
+        break;
+      }
+      if (
+        input.onProgress !== undefined &&
+        currentNow - lastProgressAt >= timing.progressIntervalMs
+      ) {
+        lastProgressAt = currentNow;
+        await input.onProgress({
+          progress: Math.min(currentNow - startTime, timeoutMs),
+          total: timeoutMs,
+          message: `Waiting for events in ${input.villageId} (afterSeq=${input.afterSeq})`,
+        });
+      }
+
+      const pollDelay = useAdaptiveBackoff
+        ? (ADAPTIVE_POLL_BACKOFF_MS[
+            Math.min(idlePolls, ADAPTIVE_POLL_BACKOFF_MS.length - 1)
+          ] ?? 5_000)
+        : timing.pollIntervalMs;
+      let sleepDuration = Math.min(
+        pollDelay,
+        Math.max(1, deadline - currentNow),
+      );
+      const batchWait = computeBatchWaitDurationMs({
+        wakeOnSet,
+        newEventsCount: newEvents.length,
+        newSpeechesCount: newSpeeches.length,
+        firstNewEventAt,
+        lastNewEventAt,
+        firstNewSpeechAt,
+        lastNewSpeechAt,
+        currentNow,
+        timing,
+        state: fetched?.trustedSystemState ?? null,
+        deadlineLeadMs,
+        batchMaxWaitSeconds: input.batchMaxWaitSeconds,
+      });
+      if (batchWait !== null) {
+        sleepDuration = Math.min(sleepDuration, batchWait);
+      }
+      if (input.onProgress !== undefined) {
+        const remainingProgress = Math.max(
+          1,
+          timing.progressIntervalMs - (currentNow - lastProgressAt),
+        );
+        sleepDuration = Math.min(sleepDuration, remainingProgress);
+      }
+
+      await sleep(sleepDuration);
+
+      const beforeSeq = fetched?.latestSeq ?? input.afterSeq;
+      fetched = applyFetchedSnapshot(
+        await fetchIncrementalVisibleEvents(
+          input.apiClient,
+          input.villageId,
+          fetched ?? input.afterSeq,
+        ),
+      );
+      const afterPollSeq = fetched?.latestSeq ?? beforeSeq;
+      idlePolls = afterPollSeq > beforeSeq ? 0 : idlePolls + 1;
+    }
+  }
+
+  if (fetched === null) {
+    fetched = applyFetchedSnapshot(
+      await fetchIncrementalVisibleEvents(
+        input.apiClient,
+        input.villageId,
+        input.afterSeq,
+      ),
+    );
+  }
+  const finalFetched = fetched;
   const waitedMs = Math.max(0, now() - startTime);
+  const woke =
+    wakeOnSet !== null ? matchedWakeReason !== null : newEvents.length > 0;
+  const fullHistoryFetched =
+    woke && includeState && input.afterSeq > 0
+      ? await fetchAllVisibleEvents(input.apiClient, input.villageId)
+      : null;
+  const allEventsForPayload = fullHistoryFetched?.events ?? finalFetched.events;
+  const trustedStateForPayload =
+    fullHistoryFetched?.trustedSystemState ?? finalFetched.trustedSystemState;
 
   if (wakeOnSet !== null) {
-    const woke = matchedWakeReason !== null;
     const returnedEvents = woke ? newEvents.slice(0, maxEvents) : [];
     const timedOut = !woke;
     const hasMoreEvents = woke ? newEvents.length > maxEvents : false;
 
     return buildStructuredContextPayload({
-      trustedSystemState: fetched.trustedSystemState,
-      allEvents: fetched.events,
+      trustedSystemState: trustedStateForPayload,
+      allEvents: allEventsForPayload,
       recentEvents: returnedEvents,
-      latestSeq: woke ? fetched.latestSeq : input.afterSeq,
+      latestSeq: woke ? finalFetched.latestSeq : input.afterSeq,
       hasMoreEvents,
       timedOut,
       shouldContinueWaiting: timedOut,
@@ -725,10 +1045,10 @@ export async function waitForVillageEvents(
   const hasMoreEvents = newEvents.length > maxEvents;
 
   return buildStructuredContextPayload({
-    trustedSystemState: fetched.trustedSystemState,
-    allEvents: fetched.events,
+    trustedSystemState: trustedStateForPayload,
+    allEvents: allEventsForPayload,
     recentEvents: sliced,
-    latestSeq: fetched.latestSeq,
+    latestSeq: finalFetched.latestSeq,
     hasMoreEvents,
     timedOut,
     shouldContinueWaiting: timedOut,

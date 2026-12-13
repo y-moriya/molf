@@ -17,6 +17,7 @@ import {
   type ParticipantKind,
   type PersonaId,
   type PlayerId,
+  parseVillageId,
   type RoleId,
   type SpeechChannel,
   type TrustedSystemState,
@@ -279,6 +280,32 @@ export interface DeletePersonaResult {
   readonly personaId: PersonaId;
 }
 
+export type VillageEventPushFrame =
+  | {
+      readonly type: "events";
+      readonly events: readonly VisibleEvent[];
+      readonly latestSeq: number;
+      readonly trustedSystemState?: TrustedSystemState | undefined;
+    }
+  | {
+      readonly type: "archived";
+      readonly villageId: VillageId;
+      readonly archivedAt: string;
+    };
+
+export interface SubscribeVillageEventsInput {
+  readonly afterSeq: number;
+  readonly onFrame: (frame: VillageEventPushFrame) => void;
+  readonly onClose?:
+    | ((event: { readonly code?: number; readonly reason?: string }) => void)
+    | undefined;
+  readonly onError?: ((error: unknown) => void) | undefined;
+}
+
+export interface VillageEventSubscription {
+  close(): void;
+}
+
 export interface MolfApiClient {
   listVillages(input?: ListVillagesInput): Promise<ListVillagesResult>;
   listJoinedVillages(
@@ -293,6 +320,10 @@ export interface MolfApiClient {
     villageId: VillageId,
     input?: GetEventsInput,
   ): Promise<EventsPageResult>;
+  subscribeVillageEvents?(
+    villageId: VillageId,
+    input: SubscribeVillageEventsInput,
+  ): Promise<VillageEventSubscription | null>;
   joinVillage(
     villageId: VillageId,
     input: JoinVillageInput,
@@ -907,12 +938,10 @@ export function createHttpMolfApiClient(
       if (optionsInput?.limit !== undefined) {
         params.set("limit", String(optionsInput.limit));
       }
-      const query = params.toString();
+      params.set("includeAvatars", "0");
       return requestJson<EventsPageResult>(
         "GET",
-        query.length > 0
-          ? `/villages/${encodeURIComponent(villageId)}/snapshot?${query}`
-          : `/villages/${encodeURIComponent(villageId)}/snapshot`,
+        `/villages/${encodeURIComponent(villageId)}/snapshot?${params.toString()}`,
       );
     },
 
@@ -924,13 +953,126 @@ export function createHttpMolfApiClient(
       if (input?.limit !== undefined) {
         params.set("limit", String(input.limit));
       }
-      const query = params.toString();
+      params.set("includeAvatars", "0");
       return requestJson<EventsPageResult>(
         "GET",
-        query.length > 0
-          ? `/villages/${encodeURIComponent(villageId)}/events?${query}`
-          : `/villages/${encodeURIComponent(villageId)}/events`,
+        `/villages/${encodeURIComponent(villageId)}/events?${params.toString()}`,
       );
+    },
+
+    async subscribeVillageEvents(villageId, input) {
+      interface WorkersWebSocketLike {
+        accept?: () => void;
+        addEventListener(
+          type: "message" | "close" | "error",
+          listener: (event: unknown) => void,
+        ): void;
+        close(code?: number, reason?: string): void;
+      }
+
+      try {
+        const params = new URLSearchParams({
+          afterSeq: String(input.afterSeq),
+          mode: "wait",
+        });
+        const response = await fetchFn(
+          `${baseUrl}/villages/${encodeURIComponent(villageId)}/ws?${params.toString()}`,
+          {
+            method: "GET",
+            headers: {
+              Upgrade: "websocket",
+              Authorization: `Bearer ${options.bearerToken}`,
+              [MOLF_CLIENT_API_VERSION_HEADER]: clientApiVersion,
+            },
+          },
+        );
+        const ws = (
+          response as Response & { readonly webSocket?: WorkersWebSocketLike }
+        ).webSocket;
+        if (response.status !== 101 || ws === undefined) {
+          return null;
+        }
+        ws.accept?.();
+
+        let closed = false;
+        ws.addEventListener("message", (rawEvent) => {
+          const data = isPlainObject(rawEvent) ? rawEvent.data : undefined;
+          if (typeof data !== "string") {
+            return;
+          }
+          try {
+            const parsed: unknown = JSON.parse(data);
+            if (!isPlainObject(parsed) || typeof parsed.type !== "string") {
+              return;
+            }
+            if (
+              parsed.type === "events" &&
+              Array.isArray(parsed.events) &&
+              typeof parsed.latestSeq === "number"
+            ) {
+              input.onFrame({
+                type: "events",
+                events: parsed.events as readonly VisibleEvent[],
+                latestSeq: parsed.latestSeq,
+                ...(isPlainObject(parsed.trustedSystemState)
+                  ? {
+                      trustedSystemState:
+                        parsed.trustedSystemState as unknown as TrustedSystemState,
+                    }
+                  : {}),
+              });
+            } else if (
+              parsed.type === "archived" &&
+              typeof parsed.villageId === "string" &&
+              typeof parsed.archivedAt === "string"
+            ) {
+              const parsedVillageId = parseVillageId(parsed.villageId);
+              if (parsedVillageId !== null) {
+                input.onFrame({
+                  type: "archived",
+                  villageId: parsedVillageId,
+                  archivedAt: parsed.archivedAt,
+                });
+              }
+            }
+          } catch {
+            return;
+          }
+        });
+        ws.addEventListener("close", (rawEvent) => {
+          if (closed) {
+            return;
+          }
+          closed = true;
+          const ev: Record<string, unknown> = isPlainObject(rawEvent)
+            ? rawEvent
+            : {};
+          input.onClose?.({
+            ...(typeof ev.code === "number" ? { code: ev.code } : {}),
+            ...(typeof ev.reason === "string" ? { reason: ev.reason } : {}),
+          });
+        });
+        ws.addEventListener("error", (err) => {
+          if (closed) {
+            return;
+          }
+          input.onError?.(err);
+        });
+
+        return {
+          close() {
+            if (closed) {
+              return;
+            }
+            closed = true;
+            try {
+              ws.close(1000, "wait complete");
+            } catch {}
+          },
+        };
+      } catch {
+        return null;
+      }
     },
 
     async joinVillage(villageId, input) {

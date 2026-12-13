@@ -1,6 +1,7 @@
 import { pickOne } from "./rng";
 import { evaluateWinner, ROLE_METADATA } from "./roles";
 import {
+  type AbilityHistoryRecord,
   type CampId,
   type DailyHistoryEntry,
   type EventPhase,
@@ -114,6 +115,8 @@ export function resolveNight(
   let rngState = state.rngState;
   let nextSeq = state.nextSeq;
   const emitted: GameEventEnvelope[] = [];
+  const nextAbilityRecords: AbilityHistoryRecord[] | undefined =
+    state.abilityRecords !== undefined ? [...state.abilityRecords] : undefined;
 
   const pushNightEvent = (
     visibility: VisibilityScope,
@@ -161,15 +164,23 @@ export function resolveNight(
       }
     }
     if (target !== null && target.role !== null) {
+      const speciesResult = ROLE_METADATA[target.role].speciesResult;
       pushNightEvent(
         { kind: "player", playerId: player.playerId },
         {
           kind: "fortune_result",
           seerPlayerId: player.playerId,
           targetPlayerId: target.playerId,
-          result: ROLE_METADATA[target.role].speciesResult,
+          result: speciesResult,
         },
       );
+      nextAbilityRecords?.push({
+        dayNumber: state.dayNumber,
+        actorPlayerId: player.playerId,
+        kind: "fortune",
+        targetPlayerId: target.playerId,
+        result: speciesResult,
+      });
     }
   }
 
@@ -331,23 +342,35 @@ export function resolveNight(
   const dayHistoryEntry = updatedHistory.find(
     (entry) => entry.dayNumber === state.dayNumber,
   );
-  const voteTalliedEvent = [...state.events]
-    .reverse()
-    .find(
-      (event) =>
-        event.dayNumber === state.dayNumber &&
-        event.payload.kind === "vote_tallied",
-    );
+  const matchingTally =
+    state.latestVoteTally !== undefined &&
+    state.latestVoteTally.dayNumber === state.dayNumber
+      ? state.latestVoteTally
+      : null;
+  const voteTalliedEvent =
+    matchingTally === null
+      ? [...state.events]
+          .reverse()
+          .find(
+            (event) =>
+              event.dayNumber === state.dayNumber &&
+              event.payload.kind === "vote_tallied",
+          )
+      : undefined;
   const digestVoteCounts =
-    voteTalliedEvent !== undefined &&
-    voteTalliedEvent.payload.kind === "vote_tallied"
-      ? voteTalliedEvent.payload.counts
-      : [];
+    matchingTally !== null
+      ? matchingTally.counts
+      : voteTalliedEvent !== undefined &&
+          voteTalliedEvent.payload.kind === "vote_tallied"
+        ? voteTalliedEvent.payload.counts
+        : [];
   const digestVoteBallots =
-    voteTalliedEvent !== undefined &&
-    voteTalliedEvent.payload.kind === "vote_tallied"
-      ? voteTalliedEvent.payload.ballots
-      : [];
+    matchingTally !== null
+      ? matchingTally.ballots
+      : voteTalliedEvent !== undefined &&
+          voteTalliedEvent.payload.kind === "vote_tallied"
+        ? voteTalliedEvent.payload.ballots
+        : [];
 
   pushNightEvent(
     { kind: "public" },
@@ -391,6 +414,10 @@ export function resolveNight(
       nightActions: {},
       dailyHistory: updatedHistory,
       events: [...state.events, ...emitted],
+      ...(nextAbilityRecords !== undefined
+        ? { abilityRecords: nextAbilityRecords }
+        : {}),
+      latestVoteTally: undefined,
     };
     return { state: nextState, emittedEvents: emitted };
   }
@@ -422,6 +449,10 @@ export function resolveNight(
     nightActions: {},
     dailyHistory: updatedHistory,
     events: [...state.events, ...emitted],
+    ...(nextAbilityRecords !== undefined
+      ? { abilityRecords: nextAbilityRecords }
+      : {}),
+    latestVoteTally: undefined,
   };
 
   return { state: nextState, emittedEvents: emitted };
@@ -469,6 +500,8 @@ export function resolveVote(
   let rngState = state.rngState;
   let nextSeq = state.nextSeq;
   const emitted: GameEventEnvelope[] = [];
+  const nextAbilityRecords: AbilityHistoryRecord[] | undefined =
+    state.abilityRecords !== undefined ? [...state.abilityRecords] : undefined;
 
   const pushVoteEvent = (
     visibility: VisibilityScope,
@@ -590,6 +623,13 @@ export function resolveVote(
             result: speciesResult,
           },
         );
+        nextAbilityRecords?.push({
+          dayNumber: state.dayNumber,
+          actorPlayerId: player.playerId,
+          kind: "medium",
+          targetPlayerId: executedTarget.playerId,
+          result: speciesResult,
+        });
       }
     }
   }
@@ -605,6 +645,12 @@ export function resolveVote(
       victimPlayerIds: existing !== null ? existing.victimPlayerIds : [],
     }),
   );
+
+  const latestVoteTally = {
+    dayNumber: state.dayNumber,
+    counts,
+    ballots,
+  };
 
   const winner = evaluateWinner(updatedPlayers);
   if (winner !== null) {
@@ -632,6 +678,10 @@ export function resolveVote(
       nightActions: {},
       dailyHistory: updatedHistory,
       events: [...state.events, ...emitted],
+      ...(nextAbilityRecords !== undefined
+        ? { abilityRecords: nextAbilityRecords }
+        : {}),
+      latestVoteTally,
     };
     return { state: nextState, emittedEvents: emitted };
   }
@@ -661,6 +711,10 @@ export function resolveVote(
     nightActions: {},
     dailyHistory: updatedHistory,
     events: [...state.events, ...emitted],
+    ...(nextAbilityRecords !== undefined
+      ? { abilityRecords: nextAbilityRecords }
+      : {}),
+    latestVoteTally,
   };
 
   return { state: nextState, emittedEvents: emitted };

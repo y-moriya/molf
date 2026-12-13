@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  type AbilityHistoryRecord,
   type ApiError,
   applyCommand,
   areAllAlivePlayersVoted,
@@ -10,8 +11,11 @@ import {
   type EventSeq,
   type GameEventEnvelope,
   type GamePhase,
+  getActionCacheKey,
+  type LatestVoteTally,
   type PersonaId,
   type Principal,
+  type ProcessedActionRecord,
   parseClientActionId,
   parseEventSeq,
   parsePersonaId,
@@ -34,20 +38,27 @@ import {
 } from "./env";
 import {
   errorCodeToHttpStatus,
+  MAX_EVENTS_LIMIT,
   parseGameEventEnvelope,
   parseJsonUnknown,
   parseViewer,
   parseVillageStateSnapshot,
 } from "./validation";
 
+const RECENT_EVENTS_MAX = 128;
+const AVATAR_CACHE_TTL_MS = 60_000;
+
 interface LoadedVillage {
   readonly state: VillageState;
   readonly epilogueDurationMs: number;
 }
 
+type WsConnectionMode = "ui" | "wait";
+
 interface WsAttachment {
   readonly viewer: Viewer;
   readonly lastAckSeq: number;
+  readonly mode: WsConnectionMode;
 }
 
 type ScheduledTaskRow = {
@@ -91,13 +102,15 @@ function parseWsAttachment(raw: unknown): WsAttachment {
       raw.lastAckSeq >= 0
         ? raw.lastAckSeq
         : 0;
+    const mode: WsConnectionMode = raw.mode === "wait" ? "wait" : "ui";
     if (viewer !== null) {
-      return { viewer, lastAckSeq };
+      return { viewer, lastAckSeq, mode };
     }
   }
   return {
     viewer: { kind: "unauthenticated" },
     lastAckSeq: 0,
+    mode: "ui",
   };
 }
 
@@ -478,13 +491,116 @@ function parseVillageCommand(raw: unknown): VillageCommand | null {
   }
 }
 
+function parseProcessedActionRow(
+  raw: { fingerprint: string; emitted_events_json: string } | undefined,
+): ProcessedActionRecord | null {
+  if (raw === undefined) {
+    return null;
+  }
+  const parsed = parseJsonUnknown(raw.emitted_events_json);
+  if (!Array.isArray(parsed)) {
+    return null;
+  }
+  const emittedEvents: GameEventEnvelope[] = [];
+  for (const item of parsed) {
+    const env = parseGameEventEnvelope(item);
+    if (env === null) {
+      return null;
+    }
+    emittedEvents.push(env);
+  }
+  return {
+    fingerprint: raw.fingerprint,
+    emittedEvents,
+  };
+}
+
+function reconstructLegacyAggregates(
+  state: VillageState,
+  events: readonly GameEventEnvelope[],
+): {
+  readonly abilityRecords: readonly AbilityHistoryRecord[];
+  readonly latestVoteTally?: LatestVoteTally | undefined;
+} {
+  const abilityRecords: AbilityHistoryRecord[] = [];
+  let latestVoteTally: LatestVoteTally | undefined;
+  for (const envelope of events) {
+    const payload = envelope.payload;
+    if (payload.kind === "fortune_result") {
+      abilityRecords.push({
+        dayNumber: envelope.dayNumber,
+        actorPlayerId: payload.seerPlayerId,
+        kind: "fortune",
+        targetPlayerId: payload.targetPlayerId,
+        result: payload.result,
+      });
+    } else if (payload.kind === "medium_result") {
+      abilityRecords.push({
+        dayNumber: envelope.dayNumber,
+        actorPlayerId: payload.mediumPlayerId,
+        kind: "medium",
+        targetPlayerId: payload.executedPlayerId,
+        result: payload.result,
+      });
+    } else if (payload.kind === "guard_submitted") {
+      abilityRecords.push({
+        dayNumber: envelope.dayNumber,
+        actorPlayerId: payload.bodyguardPlayerId,
+        kind: "guard",
+        targetPlayerId: payload.targetPlayerId,
+      });
+    } else if (
+      payload.kind === "vote_tallied" &&
+      state.status === "playing" &&
+      state.phase === "night" &&
+      envelope.dayNumber === state.dayNumber
+    ) {
+      latestVoteTally = {
+        dayNumber: envelope.dayNumber,
+        counts: payload.counts,
+        ballots: payload.ballots,
+      };
+    }
+  }
+  return { abilityRecords, latestVoteTally };
+}
+
 export class VillageDO extends DurableObject<Env> {
+  private tablesEnsured = false;
+  private cachedVillage: LoadedVillage | null = null;
+  private recentEvents: GameEventEnvelope[] = [];
+  private avatarCache: {
+    readonly key: string;
+    readonly avatars: Record<string, string>;
+    readonly fetchedAtMs: number;
+  } | null = null;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ensureTables();
+    if (
+      typeof WebSocketRequestResponsePair === "function" &&
+      typeof this.ctx.setWebSocketAutoResponse === "function"
+    ) {
+      this.ctx.setWebSocketAutoResponse(
+        new WebSocketRequestResponsePair(
+          JSON.stringify({ type: "ping" }),
+          JSON.stringify({ type: "pong" }),
+        ),
+      );
+    }
+  }
+
+  private invalidateCaches(): void {
+    this.cachedVillage = null;
+    this.recentEvents = [];
+    this.avatarCache = null;
   }
 
   private ensureTables(): void {
+    if (this.tablesEnsured) {
+      return;
+    }
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS village_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -505,21 +621,16 @@ export class VillageDO extends DurableObject<Env> {
         fire_at INTEGER NOT NULL,
         status TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS processed_actions (
+        action_key TEXT PRIMARY KEY,
+        fingerprint TEXT NOT NULL,
+        emitted_events_json TEXT NOT NULL
+      );
     `);
+    this.tablesEnsured = true;
   }
 
-  private loadVillageState(): LoadedVillage | null {
-    this.ensureTables();
-    const stateRows = this.ctx.storage.sql
-      .exec<{ snapshot_json: string; epilogue_duration_ms: number }>(
-        "SELECT snapshot_json, epilogue_duration_ms FROM village_state WHERE id = 1",
-      )
-      .toArray();
-    const stateRow = stateRows[0];
-    if (stateRow === undefined) {
-      return null;
-    }
-
+  private loadAllEventsFromSql(): readonly GameEventEnvelope[] {
     const eventRows = this.ctx.storage.sql
       .exec<{ envelope_json: string }>(
         "SELECT envelope_json FROM events ORDER BY seq ASC",
@@ -536,19 +647,188 @@ export class VillageDO extends DurableObject<Env> {
       }
       events.push(parsed);
     }
+    return events;
+  }
 
-    const state = parseVillageStateSnapshot(
+  private loadVillageMeta(): LoadedVillage | null {
+    if (this.cachedVillage !== null) {
+      return this.cachedVillage;
+    }
+    this.ensureTables();
+    const stateRows = this.ctx.storage.sql
+      .exec<{ snapshot_json: string; epilogue_duration_ms: number }>(
+        "SELECT snapshot_json, epilogue_duration_ms FROM village_state WHERE id = 1",
+      )
+      .toArray();
+    const stateRow = stateRows[0];
+    if (stateRow === undefined) {
+      return null;
+    }
+
+    const parsed = parseVillageStateSnapshot(
       parseJsonUnknown(stateRow.snapshot_json),
-      events,
+      [],
     );
-    if (state === null) {
+    if (parsed === null) {
       throw new Error("Corrupted village snapshot in DO SQLite");
     }
 
-    return {
-      state,
+    let metaState: VillageState = parsed;
+    const legacyActionEntries = Object.entries(parsed.processedActions);
+    if (parsed.abilityRecords === undefined || legacyActionEntries.length > 0) {
+      const allEvents = this.loadAllEventsFromSql();
+      const aggregates =
+        parsed.abilityRecords === undefined
+          ? reconstructLegacyAggregates(parsed, allEvents)
+          : {
+              abilityRecords: parsed.abilityRecords,
+              latestVoteTally: parsed.latestVoteTally,
+            };
+      metaState = {
+        ...parsed,
+        events: [],
+        processedActions: {},
+        abilityRecords: aggregates.abilityRecords,
+        ...(aggregates.latestVoteTally !== undefined
+          ? { latestVoteTally: aggregates.latestVoteTally }
+          : {}),
+      };
+      const snapshotJson = JSON.stringify(metaState);
+      this.ctx.storage.transactionSync(() => {
+        for (const [actionKey, record] of legacyActionEntries) {
+          this.ctx.storage.sql.exec(
+            `INSERT OR REPLACE INTO processed_actions (action_key, fingerprint, emitted_events_json)
+             VALUES (?, ?, ?)`,
+            actionKey,
+            record.fingerprint,
+            JSON.stringify(record.emittedEvents),
+          );
+        }
+        this.ctx.storage.sql.exec(
+          "UPDATE village_state SET snapshot_json = ? WHERE id = 1",
+          snapshotJson,
+        );
+      });
+      this.recentEvents = allEvents.slice(-RECENT_EVENTS_MAX);
+    }
+
+    const loaded: LoadedVillage = {
+      state: metaState,
       epilogueDurationMs: stateRow.epilogue_duration_ms,
     };
+    this.cachedVillage = loaded;
+    return loaded;
+  }
+
+  private appendRecentEvents(
+    emittedEvents: readonly GameEventEnvelope[],
+  ): void {
+    if (emittedEvents.length === 0) {
+      return;
+    }
+    const firstEmitted = emittedEvents[0];
+    if (firstEmitted === undefined) {
+      return;
+    }
+    const lastRecent = this.recentEvents[this.recentEvents.length - 1];
+    if (lastRecent === undefined) {
+      if (firstEmitted.seq === 1) {
+        this.recentEvents = emittedEvents.slice(-RECENT_EVENTS_MAX);
+      }
+      return;
+    }
+    if (lastRecent.seq + 1 === firstEmitted.seq) {
+      const merged = [...this.recentEvents, ...emittedEvents];
+      this.recentEvents =
+        merged.length > RECENT_EVENTS_MAX
+          ? merged.slice(-RECENT_EVENTS_MAX)
+          : merged;
+      return;
+    }
+    this.recentEvents = [];
+  }
+
+  private loadEventsAfter(
+    afterSeq: number,
+    limit: number,
+    latestSeq: number,
+  ): {
+    readonly events: readonly GameEventEnvelope[];
+    readonly hasMoreEvents: boolean;
+  } {
+    if (afterSeq >= latestSeq) {
+      return { events: [], hasMoreEvents: false };
+    }
+    const firstRecent = this.recentEvents[0];
+    const lastRecent = this.recentEvents[this.recentEvents.length - 1];
+    if (
+      firstRecent !== undefined &&
+      lastRecent !== undefined &&
+      lastRecent.seq === latestSeq &&
+      afterSeq + 1 >= firstRecent.seq
+    ) {
+      const filtered = this.recentEvents.filter((e) => e.seq > afterSeq);
+      return {
+        events: filtered.slice(0, limit),
+        hasMoreEvents: filtered.length > limit,
+      };
+    }
+
+    const rows = this.ctx.storage.sql
+      .exec<{ envelope_json: string }>(
+        "SELECT envelope_json FROM events WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+        afterSeq,
+        limit + 1,
+      )
+      .toArray();
+    const hasMoreEvents = rows.length > limit;
+    const sliceRows = hasMoreEvents ? rows.slice(0, limit) : rows;
+    const events: GameEventEnvelope[] = [];
+    for (const row of sliceRows) {
+      const parsed = parseGameEventEnvelope(
+        parseJsonUnknown(row.envelope_json),
+      );
+      if (parsed === null) {
+        throw new Error("Corrupted event envelope in DO SQLite");
+      }
+      events.push(parsed);
+    }
+    if (!hasMoreEvents && afterSeq === 0 && events.length > 0) {
+      this.recentEvents = events.slice(-RECENT_EVENTS_MAX);
+    }
+    return { events, hasMoreEvents };
+  }
+
+  private loadEventBySeq(seq: number): GameEventEnvelope | null {
+    const cached = this.recentEvents.find((e) => e.seq === seq);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const rows = this.ctx.storage.sql
+      .exec<{ envelope_json: string }>(
+        "SELECT envelope_json FROM events WHERE seq = ? LIMIT 1",
+        seq,
+      )
+      .toArray();
+    const row = rows[0];
+    if (row === undefined) {
+      return null;
+    }
+    const parsed = parseGameEventEnvelope(parseJsonUnknown(row.envelope_json));
+    if (parsed === null) {
+      throw new Error("Corrupted event envelope in DO SQLite");
+    }
+    return parsed;
+  }
+
+  private loadProcessedAction(actionKey: string): ProcessedActionRecord | null {
+    const rows = this.ctx.storage.sql
+      .exec<{ fingerprint: string; emitted_events_json: string }>(
+        "SELECT fingerprint, emitted_events_json FROM processed_actions WHERE action_key = ? LIMIT 1",
+        actionKey,
+      )
+      .toArray();
+    return parseProcessedActionRow(rows[0]);
   }
 
   private persistTransition(
@@ -556,36 +836,66 @@ export class VillageDO extends DurableObject<Env> {
     emittedEvents: readonly GameEventEnvelope[],
     epilogueDurationMs: number,
     nowMs: number,
-    scheduleOps?: () => void,
-  ): void {
-    const snapshotWithoutEvents: VillageState = {
+    options?: {
+      readonly actionKey?: string | null | undefined;
+      readonly actionRecord?: ProcessedActionRecord | undefined;
+      readonly scheduleOps?: (() => void) | undefined;
+    },
+  ): VillageState {
+    const leanState: VillageState = {
       ...nextState,
       events: [],
+      processedActions: {},
     };
-    const snapshotJson = JSON.stringify(snapshotWithoutEvents);
-    this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.sql.exec(
-        `INSERT INTO village_state (id, snapshot_json, epilogue_duration_ms, updated_at)
-         VALUES (1, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           snapshot_json = excluded.snapshot_json,
-           epilogue_duration_ms = excluded.epilogue_duration_ms,
-           updated_at = excluded.updated_at`,
-        snapshotJson,
-        epilogueDurationMs,
-        nowMs,
-      );
-      for (const envelope of emittedEvents) {
+    const snapshotJson = JSON.stringify(leanState);
+    try {
+      this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec(
-          "INSERT INTO events (seq, envelope_json) VALUES (?, ?)",
-          envelope.seq,
-          JSON.stringify(envelope),
+          `INSERT INTO village_state (id, snapshot_json, epilogue_duration_ms, updated_at)
+           VALUES (1, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             snapshot_json = excluded.snapshot_json,
+             epilogue_duration_ms = excluded.epilogue_duration_ms,
+             updated_at = excluded.updated_at`,
+          snapshotJson,
+          epilogueDurationMs,
+          nowMs,
         );
-      }
-      if (scheduleOps !== undefined) {
-        scheduleOps();
-      }
-    });
+        for (const envelope of emittedEvents) {
+          this.ctx.storage.sql.exec(
+            "INSERT INTO events (seq, envelope_json) VALUES (?, ?)",
+            envelope.seq,
+            JSON.stringify(envelope),
+          );
+        }
+        if (
+          options?.actionKey !== undefined &&
+          options.actionKey !== null &&
+          options.actionRecord !== undefined
+        ) {
+          this.ctx.storage.sql.exec(
+            `INSERT OR REPLACE INTO processed_actions (action_key, fingerprint, emitted_events_json)
+             VALUES (?, ?, ?)`,
+            options.actionKey,
+            options.actionRecord.fingerprint,
+            JSON.stringify(options.actionRecord.emittedEvents),
+          );
+        }
+        if (options?.scheduleOps !== undefined) {
+          options.scheduleOps();
+        }
+      });
+    } catch (error) {
+      this.invalidateCaches();
+      throw error;
+    }
+
+    this.cachedVillage = {
+      state: leanState,
+      epilogueDurationMs,
+    };
+    this.appendRecentEvents(emittedEvents);
+    return leanState;
   }
 
   private scheduleTasksForTransition(
@@ -647,8 +957,9 @@ export class VillageDO extends DurableObject<Env> {
     }
   }
 
-  private async loadPlayerAvatars(
+  private async getPlayerAvatarsCached(
     state: VillageState,
+    forceRefresh = false,
   ): Promise<Record<string, string>> {
     const userIds = [
       ...new Set(
@@ -660,6 +971,17 @@ export class VillageDO extends DurableObject<Env> {
     if (userIds.length === 0) {
       return {};
     }
+    const cacheKey = userIds.slice().sort().join(",");
+    const nowMs = Date.now();
+    if (
+      !forceRefresh &&
+      this.avatarCache !== null &&
+      this.avatarCache.key === cacheKey &&
+      nowMs - this.avatarCache.fetchedAtMs < AVATAR_CACHE_TTL_MS
+    ) {
+      return this.avatarCache.avatars;
+    }
+
     try {
       const placeholders = userIds.map(() => "?").join(", ");
       const res = await this.env.DB.prepare(
@@ -681,6 +1003,11 @@ export class VillageDO extends DurableObject<Env> {
           avatars[player.playerId] = url;
         }
       }
+      this.avatarCache = {
+        key: cacheKey,
+        avatars,
+        fetchedAtMs: nowMs,
+      };
       return avatars;
     } catch {
       return {};
@@ -690,33 +1017,69 @@ export class VillageDO extends DurableObject<Env> {
   private async broadcastEvents(
     emittedEvents: readonly GameEventEnvelope[],
     nextState: VillageState,
+    options?: { readonly playersChanged?: boolean | undefined },
   ): Promise<void> {
     if (emittedEvents.length === 0) {
       return;
     }
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length === 0) {
+      return;
+    }
+
+    const parsedSockets = sockets.map((ws) => ({
+      ws,
+      attachment: parseWsAttachment(ws.deserializeAttachment()),
+    }));
+    const hasUiSocket = parsedSockets.some(
+      (entry) => entry.attachment.mode === "ui",
+    );
+    const userAvatars = hasUiSocket
+      ? await this.getPlayerAvatarsCached(nextState, options?.playersChanged)
+      : undefined;
+
     const latestSeq = nextState.nextSeq - 1;
-    const userAvatars = await this.loadPlayerAvatars(nextState);
-    for (const ws of this.ctx.getWebSockets()) {
-      const attachment = parseWsAttachment(ws.deserializeAttachment());
-      const visible = projectEventsForViewer(
-        emittedEvents,
-        attachment.viewer,
-        nextState,
-      );
-      if (visible.length === 0) {
+    const projectionCache = new Map<
+      string,
+      {
+        readonly visible: ReturnType<typeof projectEventsForViewer>;
+        readonly trustedSystemState: ReturnType<typeof projectStateForViewer>;
+      }
+    >();
+
+    for (const { ws, attachment } of parsedSockets) {
+      const viewerKey =
+        attachment.viewer.kind === "user"
+          ? `user:${attachment.viewer.userId}`
+          : "unauthenticated";
+      let projected = projectionCache.get(viewerKey);
+      if (projected === undefined) {
+        projected = {
+          visible: projectEventsForViewer(
+            emittedEvents,
+            attachment.viewer,
+            nextState,
+          ),
+          trustedSystemState: projectStateForViewer(
+            nextState,
+            attachment.viewer,
+          ),
+        };
+        projectionCache.set(viewerKey, projected);
+      }
+      if (projected.visible.length === 0) {
         continue;
       }
       try {
         ws.send(
           JSON.stringify({
             type: "events",
-            events: visible,
+            events: projected.visible,
             latestSeq,
-            userAvatars,
-            trustedSystemState: projectStateForViewer(
-              nextState,
-              attachment.viewer,
-            ),
+            ...(attachment.mode === "ui" && userAvatars !== undefined
+              ? { userAvatars }
+              : {}),
+            trustedSystemState: projected.trustedSystemState,
           }),
         );
       } catch {}
@@ -727,25 +1090,24 @@ export class VillageDO extends DurableObject<Env> {
     state: VillageState,
   ): Promise<void> {
     try {
-      await this.env.DB.prepare(
-        "DELETE FROM village_players WHERE village_id = ?",
-      )
-        .bind(state.villageId)
-        .run();
-      for (const player of state.players) {
-        await this.env.DB.prepare(
-          "INSERT INTO village_players (village_id, player_id, user_id, display_name, persona_id, participant_kind) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-          .bind(
+      const statements: D1PreparedStatement[] = [
+        this.env.DB.prepare(
+          "DELETE FROM village_players WHERE village_id = ?",
+        ).bind(state.villageId),
+        ...state.players.map((player) =>
+          this.env.DB.prepare(
+            "INSERT INTO village_players (village_id, player_id, user_id, display_name, persona_id, participant_kind) VALUES (?, ?, ?, ?, ?, ?)",
+          ).bind(
             state.villageId,
             player.playerId,
             player.userId,
             player.displayName,
             player.personaId ?? null,
             player.participantKind,
-          )
-          .run();
-      }
+          ),
+        ),
+      ];
+      await this.env.DB.batch(statements);
     } catch {
       return;
     }
@@ -829,7 +1191,7 @@ export class VillageDO extends DurableObject<Env> {
       }
     | { readonly ok: false; readonly error: ApiError }
   > {
-    const loaded = this.loadVillageState();
+    const loaded = this.loadVillageMeta();
     if (loaded === null) {
       return {
         ok: false,
@@ -851,16 +1213,17 @@ export class VillageDO extends DurableObject<Env> {
       if (!closeResult.ok) {
         return { ok: false, error: closeResult.error };
       }
-      archivedState = closeResult.state;
-      this.persistTransition(
-        archivedState,
+      archivedState = this.persistTransition(
+        closeResult.state,
         closeResult.emittedEvents,
         loaded.epilogueDurationMs,
         nowMs,
-        () => {
-          this.ctx.storage.sql.exec(
-            "UPDATE scheduled_tasks SET status = 'cancelled' WHERE status = 'pending'",
-          );
+        {
+          scheduleOps: () => {
+            this.ctx.storage.sql.exec(
+              "UPDATE scheduled_tasks SET status = 'cancelled' WHERE status = 'pending'",
+            );
+          },
         },
       );
       if (closeResult.emittedEvents.length > 0) {
@@ -883,16 +1246,17 @@ export class VillageDO extends DurableObject<Env> {
       if (!abandonResult.ok) {
         return { ok: false, error: abandonResult.error };
       }
-      archivedState = abandonResult.state;
-      this.persistTransition(
-        archivedState,
+      archivedState = this.persistTransition(
+        abandonResult.state,
         abandonResult.emittedEvents,
         loaded.epilogueDurationMs,
         nowMs,
-        () => {
-          this.ctx.storage.sql.exec(
-            "UPDATE scheduled_tasks SET status = 'cancelled' WHERE status = 'pending'",
-          );
+        {
+          scheduleOps: () => {
+            this.ctx.storage.sql.exec(
+              "UPDATE scheduled_tasks SET status = 'cancelled' WHERE status = 'pending'",
+            );
+          },
         },
       );
       if (abandonResult.emittedEvents.length > 0) {
@@ -911,14 +1275,20 @@ export class VillageDO extends DurableObject<Env> {
       return { ok: true, status: "abandoned", r2Prefix: null };
     }
 
+    const allEvents = this.loadAllEventsFromSql();
+    const fullArchivedState: VillageState = {
+      ...archivedState,
+      events: allEvents,
+    };
+
     const finalStatus: "archived" | "abandoned" =
-      archivedState.status === "archived" ? "archived" : "abandoned";
-    const r2Prefix = `archives/${archivedState.villageId}`;
+      fullArchivedState.status === "archived" ? "archived" : "abandoned";
+    const r2Prefix = `archives/${fullArchivedState.villageId}`;
     const archivedAt = new Date(nowMs).toISOString();
     const jsonl =
-      archivedState.events.map((e) => JSON.stringify(e)).join("\n") +
-      (archivedState.events.length > 0 ? "\n" : "");
-    const summary = this.buildArchiveSummary(archivedState, archivedAt);
+      allEvents.map((e) => JSON.stringify(e)).join("\n") +
+      (allEvents.length > 0 ? "\n" : "");
+    const summary = this.buildArchiveSummary(fullArchivedState, archivedAt);
 
     await this.env.ARCHIVES.put(`${r2Prefix}/events.jsonl`, jsonl, {
       httpMetadata: { contentType: "application/x-ndjson" },
@@ -936,10 +1306,10 @@ export class VillageDO extends DurableObject<Env> {
     )
       .bind(
         finalStatus,
-        archivedState.players.length,
+        fullArchivedState.players.length,
         r2Prefix,
         archivedAt,
-        archivedState.villageId,
+        fullArchivedState.villageId,
       )
       .run();
 
@@ -948,7 +1318,7 @@ export class VillageDO extends DurableObject<Env> {
         ws.send(
           JSON.stringify({
             type: "archived",
-            villageId: archivedState.villageId,
+            villageId: fullArchivedState.villageId,
             archivedAt,
           }),
         );
@@ -958,13 +1328,14 @@ export class VillageDO extends DurableObject<Env> {
 
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    this.invalidateCaches();
 
     return { ok: true, status: finalStatus, r2Prefix };
   }
 
   override async alarm(): Promise<void> {
     const nowMs = Date.now();
-    const loaded = this.loadVillageState();
+    const loaded = this.loadVillageMeta();
     if (loaded === null) {
       await this.ctx.storage.deleteAlarm();
       return;
@@ -1025,26 +1396,27 @@ export class VillageDO extends DurableObject<Env> {
         }
 
         const prevStatus = currentState.status;
-        this.persistTransition(
+        currentState = this.persistTransition(
           result.state,
           result.emittedEvents,
           epilogueDurationMs,
           nowMs,
-          () => {
-            this.ctx.storage.sql.exec(
-              "UPDATE scheduled_tasks SET status = 'completed' WHERE task_id = ?",
-              task.task_id,
-            );
-            this.scheduleTasksForTransition(
-              prevStatus,
-              result.state,
-              result.emittedEvents,
-              epilogueDurationMs,
-              nowMs,
-            );
+          {
+            scheduleOps: () => {
+              this.ctx.storage.sql.exec(
+                "UPDATE scheduled_tasks SET status = 'completed' WHERE task_id = ?",
+                task.task_id,
+              );
+              this.scheduleTasksForTransition(
+                prevStatus,
+                result.state,
+                result.emittedEvents,
+                epilogueDurationMs,
+                nowMs,
+              );
+            },
           },
         );
-        currentState = result.state;
         stateChanged = true;
         await this.broadcastEvents(result.emittedEvents, currentState);
         continue;
@@ -1073,7 +1445,6 @@ export class VillageDO extends DurableObject<Env> {
 
     if (stateChanged) {
       await this.syncD1VillageIndexBestEffort(currentState);
-      await this.syncVillagePlayersBestEffort(currentState);
     }
 
     if (shouldArchive) {
@@ -1116,6 +1487,7 @@ export class VillageDO extends DurableObject<Env> {
       ws.serializeAttachment({
         viewer: current.viewer,
         lastAckSeq: Math.max(current.lastAckSeq, parsed.seq),
+        mode: current.mode,
       });
     }
   }
@@ -1168,7 +1540,7 @@ export class VillageDO extends DurableObject<Env> {
       return validationErrorResponse("Invalid create village payload");
     }
 
-    if (this.loadVillageState() !== null) {
+    if (this.loadVillageMeta() !== null) {
       return errorResponse({
         code: "CONFLICT_ACTION",
         message: "Village already exists",
@@ -1182,34 +1554,37 @@ export class VillageDO extends DurableObject<Env> {
       return errorResponse(result.error);
     }
 
-    this.persistTransition(
+    const persistedState = this.persistTransition(
       result.state,
       result.emittedEvents,
       parsed.epilogueDurationMs,
       nowMs,
     );
-    await this.syncVillagePlayersBestEffort(result.state);
+    await this.syncVillagePlayersBestEffort(persistedState);
 
     const creatorViewer: Viewer = {
       kind: "user",
       userId: parsed.input.creatorUserId,
     };
     const maxPlayers = Object.values(
-      result.state.config.roleComposition,
+      persistedState.config.roleComposition,
     ).reduce((sum, count) => sum + count, 0);
 
     return jsonResponse(
       {
-        villageId: result.state.villageId,
-        status: result.state.status,
-        playerCount: result.state.players.length,
+        villageId: persistedState.villageId,
+        status: persistedState.status,
+        playerCount: persistedState.players.length,
         maxPlayers,
-        seq: result.state.nextSeq - 1,
-        trustedSystemState: projectStateForViewer(result.state, creatorViewer),
+        seq: persistedState.nextSeq - 1,
+        trustedSystemState: projectStateForViewer(
+          persistedState,
+          creatorViewer,
+        ),
         events: projectEventsForViewer(
           result.emittedEvents,
           creatorViewer,
-          result.state,
+          persistedState,
         ),
       },
       201,
@@ -1233,7 +1608,7 @@ export class VillageDO extends DurableObject<Env> {
       return validationErrorResponse("Invalid internal command payload");
     }
 
-    const loaded = this.loadVillageState();
+    const loaded = this.loadVillageMeta();
     if (loaded === null) {
       return errorResponse({
         code: "NOT_FOUND",
@@ -1242,8 +1617,29 @@ export class VillageDO extends DurableObject<Env> {
       });
     }
 
+    const actionKey = getActionCacheKey(command);
+    const cachedAction =
+      actionKey !== null ? this.loadProcessedAction(actionKey) : null;
+    const stateForApply: VillageState =
+      actionKey !== null && cachedAction !== null
+        ? {
+            ...loaded.state,
+            processedActions: { [actionKey]: cachedAction },
+          }
+        : loaded.state;
+
+    const replyTargetEnvelope =
+      command.kind === "post_speech" && command.replyToSeq !== undefined
+        ? this.loadEventBySeq(command.replyToSeq)
+        : undefined;
+
     const nowMs = Date.now();
-    const result = applyCommand(loaded.state, command, nowMs);
+    const result = applyCommand(
+      stateForApply,
+      command,
+      nowMs,
+      replyTargetEnvelope !== undefined ? { replyTargetEnvelope } : undefined,
+    );
     if (!result.ok) {
       return errorResponse(result.error);
     }
@@ -1287,38 +1683,94 @@ export class VillageDO extends DurableObject<Env> {
       }
     }
 
-    this.persistTransition(
+    const actionRecord =
+      actionKey !== null ? result.state.processedActions[actionKey] : undefined;
+
+    const persistedState = this.persistTransition(
       finalState,
       allEmitted,
       loaded.epilogueDurationMs,
       nowMs,
-      () => {
-        this.scheduleTasksForTransition(
-          loaded.state.status,
-          finalState,
-          allEmitted,
-          loaded.epilogueDurationMs,
-          nowMs,
-        );
+      {
+        actionKey,
+        actionRecord,
+        scheduleOps: () => {
+          this.scheduleTasksForTransition(
+            loaded.state.status,
+            finalState,
+            allEmitted,
+            loaded.epilogueDurationMs,
+            nowMs,
+          );
+        },
       },
     );
 
+    const playersChanged =
+      command.kind === "join_village" || command.kind === "leave_village";
     await this.syncNextAlarm();
-    await this.syncVillagePlayersBestEffort(finalState);
-    await this.broadcastEvents(allEmitted, finalState);
+    if (playersChanged) {
+      await this.syncVillagePlayersBestEffort(persistedState);
+    }
+    await this.broadcastEvents(allEmitted, persistedState, { playersChanged });
 
     return jsonResponse({
       deduplicated: false,
-      status: finalState.status,
-      phase: finalState.phase,
-      dayNumber: finalState.dayNumber,
+      status: persistedState.status,
+      phase: persistedState.phase,
+      dayNumber: persistedState.dayNumber,
       phaseEndsAt:
-        finalState.phaseEndsAtMs !== null
-          ? new Date(finalState.phaseEndsAtMs).toISOString()
+        persistedState.phaseEndsAtMs !== null
+          ? new Date(persistedState.phaseEndsAtMs).toISOString()
           : null,
-      playerCount: finalState.players.length,
-      emittedEvents: projectEventsForViewer(allEmitted, viewer, finalState),
-      trustedSystemState: projectStateForViewer(finalState, viewer),
+      playerCount: persistedState.players.length,
+      emittedEvents: projectEventsForViewer(allEmitted, viewer, persistedState),
+      trustedSystemState: projectStateForViewer(persistedState, viewer),
+    });
+  }
+
+  private async serveEventsPage(request: Request, url: URL): Promise<Response> {
+    const loaded = this.loadVillageMeta();
+    if (loaded === null) {
+      return errorResponse({
+        code: "NOT_FOUND",
+        message: "Village not found",
+        retryable: false,
+      });
+    }
+    const viewer = this.readViewerHeader(request);
+    const afterSeqParam = url.searchParams.get("afterSeq");
+    const limitParam = url.searchParams.get("limit");
+    const includeAvatars = url.searchParams.get("includeAvatars") !== "0";
+    const afterSeq =
+      afterSeqParam !== null && /^\d+$/.test(afterSeqParam)
+        ? Number(afterSeqParam)
+        : 0;
+    const limit =
+      limitParam !== null && /^\d+$/.test(limitParam)
+        ? Math.min(Math.max(Number(limitParam), 1), MAX_EVENTS_LIMIT)
+        : 50;
+
+    const latestSeq = loaded.state.nextSeq - 1;
+    const { events: sliced, hasMoreEvents } = this.loadEventsAfter(
+      afterSeq,
+      limit,
+      latestSeq,
+    );
+    const lastSliced = sliced[sliced.length - 1];
+    const trustedSystemState = projectStateForViewer(loaded.state, viewer);
+    const visibleEvents = projectEventsForViewer(sliced, viewer, loaded.state);
+    const userAvatars = includeAvatars
+      ? await this.getPlayerAvatarsCached(loaded.state)
+      : undefined;
+
+    return jsonResponse({
+      latestSeq,
+      hasMoreEvents,
+      nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
+      trustedSystemState,
+      events: visibleEvents,
+      ...(userAvatars !== undefined ? { userAvatars } : {}),
     });
   }
 
@@ -1326,74 +1778,14 @@ export class VillageDO extends DurableObject<Env> {
     request: Request,
     url: URL,
   ): Promise<Response> {
-    const loaded = this.loadVillageState();
-    if (loaded === null) {
-      return errorResponse({
-        code: "NOT_FOUND",
-        message: "Village not found",
-        retryable: false,
-      });
-    }
-    const viewer = this.readViewerHeader(request);
-    const afterSeqParam = url.searchParams.get("afterSeq");
-    const limitParam = url.searchParams.get("limit");
-    const afterSeq =
-      afterSeqParam !== null && /^\d+$/.test(afterSeqParam)
-        ? Number(afterSeqParam)
-        : 0;
-    const limit =
-      limitParam !== null && /^\d+$/.test(limitParam)
-        ? Math.min(Math.max(Number(limitParam), 1), 50)
-        : 50;
-
-    const filtered = loaded.state.events.filter((e) => e.seq > afterSeq);
-    const sliced = filtered.slice(0, limit);
-    const lastSliced = sliced[sliced.length - 1];
-    return jsonResponse({
-      latestSeq: loaded.state.nextSeq - 1,
-      hasMoreEvents: filtered.length > limit,
-      nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
-      trustedSystemState: projectStateForViewer(loaded.state, viewer),
-      events: projectEventsForViewer(sliced, viewer, loaded.state),
-      userAvatars: await this.loadPlayerAvatars(loaded.state),
-    });
+    return this.serveEventsPage(request, url);
   }
 
   private async handleInternalEvents(
     request: Request,
     url: URL,
   ): Promise<Response> {
-    const loaded = this.loadVillageState();
-    if (loaded === null) {
-      return errorResponse({
-        code: "NOT_FOUND",
-        message: "Village not found",
-        retryable: false,
-      });
-    }
-    const viewer = this.readViewerHeader(request);
-    const afterSeqParam = url.searchParams.get("afterSeq");
-    const limitParam = url.searchParams.get("limit");
-    const afterSeq =
-      afterSeqParam !== null && /^\d+$/.test(afterSeqParam)
-        ? Number(afterSeqParam)
-        : 0;
-    const limit =
-      limitParam !== null && /^\d+$/.test(limitParam)
-        ? Math.min(Math.max(Number(limitParam), 1), 50)
-        : 50;
-
-    const filtered = loaded.state.events.filter((e) => e.seq > afterSeq);
-    const sliced = filtered.slice(0, limit);
-    const lastSliced = sliced[sliced.length - 1];
-    return jsonResponse({
-      latestSeq: loaded.state.nextSeq - 1,
-      hasMoreEvents: filtered.length > limit,
-      nextAfterSeq: lastSliced !== undefined ? lastSliced.seq : afterSeq,
-      trustedSystemState: projectStateForViewer(loaded.state, viewer),
-      events: projectEventsForViewer(sliced, viewer, loaded.state),
-      userAvatars: await this.loadPlayerAvatars(loaded.state),
-    });
+    return this.serveEventsPage(request, url);
   }
 
   private async handleInternalWs(
@@ -1418,6 +1810,8 @@ export class VillageDO extends DurableObject<Env> {
       afterSeqParam !== null && /^\d+$/.test(afterSeqParam)
         ? Number(afterSeqParam)
         : 0;
+    const mode: WsConnectionMode =
+      url.searchParams.get("mode") === "wait" ? "wait" : "ui";
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -1427,19 +1821,30 @@ export class VillageDO extends DurableObject<Env> {
     server.serializeAttachment({
       viewer,
       lastAckSeq: afterSeq,
+      mode,
     });
 
-    const loaded = this.loadVillageState();
+    const loaded = this.loadVillageMeta();
     if (loaded !== null) {
-      const delta = loaded.state.events.filter((e) => e.seq > afterSeq);
+      const latestSeq = loaded.state.nextSeq - 1;
+      const { events: delta } = this.loadEventsAfter(
+        afterSeq,
+        MAX_EVENTS_LIMIT,
+        latestSeq,
+      );
       const visibleEvents = projectEventsForViewer(delta, viewer, loaded.state);
+      const trustedSystemState = projectStateForViewer(loaded.state, viewer);
+      const userAvatars =
+        mode === "ui"
+          ? await this.getPlayerAvatarsCached(loaded.state)
+          : undefined;
       server.send(
         JSON.stringify({
           type: "events",
           events: visibleEvents,
-          latestSeq: loaded.state.nextSeq - 1,
-          userAvatars: await this.loadPlayerAvatars(loaded.state),
-          trustedSystemState: projectStateForViewer(loaded.state, viewer),
+          latestSeq,
+          ...(userAvatars !== undefined ? { userAvatars } : {}),
+          trustedSystemState,
         }),
       );
     }
@@ -1486,7 +1891,7 @@ export class VillageDO extends DurableObject<Env> {
       return validationErrorResponse("Invalid expiresAt");
     }
 
-    const loaded = this.loadVillageState();
+    const loaded = this.loadVillageMeta();
     if (loaded === null) {
       return errorResponse({
         code: "NOT_FOUND",
@@ -1524,19 +1929,19 @@ export class VillageDO extends DurableObject<Env> {
     const nextState: VillageState = {
       ...state,
       nextSeq: state.nextSeq + 1,
-      events: [...state.events, envelope],
+      events: [],
     };
-    this.persistTransition(
+    const persistedState = this.persistTransition(
       nextState,
       [envelope],
       loaded.epilogueDurationMs,
       nowMs,
     );
-    await this.broadcastEvents([envelope], nextState);
+    await this.broadcastEvents([envelope], persistedState);
     return jsonResponse({
       ok: true,
       seq: envelope.seq,
-      villageId: state.villageId,
+      villageId: persistedState.villageId,
     });
   }
 

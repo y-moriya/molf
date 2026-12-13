@@ -542,8 +542,9 @@ async function loadPersonaNamesForState(
 async function forwardDoSnapshotWithAvatars(
   db: D1Database,
   doRes: Response,
+  includeAvatars = true,
 ): Promise<Response> {
-  if (!doRes.ok) {
+  if (!doRes.ok || !includeAvatars) {
     return forwardDoJsonResponse(doRes);
   }
   const bodyText = await doRes.text();
@@ -557,10 +558,15 @@ async function forwardDoSnapshotWithAvatars(
   const userAvatars =
     pickStringRecord(parsed.userAvatars) ??
     (await loadUserAvatarsForState(db, parsed.trustedSystemState));
-  const personaNames = await loadPersonaNamesForState(
-    db,
-    parsed.trustedSystemState,
-  );
+  const stateObj = isPlainObject(parsed.trustedSystemState)
+    ? parsed.trustedSystemState
+    : null;
+  const shouldLoadPersonaNames =
+    stateObj !== null &&
+    (stateObj.status === "epilogue" || stateObj.status === "archived");
+  const personaNames = shouldLoadPersonaNames
+    ? await loadPersonaNamesForState(db, stateObj)
+    : {};
   return new Response(
     JSON.stringify({ ...parsed, userAvatars, personaNames }),
     {
@@ -2112,9 +2118,10 @@ app.get("/villages/:villageId/snapshot", async (c) => {
     });
   }
 
+  const includeAvatars = c.req.query("includeAvatars") !== "0";
   const stub = getVillageStub(c.env, villageId);
   const doRes = await stub.fetch(
-    `https://village-do/internal/snapshot?afterSeq=${afterSeqResult.value}&limit=${limitResult.value}`,
+    `https://village-do/internal/snapshot?afterSeq=${afterSeqResult.value}&limit=${limitResult.value}&includeAvatars=${includeAvatars ? "1" : "0"}`,
     {
       method: "GET",
       headers: {
@@ -2122,7 +2129,7 @@ app.get("/villages/:villageId/snapshot", async (c) => {
       },
     },
   );
-  return forwardDoSnapshotWithAvatars(c.env.DB, doRes);
+  return forwardDoSnapshotWithAvatars(c.env.DB, doRes, includeAvatars);
 });
 
 app.get("/villages/:villageId/events", async (c) => {
@@ -2193,9 +2200,10 @@ app.get("/villages/:villageId/events", async (c) => {
     });
   }
 
+  const includeAvatars = c.req.query("includeAvatars") !== "0";
   const stub = getVillageStub(c.env, villageId);
   const doRes = await stub.fetch(
-    `https://village-do/internal/events?afterSeq=${afterSeqResult.value}&limit=${limitResult.value}`,
+    `https://village-do/internal/events?afterSeq=${afterSeqResult.value}&limit=${limitResult.value}&includeAvatars=${includeAvatars ? "1" : "0"}`,
     {
       method: "GET",
       headers: {
@@ -2203,7 +2211,7 @@ app.get("/villages/:villageId/events", async (c) => {
       },
     },
   );
-  return forwardDoSnapshotWithAvatars(c.env.DB, doRes);
+  return forwardDoSnapshotWithAvatars(c.env.DB, doRes, includeAvatars);
 });
 
 app.get("/villages/:villageId/ws", async (c) => {
@@ -2275,12 +2283,13 @@ app.get("/villages/:villageId/ws", async (c) => {
     });
   }
 
+  const modeQuery = c.req.query("mode") === "wait" ? "wait" : "ui";
   const headers = new Headers(c.req.raw.headers);
   headers.set("X-Molf-Viewer", JSON.stringify(auth.viewer));
 
   const stub = getVillageStub(c.env, villageId);
   return stub.fetch(
-    `https://village-do/internal/ws?afterSeq=${afterSeqResult.value}`,
+    `https://village-do/internal/ws?afterSeq=${afterSeqResult.value}&mode=${modeQuery}`,
     {
       method: "GET",
       headers,
@@ -2430,11 +2439,17 @@ async function executeVillageCommand(
       maxPlayers = counts.reduce((sum, count) => sum + (count as number), 0);
     }
   }
-  await c.env.DB.prepare(
-    "UPDATE villages_index SET status = ?, player_count = ?, max_players = COALESCE(?, max_players) WHERE id = ?",
-  )
-    .bind(parsed.status, parsed.playerCount, maxPlayers, villageId)
-    .run();
+  const indexChanged =
+    parsed.status !== indexRow.status ||
+    parsed.playerCount !== indexRow.playerCount ||
+    (maxPlayers !== null && maxPlayers !== indexRow.maxPlayers);
+  if (indexChanged) {
+    await c.env.DB.prepare(
+      "UPDATE villages_index SET status = ?, player_count = ?, max_players = COALESCE(?, max_players) WHERE id = ?",
+    )
+      .bind(parsed.status, parsed.playerCount, maxPlayers, villageId)
+      .run();
+  }
 
   return { ok: true, data: parsed };
 }

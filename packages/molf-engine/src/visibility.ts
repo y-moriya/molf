@@ -183,23 +183,12 @@ export function projectEventsForViewer(
   return result;
 }
 
-export function canReferenceSeq(
-  replyToSeq: EventSeq,
+export function canReferenceEnvelope(
+  targetEnvelope: GameEventEnvelope,
   channel: SpeechChannel,
   viewer: Viewer,
   state: VillageState,
 ): boolean {
-  let targetEnvelope: GameEventEnvelope | null = null;
-  for (const envelope of state.events) {
-    if (envelope.seq === replyToSeq) {
-      targetEnvelope = envelope;
-      break;
-    }
-  }
-  if (targetEnvelope === null) {
-    return false;
-  }
-
   const visible = projectEventForViewer(targetEnvelope, viewer, state);
   if (visible === null) {
     return false;
@@ -224,6 +213,25 @@ export function canReferenceSeq(
       return _exhaustive;
     }
   }
+}
+
+export function canReferenceSeq(
+  replyToSeq: EventSeq,
+  channel: SpeechChannel,
+  viewer: Viewer,
+  state: VillageState,
+): boolean {
+  let targetEnvelope: GameEventEnvelope | null = null;
+  for (const envelope of state.events) {
+    if (envelope.seq === replyToSeq) {
+      targetEnvelope = envelope;
+      break;
+    }
+  }
+  if (targetEnvelope === null) {
+    return false;
+  }
+  return canReferenceEnvelope(targetEnvelope, channel, viewer, state);
 }
 
 function canViewerActAtNight(
@@ -310,38 +318,55 @@ export function projectStateForViewer(
   });
 
   const privateAbilityHistory: PrivateAbilityHistoryEntry[] = [];
-  for (const envelope of state.events) {
-    const visible = projectEventForViewer(envelope, viewer, state);
-    if (visible === null) {
-      continue;
+  if (state.abilityRecords !== undefined) {
+    for (const record of state.abilityRecords) {
+      if (
+        fullReveal ||
+        (viewerPlayer !== null &&
+          record.actorPlayerId === viewerPlayer.playerId)
+      ) {
+        privateAbilityHistory.push({
+          dayNumber: record.dayNumber,
+          kind: record.kind,
+          targetPlayerId: record.targetPlayerId,
+          ...(record.result !== undefined ? { result: record.result } : {}),
+        });
+      }
     }
-    const payload = visible.payload;
-    switch (payload.kind) {
-      case "fortune_result":
-        privateAbilityHistory.push({
-          dayNumber: visible.dayNumber,
-          kind: "fortune",
-          targetPlayerId: payload.targetPlayerId,
-          result: payload.result,
-        });
-        break;
-      case "medium_result":
-        privateAbilityHistory.push({
-          dayNumber: visible.dayNumber,
-          kind: "medium",
-          targetPlayerId: payload.executedPlayerId,
-          result: payload.result,
-        });
-        break;
-      case "guard_submitted":
-        privateAbilityHistory.push({
-          dayNumber: visible.dayNumber,
-          kind: "guard",
-          targetPlayerId: payload.targetPlayerId,
-        });
-        break;
-      default:
-        break;
+  } else {
+    for (const envelope of state.events) {
+      const visible = projectEventForViewer(envelope, viewer, state);
+      if (visible === null) {
+        continue;
+      }
+      const payload = visible.payload;
+      switch (payload.kind) {
+        case "fortune_result":
+          privateAbilityHistory.push({
+            dayNumber: visible.dayNumber,
+            kind: "fortune",
+            targetPlayerId: payload.targetPlayerId,
+            result: payload.result,
+          });
+          break;
+        case "medium_result":
+          privateAbilityHistory.push({
+            dayNumber: visible.dayNumber,
+            kind: "medium",
+            targetPlayerId: payload.executedPlayerId,
+            result: payload.result,
+          });
+          break;
+        case "guard_submitted":
+          privateAbilityHistory.push({
+            dayNumber: visible.dayNumber,
+            kind: "guard",
+            targetPlayerId: payload.targetPlayerId,
+          });
+          break;
+        default:
+          break;
+      }
     }
   }
 
@@ -360,6 +385,9 @@ export function projectStateForViewer(
       alive: viewerPlayer !== null ? viewerPlayer.alive : null,
       role: viewerPlayer !== null ? viewerPlayer.role : null,
       wolfMateIds,
+      ...(viewerPlayer !== null
+        ? { dailySpeechCount: viewerPlayer.dailySpeechCount }
+        : {}),
     },
     players: projectedPlayers,
     config: {

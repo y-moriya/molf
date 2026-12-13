@@ -2074,5 +2074,271 @@ describe("@molf/engine visibility & security", () => {
         }
       }
     });
+
+    it("produces identical state projection and phase transitions with empty events array when abilityRecords/latestVoteTally/replyTargetEnvelope are used", () => {
+      const villageId = mustVillageId("v_lean_equiv_01");
+      const creatorId = mustUserId("u_lean_1");
+      const baseInput: CreateVillageInput = {
+        villageId,
+        creatorUserId: creatorId,
+        name: "Lean Equivalence Village",
+        rngSeed: 12345,
+        openVote: true,
+        roleComposition: {
+          villager: 3,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 1,
+          bodyguard: 1,
+        },
+      };
+
+      const clock = { now: BASE_NOW_MS };
+      const tick = () => {
+        clock.now += 1000;
+        return clock.now;
+      };
+
+      const fullInit = createVillage(baseInput, BASE_NOW_MS);
+      const leanInit = createVillage(baseInput, BASE_NOW_MS);
+      if (!fullInit.ok || !leanInit.ok) {
+        throw new Error("createVillage failed");
+      }
+
+      let fullState = fullInit.state;
+      let leanState: VillageState = { ...leanInit.state, events: [] };
+      const leanEventLog = [...leanInit.emittedEvents];
+
+      const userIds: UserId[] = [creatorId];
+      for (let i = 2; i <= 6; i += 1) {
+        userIds.push(mustUserId(`u_lean_${i}`));
+      }
+
+      const runOnBoth = (
+        command: VillageCommand,
+        replyTargetSeq?: EventSeq,
+      ): void => {
+        const now = tick();
+        const rFull = applyCommand(fullState, command, now);
+        if (!rFull.ok) {
+          throw new Error(`full apply failed: ${rFull.error.message}`);
+        }
+        const replyTargetEnvelope =
+          replyTargetSeq !== undefined
+            ? (leanEventLog.find((e) => e.seq === replyTargetSeq) ?? null)
+            : undefined;
+        const rLean = applyCommand(
+          leanState,
+          command,
+          now,
+          replyTargetEnvelope !== undefined
+            ? { replyTargetEnvelope }
+            : undefined,
+        );
+        if (!rLean.ok) {
+          throw new Error(`lean apply failed: ${rLean.error.message}`);
+        }
+        expect(rLean.emittedEvents).toEqual(rFull.emittedEvents);
+        fullState = rFull.state;
+        leanState = { ...rLean.state, events: [] };
+        leanEventLog.push(...rLean.emittedEvents);
+      };
+
+      userIds.forEach((uid, idx) => {
+        runOnBoth({
+          kind: "join_village",
+          clientActionId: mustActionId(`join_${idx}`),
+          actor: makePrincipal(uid),
+          displayName: `Player${idx + 1}`,
+          participantKind: "human",
+        });
+      });
+
+      runOnBoth({
+        kind: "start_game",
+        clientActionId: mustActionId("start_1"),
+        actor: makePrincipal(creatorId),
+      });
+
+      const requireFound = <T>(val: T | undefined, label: string): T => {
+        if (val === undefined) {
+          throw new Error(`Missing in test: ${label}`);
+        }
+        return val;
+      };
+      const requireUser = (p: PlayerState): UserId =>
+        requireFound(p.userId ?? undefined, `userId of ${p.playerId}`);
+
+      const seer = requireFound(
+        fullState.players.find((p) => p.role === "seer"),
+        "seer",
+      );
+      const bodyguard = requireFound(
+        fullState.players.find((p) => p.role === "bodyguard"),
+        "bodyguard",
+      );
+      const wolf = requireFound(
+        fullState.players.find((p) => p.role === "werewolf"),
+        "wolf",
+      );
+      const targetForSeer = requireFound(
+        fullState.players.find(
+          (p) => p.alive && p.playerId !== seer.playerId && !p.isDummy,
+        ),
+        "targetForSeer",
+      );
+
+      runOnBoth({
+        kind: "submit_night_action",
+        clientActionId: mustActionId("seer_d1"),
+        actor: makePrincipal(requireUser(seer)),
+        actionKind: "fortune",
+        targetPlayerId: targetForSeer.playerId,
+      });
+
+      // Night 1 -> Day 2
+      runOnBoth({
+        kind: "advance_phase",
+        expectedPhase: "night",
+        expectedDayNumber: 1,
+      });
+
+      const speaker1 = requireFound(
+        fullState.players.find((p) => p.alive && p.userId !== null),
+        "speaker1",
+      );
+      const speaker2 = requireFound(
+        fullState.players.find(
+          (p) =>
+            p.alive && p.userId !== null && p.playerId !== speaker1.playerId,
+        ),
+        "speaker2",
+      );
+
+      runOnBoth({
+        kind: "post_speech",
+        clientActionId: mustActionId("speech_1"),
+        actor: makePrincipal(requireUser(speaker1)),
+        channel: "public",
+        content: "おはようございます。",
+      });
+      const firstSpeechSeq = requireFound(
+        leanEventLog[leanEventLog.length - 1],
+        "firstSpeech",
+      ).seq;
+
+      runOnBoth(
+        {
+          kind: "post_speech",
+          clientActionId: mustActionId("speech_2"),
+          actor: makePrincipal(requireUser(speaker2)),
+          channel: "public",
+          content: "返信テストです。",
+          replyToSeq: firstSpeechSeq,
+        },
+        firstSpeechSeq,
+      );
+
+      // Wolf monologue should not be reply-targetable from public channel
+      runOnBoth({
+        kind: "post_speech",
+        clientActionId: mustActionId("mono_1"),
+        actor: makePrincipal(requireUser(wolf)),
+        channel: "monologue",
+        content: "内緒の独り言",
+      });
+      const monoSeq = requireFound(
+        leanEventLog[leanEventLog.length - 1],
+        "mono",
+      ).seq;
+      const invalidReply = applyCommand(
+        leanState,
+        {
+          kind: "post_speech",
+          clientActionId: mustActionId("speech_bad_reply"),
+          actor: makePrincipal(requireUser(speaker1)),
+          channel: "public",
+          content: "不正返信",
+          replyToSeq: monoSeq,
+        },
+        tick(),
+        {
+          replyTargetEnvelope:
+            leanEventLog.find((e) => e.seq === monoSeq) ?? null,
+        },
+      );
+      expect(invalidReply.ok).toBe(false);
+
+      // Day 2 -> Vote 2
+      runOnBoth({
+        kind: "advance_phase",
+        expectedPhase: "day",
+        expectedDayNumber: 2,
+      });
+
+      // Cast votes
+      const aliveHumans = fullState.players.filter((p) => p.alive);
+      aliveHumans.forEach((p, idx) => {
+        if (p.userId === null) return;
+        const target = requireFound(
+          aliveHumans.find((t) => t.playerId !== p.playerId),
+          "voteTarget",
+        );
+        runOnBoth({
+          kind: "cast_vote",
+          clientActionId: mustActionId(`vote_d2_${idx}`),
+          actor: makePrincipal(p.userId),
+          targetPlayerId: target.playerId,
+        });
+      });
+
+      // Vote 2 -> Night 2
+      runOnBoth({
+        kind: "advance_phase",
+        expectedPhase: "vote",
+        expectedDayNumber: 2,
+      });
+
+      // Bodyguard action on Night 2 if alive
+      if (
+        fullState.status === "playing" &&
+        fullState.players.find((p) => p.playerId === bodyguard.playerId)?.alive
+      ) {
+        const guardTarget = requireFound(
+          fullState.players.find(
+            (p) => p.alive && p.playerId !== bodyguard.playerId,
+          ),
+          "guardTarget",
+        );
+        runOnBoth({
+          kind: "submit_night_action",
+          clientActionId: mustActionId("guard_d2"),
+          actor: makePrincipal(requireUser(bodyguard)),
+          actionKind: "guard",
+          targetPlayerId: guardTarget.playerId,
+        });
+      }
+
+      // Night 2 -> Day 3 (uses latestVoteTally for day_digest)
+      if (fullState.status === "playing") {
+        runOnBoth({
+          kind: "advance_phase",
+          expectedPhase: "night",
+          expectedDayNumber: 2,
+        });
+      }
+
+      const viewers: Viewer[] = [
+        { kind: "unauthenticated" },
+        ...userIds.map((userId) => ({ kind: "user", userId }) as const),
+      ];
+      for (const viewer of viewers) {
+        expect(projectStateForViewer(leanState, viewer)).toEqual(
+          projectStateForViewer(fullState, viewer),
+        );
+      }
+      expect(leanState.events).toHaveLength(0);
+    });
   });
 });

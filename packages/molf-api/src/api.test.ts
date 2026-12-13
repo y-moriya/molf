@@ -245,6 +245,7 @@ class MockD1Database implements D1Database {
         user_id: found.user_id,
         scope: found.scope,
         revoked_at: found.revoked_at,
+        last_used_at: found.last_used_at,
       };
     }
     if (query.includes("FROM api_tokens WHERE id = ? AND user_id = ?")) {
@@ -1308,6 +1309,10 @@ describe("auth.ts", () => {
     ).not.toBeNull();
 
     db.failOnUpdateLastUsed = true;
+    const tokRecord = db.tokens.find((t) => t.id === "tok_valid");
+    if (tokRecord !== undefined) {
+      tokRecord.last_used_at = null;
+    }
     const stillOk = await authenticateRequest(
       new Request("https://example.com/villages", {
         headers: { Authorization: `Bearer ${validRaw}` },
@@ -1489,7 +1494,8 @@ describe("validation.ts", () => {
 
     expect(parseEventsLimitQuery(null)).toEqual({ ok: true, value: 50 });
     expect(parseEventsLimitQuery("10")).toEqual({ ok: true, value: 10 });
-    expect(parseEventsLimitQuery("200")).toEqual({ ok: true, value: 50 });
+    expect(parseEventsLimitQuery("200")).toEqual({ ok: true, value: 200 });
+    expect(parseEventsLimitQuery("999")).toEqual({ ok: true, value: 500 });
     expect(parseEventsLimitQuery("0").ok).toBe(false);
 
     expect(parseVillageStatusListQuery(null)).toEqual({

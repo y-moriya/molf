@@ -361,7 +361,7 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     try {
       await archiveVillage(villageId);
       setActionSuccess("村をアーカイブしました。");
-      await refreshNow();
+      await refreshNow({ full: true });
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "アーカイブに失敗しました",

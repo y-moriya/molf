@@ -359,6 +359,30 @@ export interface PrivateAbilityHistoryEntry {
   readonly result?: SpeciesResult | undefined;
 }
 
+export interface AbilityHistoryRecord {
+  readonly dayNumber: number;
+  readonly actorPlayerId: PlayerId;
+  readonly kind: "fortune" | "medium" | "guard";
+  readonly targetPlayerId: PlayerId;
+  readonly result?: SpeciesResult | undefined;
+}
+
+export interface LatestVoteTally {
+  readonly dayNumber: number;
+  readonly counts: readonly {
+    readonly targetPlayerId: PlayerId;
+    readonly count: number;
+  }[];
+  readonly ballots: readonly {
+    readonly voterPlayerId: PlayerId;
+    readonly targetPlayerId: PlayerId;
+  }[];
+}
+
+export interface ApplyCommandOptions {
+  readonly replyTargetEnvelope?: GameEventEnvelope | null | undefined;
+}
+
 export interface TrustedSystemState {
   readonly villageId: VillageId;
   // 村の作成者（開始前の設定変更UIの表示判定用。投影では常に埋まる）
@@ -372,6 +396,7 @@ export interface TrustedSystemState {
     readonly alive: boolean | null;
     readonly role: RoleId | null;
     readonly wolfMateIds: readonly PlayerId[];
+    readonly dailySpeechCount?: number | undefined;
   };
   readonly players: readonly {
     readonly playerId: PlayerId;
@@ -462,6 +487,8 @@ export interface VillageState {
   readonly dailyHistory: readonly DailyHistoryEntry[];
   readonly events: readonly GameEventEnvelope[];
   readonly processedActions: Readonly<Record<string, ProcessedActionRecord>>;
+  readonly abilityRecords?: readonly AbilityHistoryRecord[] | undefined;
+  readonly latestVoteTally?: LatestVoteTally | undefined;
 }
 
 export type VillageCommand =

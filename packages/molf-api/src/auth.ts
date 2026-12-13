@@ -261,6 +261,7 @@ interface ValidatedTokenRow {
   readonly userId: string;
   readonly scope: string;
   readonly revokedAt: string | null;
+  readonly lastUsedAt: string | null;
 }
 
 function parseTokenRow(
@@ -273,16 +274,34 @@ function parseTokenRow(
   const userId = row.user_id;
   const scope = row.scope;
   const revokedAt = row.revoked_at;
+  const lastUsedAt = row.last_used_at ?? null;
   if (
     typeof id !== "string" ||
     id.length === 0 ||
     typeof userId !== "string" ||
     typeof scope !== "string" ||
-    (revokedAt !== null && typeof revokedAt !== "string")
+    (revokedAt !== null && typeof revokedAt !== "string") ||
+    (lastUsedAt !== null && typeof lastUsedAt !== "string")
   ) {
     return null;
   }
-  return { id, userId, scope, revokedAt };
+  return { id, userId, scope, revokedAt, lastUsedAt };
+}
+
+const TOKEN_LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
+
+function shouldUpdateTokenLastUsed(
+  lastUsedAt: string | null,
+  nowMs: number,
+): boolean {
+  if (lastUsedAt === null) {
+    return true;
+  }
+  const parsedMs = Date.parse(lastUsedAt);
+  if (!Number.isFinite(parsedMs)) {
+    return true;
+  }
+  return nowMs - parsedMs >= TOKEN_LAST_USED_THROTTLE_MS;
 }
 
 async function recordTokenLastUsedBestEffort(
@@ -349,7 +368,7 @@ export async function authenticateRequest(
       const tokenHash = await hashToken(extracted.token);
       const rawRow = await db
         .prepare(
-          "SELECT id, user_id, scope, revoked_at FROM api_tokens WHERE token_hash = ?",
+          "SELECT id, user_id, scope, revoked_at, last_used_at FROM api_tokens WHERE token_hash = ?",
         )
         .bind(tokenHash)
         .first();
@@ -370,7 +389,9 @@ export async function authenticateRequest(
         return unauthorizedResult("Invalid user associated with API token");
       }
 
-      await recordTokenLastUsedBestEffort(db, row.id);
+      if (shouldUpdateTokenLastUsed(row.lastUsedAt, Date.now())) {
+        await recordTokenLastUsedBestEffort(db, row.id);
+      }
 
       const principal: Principal = {
         userId,

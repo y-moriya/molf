@@ -21,7 +21,7 @@ export interface UseVillageStreamResult {
   readonly loading: boolean;
   readonly error: string | null;
   readonly wsStatus: "connecting" | "connected" | "reconnecting" | "closed";
-  readonly refreshNow: () => Promise<void>;
+  readonly refreshNow: (options?: { readonly full?: boolean }) => Promise<void>;
 }
 
 function mergeEventsBySeq(
@@ -66,45 +66,49 @@ export function useVillageStream(
   const epilogueFetchedRef = useRef(false);
   latestSeqRef.current = latestSeq;
 
-  const refreshNow = useCallback(async () => {
-    try {
-      const snap = await fetchAllVillageEvents(villageId);
-      setState(snap.trustedSystemState);
-      setEvents((prev) => mergeEventsBySeq(prev, snap.events));
-      if (snap.userAvatars !== undefined) {
-        setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
-      }
-      if (snap.personaNames !== undefined) {
-        setPersonaNames((prev) => ({ ...prev, ...snap.personaNames }));
-      }
-      setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
-      latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
-      setError(null);
-
-      if (snap.trustedSystemState.status === "epilogue") {
-        epilogueFetchedRef.current = true;
-      }
-      if (
-        snap.trustedSystemState.status === "archived" ||
-        snap.trustedSystemState.status === "abandoned"
-      ) {
-        archivedDoneRef.current = true;
-        if (snap.trustedSystemState.status === "archived") {
-          epilogueFetchedRef.current = true;
-          try {
-            const archive = await fetchVillageArchive(villageId);
-            setEvents(archive.events);
-          } catch {}
+  const refreshNow = useCallback(
+    async (options?: { readonly full?: boolean }) => {
+      try {
+        const afterSeq = options?.full === true ? 0 : latestSeqRef.current;
+        const snap = await fetchAllVillageEvents(villageId, afterSeq);
+        setState(snap.trustedSystemState);
+        setEvents((prev) => mergeEventsBySeq(prev, snap.events));
+        if (snap.userAvatars !== undefined) {
+          setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
         }
+        if (snap.personaNames !== undefined) {
+          setPersonaNames((prev) => ({ ...prev, ...snap.personaNames }));
+        }
+        setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
+        latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
+        setError(null);
+
+        if (snap.trustedSystemState.status === "epilogue") {
+          epilogueFetchedRef.current = true;
+        }
+        if (
+          snap.trustedSystemState.status === "archived" ||
+          snap.trustedSystemState.status === "abandoned"
+        ) {
+          archivedDoneRef.current = true;
+          if (snap.trustedSystemState.status === "archived") {
+            epilogueFetchedRef.current = true;
+            try {
+              const archive = await fetchVillageArchive(villageId);
+              setEvents(archive.events);
+            } catch {}
+          }
+        }
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "村情報の取得に失敗しました",
+        );
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "村情報の取得に失敗しました",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [villageId]);
+    },
+    [villageId],
+  );
 
   useEffect(() => {
     if (!enabled || authIdentityKey.length === 0) {
@@ -113,6 +117,7 @@ export function useVillageStream(
     let disposed = false;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
     archivedDoneRef.current = false;
     epilogueFetchedRef.current = false;
     setLoading(true);
@@ -143,6 +148,7 @@ export function useVillageStream(
           ws.close();
           return;
         }
+        reconnectAttempt = 0;
         setWsStatus("connected");
       };
 
@@ -160,7 +166,7 @@ export function useVillageStream(
         if (parsed.type === "archived") {
           archivedDoneRef.current = true;
           setWsStatus("closed");
-          await refreshNow();
+          await refreshNow({ full: true });
           return;
         }
 
@@ -168,6 +174,10 @@ export function useVillageStream(
           const incoming = Array.isArray(parsed.events) ? parsed.events : [];
           if (incoming.length > 0) {
             setEvents((prev) => mergeEventsBySeq(prev, incoming));
+          }
+          if (parsed.userAvatars !== undefined) {
+            const avatars = parsed.userAvatars;
+            setUserAvatars((prev) => ({ ...prev, ...avatars }));
           }
           if (typeof parsed.latestSeq === "number") {
             const nextSeq = parsed.latestSeq;
@@ -181,13 +191,13 @@ export function useVillageStream(
               parsed.trustedSystemState.status === "abandoned"
             ) {
               archivedDoneRef.current = true;
-              await refreshNow();
+              await refreshNow({ full: true });
             } else if (
               parsed.trustedSystemState.status === "epilogue" &&
               !epilogueFetchedRef.current
             ) {
               epilogueFetchedRef.current = true;
-              await refreshNow();
+              await refreshNow({ full: true });
             }
           } else if (incoming.length > 0) {
             try {
@@ -220,11 +230,11 @@ export function useVillageStream(
           return;
         }
         setWsStatus("reconnecting");
+        const delayMs = Math.min(1_500 * 2 ** reconnectAttempt, 30_000);
+        reconnectAttempt += 1;
         reconnectTimer = window.setTimeout(() => {
-          void refreshNow().then(() => {
-            connectWs();
-          });
-        }, 1_500);
+          connectWs();
+        }, delayMs);
       };
 
       ws.onerror = () => {
@@ -232,7 +242,7 @@ export function useVillageStream(
       };
     };
 
-    void refreshNow().then(() => {
+    void refreshNow({ full: true }).then(() => {
       if (!disposed && !archivedDoneRef.current) {
         connectWs();
       } else {

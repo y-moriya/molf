@@ -320,7 +320,7 @@ export class MolfGameDriver {
     let bufferedClientEventsCount = 0;
     let firstBufferedClientAtMs: number | null = null;
     const deadlineLeadSeconds = this.options.deadlineLeadSeconds ?? 20;
-    const waitTimeoutSeconds = this.options.waitTimeoutSeconds ?? 18;
+    const waitTimeoutSeconds = this.options.waitTimeoutSeconds ?? 45;
     const speechCooldownMs = this.options.speechCooldownMs ?? 5_100;
 
     const executeDecisionTurn = async (wakeReason: string): Promise<void> => {

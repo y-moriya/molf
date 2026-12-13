@@ -202,7 +202,7 @@ export async function fetchAllVisibleEvents(
   while (pages < safeMaxPages) {
     const page = await apiClient.getEvents(villageId, {
       afterSeq,
-      limit: 50,
+      limit: 500,
     });
     pages += 1;
     latestSeq = page.latestSeq;

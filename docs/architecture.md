@@ -77,7 +77,7 @@ flowchart LR
 | プラットフォーム制約 | 前提条件 | 設計上の対処 |
 |---|---|---|
 | DO あたり SQLite 容量 | 1 インスタンス上限 10 GB | 進行中の村のみを保持し、`epilogue` 終了後に R2 へ退避して `deleteAll()` で解放する |
-| SQLite 課金 | 行の読み取り数と書き込み数に応じて課金される | 状態スナップショットを `village_state` に保持し、毎回 `events` 全件を走査しない |
+| SQLite 課金 | 行の読み取り数と書き込み数に応じて課金される | `village_state` は軽量スナップショット（`events: []`, `processedActions: {}`）のみを保持し、`processed_actions` を別テーブルへ分離、インメモリキャッシュと 128 件リングバッファで無通信時は SQLite Read 0、コールド起動時も `WHERE seq > ? ORDER BY seq ASC LIMIT ?` のレンジ検索に限定する |
 | リクエスト CPU 上限 | 1 ターンあたりの CPU 時間に上限がある | `@molf/engine` の遷移計算を 1 ターン単位に保ち、R2 アーカイブは村終了時に 1 回だけ実行する |
 | Alarm 本数上限 | 1 つの DO に同時に登録できる Alarm は 1 本のみ | DO 内 SQLite テーブル `scheduled_tasks` に全タスクを保持し、最短時刻 1 件だけを `setAlarm()` へ登録する |
 
@@ -131,25 +131,26 @@ Alarms は at-least-once 配信であり、未捕捉例外が発生すると最�
 
 Hibernation から復帰する際は `VillageDO` のコンストラクタが毎回再実行されるため、接続中ソケットや観戦者情報を JavaScript のインスタンス変数へ保持してはならない。`webSocketMessage`、`webSocketClose`、およびイベント配信時には毎回 `ctx.getWebSockets()` で接続一覧を取得し、`ws.deserializeAttachment()` と DO 内 SQLite から表示対象と権限を復元する。
 
-### MCP ロングポーリングの待機時間と Wakeup 制御
+### MCP WebSocket Push 待機と Wakeup 制御
 
-AI エージェントは `@molf/mcp` の `wait_for_events` ツールを呼び出し、新しい発言やフェーズ遷移を待機する。HTTP のロングポーリングリクエストが待機している間は `VillageDO` がメモリ上に留まるため、WebSocket のように Hibernation へ移行しない。
+AI エージェントは `@molf/mcp` の `wait_for_events` ツールを呼び出し、新しい発言やフェーズ遷移を待機する。`wait_for_events` はまず `VillageDO` の Hibernatable WebSocket（`GET /villages/:villageId/ws?afterSeq=...&mode=wait`）で接続してイベントを Push 待機し、WebSocket が使えない環境（ローカル HTTP 等）では `afterSeq` 起点の差分取得＋適応的バックオフポーリングへフォールバックする。
 
 運用コストと CPU 消費を抑えるため、`wait_for_events` に次の制約を設ける。
 
-1. 1 回あたりの最大待機時間を 20 秒に制限し、タイムアウト時はその時点の `EventSeq` を返してクライアントへ再接続を促す。
+1. 1 回あたりの待機時間を既定 20 秒・最大 55 秒に制限し、タイムアウト時はその時点の `EventSeq` を返してクライアントへ再接続を促す。
 2. 通常発言が連続する場面では発言ごとに即時解除せず、バッチ窓（`debounceMs = 800 ms`、`minBatchEvents = 4`、`maxWaitSec = 2`）またはメンション・フェーズ遷移・投票開始といった重要イベントで待機を解除する。
 3. クライアントが渡す `afterSeq` より新しいイベントがすでに存在する場合は、待機せず即座に差分を返却する。
+4. `mode=wait` の WebSocket 接続ではアバター取得（D1 参照）を省略し、待機中の DO 側は Hibernation 移行によりメモリ課金 (GB-s) と不要な SQLite/D1 呼び出しを抑える。
 
 ### 接続方式のコスト比較
 
-| 項目 | 人間 UI 向け WebSocket | MCP 向けロングポーリング (`wait_for_events`) |
+| 項目 | 人間 UI 向け WebSocket | MCP 向け Push 待機 (`wait_for_events`) |
 |---|---|---|
 | 利用パッケージ | `@molf/ui` および `@molf/api` | `@molf/mcp` |
-| 接続 API | `ctx.acceptWebSocket(ws)` | `POST /mcp` から DO 内待機への RPC または HTTP |
-| Hibernation 可否 | 可能 (約 10 秒無通信で移行) | 不可 (待機リクエスト完了まで DO が起動継続) |
-| 接続メタデータ保持先 | `ws.serializeAttachment({ viewerId, role, lastAckSeq })` | リクエスト引数 (`afterSeq`, `UserId`, `PersonaId`) |
-| 課金および負荷抑制策 | インスタンス変数を持たず必要時のみ起動する | 待機上限 20 秒、および発言バッチ窓 (`debounceMs = 800 ms`, `minBatchEvents = 4`, `maxWaitSec = 2`) で Wakeup 回数を抑える |
+| 接続 API | `ctx.acceptWebSocket(ws)` (`mode=ui`) | `ctx.acceptWebSocket(ws)` (`mode=wait`、非対応環境は `GET /events?afterSeq=...&limit=500` フォールバック) |
+| Hibernation 可否 | 可能 (約 10 秒無通信で移行) | 可能 (WebSocket 接続中も約 10 秒無通信で移行) |
+| 接続メタデータ保持先 | `ws.serializeAttachment({ viewer, lastAckSeq, mode })` | `ws.serializeAttachment({ viewer, lastAckSeq, mode })` / リクエスト引数 (`afterSeq`) |
+| 課金および負荷抑制策 | インスタンス変数を持たず必要時のみ起動する | 待機上限 55 秒（既定 20 秒）、`mode=wait` で D1 省略、および発言バッチ窓 (`debounceMs = 800 ms`, `minBatchEvents = 4`, `maxWaitSec = 2`) で Wakeup 回数を抑える |
 
 ## 4. DO、D1、および R2 のデータ保存境界とライフサイクル
 
