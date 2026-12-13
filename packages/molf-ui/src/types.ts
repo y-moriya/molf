@@ -1,4 +1,6 @@
 import type {
+  ArchiveSummary,
+  AuthUserSummary,
   CampId,
   EventPhase,
   EventSeq,
@@ -13,10 +15,13 @@ import type {
   UserId,
   VillageId,
   VillageStatus,
+  VillageSummary,
   VisibleEvent,
 } from "@molf/engine";
 
 export type {
+  ArchiveSummary,
+  AuthUserSummary,
   CampId,
   EventPhase,
   EventSeq,
@@ -31,6 +36,7 @@ export type {
   UserId,
   VillageId,
   VillageStatus,
+  VillageSummary,
   VisibleEvent,
 };
 
@@ -44,25 +50,14 @@ export const ACTIVE_VILLAGE_STATUSES: readonly VillageStatus[] = [
   "epilogue",
 ];
 
-export interface AuthUser {
-  readonly userId: string;
-  readonly discordUserId: string | null;
-  readonly displayName: string;
-  readonly avatarUrl: string | null;
-  readonly role: string;
-  readonly authMethod: "discord_oauth" | "api_token";
+export type AuthUser = AuthUserSummary;
+
+export function isArchiveAdminUser(user: AuthUser | null): boolean {
+  return user?.isAdmin ?? user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID;
 }
 
-export interface VillageIndexItem {
+export interface VillageIndexItem extends VillageSummary {
   readonly id: VillageId;
-  readonly title: string;
-  readonly status: VillageStatus;
-  readonly playerCount: number;
-  readonly maxPlayers: number;
-  readonly createdBy: string;
-  readonly r2Prefix: string | null;
-  readonly createdAt: string;
-  readonly archivedAt: string | null;
 }
 
 export interface VillageSnapshotResponse {
@@ -176,22 +171,7 @@ export interface SystemBroadcastRecord {
   }[];
 }
 
-export interface VillageArchiveSummary {
-  readonly villageId: VillageId;
-  readonly winner: CampId | null;
-  readonly winReason: string | null;
-  readonly status: VillageStatus;
-  readonly players: readonly {
-    readonly playerId: PlayerId;
-    readonly userId: UserId | null;
-    readonly displayName: string;
-    readonly participantKind: ParticipantKind;
-    readonly isDummy: boolean;
-    readonly alive: boolean;
-    readonly role: RoleId | null;
-  }[];
-  readonly archivedAt: string;
-}
+export type VillageArchiveSummary = ArchiveSummary;
 
 export interface WsServerMessage {
   readonly type: "events" | "archived" | "error";

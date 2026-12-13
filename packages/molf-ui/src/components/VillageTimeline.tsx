@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { memo, type RefObject } from "react";
 import {
   CHANNEL_LABELS,
   formatEventTime,
@@ -32,7 +32,9 @@ interface VillageTimelineProps {
   };
 }
 
-export function VillageTimeline(props: VillageTimelineProps) {
+export const VillageTimeline = memo(function VillageTimeline(
+  props: VillageTimelineProps,
+) {
   const {
     totalEventCount,
     displayedEvents,
@@ -245,4 +247,4 @@ export function VillageTimeline(props: VillageTimelineProps) {
       )}
     </section>
   );
-}
+});

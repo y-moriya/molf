@@ -1,29 +1,10 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  archiveVillage,
-  castVote,
-  joinVillage,
-  leaveVillage,
-  postSpeech,
-  startVillage,
-  submitNightAction,
-  type UpdateVillageSettingsPayload,
-  updateVillageSettings,
-} from "../api";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { UpdateVillageSettingsPayload } from "../api";
 import {
   CHANNEL_LABELS,
-  deriveActionGuide,
   formatPersonaName,
   formatPhaseBannerTitle,
   formatPlayerNameWithId,
-  formatRemainingTime,
   formatRoleLabel,
   formatSpeciesLabel,
   formatVillageSettings,
@@ -32,21 +13,10 @@ import {
   PARTICIPANT_KIND_LABELS,
   ROLE_LABELS,
 } from "../format";
-import { useVillageStream } from "../hooks/useVillageStream";
-import {
-  ARCHIVE_ADMIN_DISCORD_USER_ID,
-  type AuthUser,
-  type PlayerId,
-  type RoleId,
-  type SpeechChannel,
-  type VillageId,
-} from "../types";
-import {
-  resolvePlayerVisuals as resolvePlayerVisualsForState,
-  selectNightActionTargets,
-  selectVoteTargets,
-} from "../village-helpers";
+import { useVillageRoomController } from "../hooks/useVillageRoomController";
+import type { AuthUser, RoleId, SpeechChannel, VillageId } from "../types";
 import { Avatar } from "./Avatar";
+import { PhaseCountdown } from "./PhaseTimer";
 import { RunnerNotice } from "./RunnerNotice";
 import { VillageSettingsEditor } from "./VillageSettingsEditor";
 import { VillageTimeline } from "./VillageTimeline";
@@ -68,34 +38,61 @@ const WS_STATUS_LABEL: Readonly<
 
 export function VillageRoomPage(props: VillageRoomPageProps) {
   const { villageId, user, onBackToList } = props;
+
+  const timelineListRef = useRef<HTMLOListElement>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const forceScrollRef = useRef(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+
+  const controller = useVillageRoomController({
+    villageId,
+    user,
+    onBeforeMutation: () => {
+      forceScrollRef.current = true;
+    },
+    onSpeechError: () => {
+      forceScrollRef.current = false;
+    },
+  });
   const {
     state,
     events,
-    userAvatars,
     personaNames,
     loading,
     error,
     wsStatus,
-    refreshNow,
-  } = useVillageStream(villageId, user?.userId ?? "guest");
-
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+    isArchiveAdmin,
+    isCreator,
+    guide,
+    playerNameMap,
+    resolvePlayerVisuals,
+    speechChannel,
+    setSpeechChannel,
+    speechContent,
+    setSpeechContent,
+    sendingSpeech,
+    aliveVoteTargets,
+    selectedVoteTarget,
+    setSelectedVoteTarget,
+    nightActionTargets,
+    selectedNightTarget,
+    setSelectedNightTarget,
+    busyAction,
+    actionError,
+    actionSuccess,
+    join,
+    leave,
+    start,
+    updateSettings,
+    archive,
+    submitSpeech,
+    submitVote,
+    submitNight,
+  } = controller;
 
   // Recruiting state
   const [joinName, setJoinName] = useState(user?.displayName ?? "");
   const [hopeRole, setHopeRole] = useState<"" | RoleId>("");
-  const [busyAction, setBusyAction] = useState(false);
-
-  // Speech state
-  const [speechChannel, setSpeechChannel] = useState<SpeechChannel>("public");
-  const [speechContent, setSpeechContent] = useState("");
-  const [sendingSpeech, setSendingSpeech] = useState(false);
-
-  // Vote / Night action state
-  const [selectedVoteTarget, setSelectedVoteTarget] = useState<string>("");
-  const [selectedNightTarget, setSelectedNightTarget] = useState<string>("");
 
   // Replay mode (post-game full log replay)
   const [replayMode, setReplayMode] = useState(false);
@@ -104,13 +101,6 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
   const [channelFilter, setChannelFilter] = useState<"all" | SpeechChannel>(
     "all",
   );
-
-  // Scroll tracking inside timeline container
-  const timelineListRef = useRef<HTMLOListElement>(null);
-  const shouldAutoScrollRef = useRef(true);
-  const forceScrollRef = useRef(false);
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
-  const lastPhaseKeyRef = useRef<string>("");
 
   const joinInputId = useId();
   const hopeRoleId = useId();
@@ -125,44 +115,10 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     }
   }, [user, joinName]);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const guide = useMemo(
-    () =>
-      deriveActionGuide(
-        state,
-        user !== null,
-        user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID,
-      ),
-    [state, user],
-  );
-
   const villageSettings = useMemo(
     () => (state !== null ? formatVillageSettings(state) : null),
     [state],
   );
-
-  // Reset speech channel whenever the phase/day/status transitions (e.g., night -> day resets to public)
-  const phaseKey = `${state?.status ?? ""}:${state?.dayNumber ?? 0}:${state?.phase ?? ""}`;
-  useEffect(() => {
-    const defaultChannel = guide.allowedChannels[0];
-    if (defaultChannel === undefined) {
-      return;
-    }
-    if (phaseKey !== lastPhaseKeyRef.current) {
-      lastPhaseKeyRef.current = phaseKey;
-      setSpeechChannel(defaultChannel);
-      return;
-    }
-    if (!guide.allowedChannels.includes(speechChannel)) {
-      setSpeechChannel(defaultChannel);
-    }
-  }, [phaseKey, guide.allowedChannels, speechChannel]);
 
   const isEnded = state?.status === "epilogue" || state?.status === "archived";
 
@@ -186,16 +142,22 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     return () => window.clearTimeout(id);
   }, [replayMode, replayPlaying, replayIndex, events.length]);
 
+  const formattedEvents = useMemo(
+    () => events.map((ev) => formatVisibleEvent(ev, null, playerNameMap)),
+    [events, playerNameMap],
+  );
+
   const displayedEvents = useMemo(() => {
-    const sliced = replayMode ? events.slice(0, replayIndex) : events;
-    const formatted = sliced.map((ev) => formatVisibleEvent(ev, state));
+    const sliced = replayMode
+      ? formattedEvents.slice(0, replayIndex)
+      : formattedEvents;
     if (channelFilter === "all") {
-      return formatted;
+      return sliced;
     }
-    return formatted.filter(
+    return sliced.filter(
       (item) => item.category === "speech" && item.channel === channelFilter,
     );
-  }, [events, replayMode, replayIndex, state, channelFilter]);
+  }, [formattedEvents, replayMode, replayIndex, channelFilter]);
 
   useEffect(() => {
     const el = timelineListRef.current;
@@ -234,221 +196,46 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     setShowJumpToLatest(false);
   };
 
-  const resolvePlayerVisuals = useCallback(
-    (playerId: PlayerId | undefined) =>
-      resolvePlayerVisualsForState(state, userAvatars, user, playerId),
-    [state, userAvatars, user],
-  );
-
-  const aliveVoteTargets = useMemo(() => selectVoteTargets(state), [state]);
-
-  const nightActionTargets = useMemo(
-    () => selectNightActionTargets(state, guide.nightActionKind),
-    [state, guide.nightActionKind],
-  );
-
-  useEffect(() => {
-    if (
-      aliveVoteTargets.length > 0 &&
-      !aliveVoteTargets.some((p) => p.playerId === selectedVoteTarget)
-    ) {
-      setSelectedVoteTarget(aliveVoteTargets[0]?.playerId ?? "");
-    }
-  }, [aliveVoteTargets, selectedVoteTarget]);
-
-  useEffect(() => {
-    if (
-      nightActionTargets.length > 0 &&
-      !nightActionTargets.some((p) => p.playerId === selectedNightTarget)
-    ) {
-      setSelectedNightTarget(nightActionTargets[0]?.playerId ?? "");
-    }
-  }, [nightActionTargets, selectedNightTarget]);
-
   const handleJoin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const trimmed = joinName.trim();
-    if (trimmed.length === 0) {
-      setActionError("参加時の表示名を入力してください。");
-      return;
-    }
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await joinVillage(
-        villageId,
-        trimmed,
-        hopeRole === "" ? undefined : hopeRole,
-      );
-      setActionSuccess("村へ参加しました。");
-      await refreshNow();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "参加に失敗しました");
-    } finally {
-      setBusyAction(false);
-    }
+    await join(joinName, hopeRole === "" ? undefined : hopeRole);
   };
 
-  const handleLeave = async () => {
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await leaveVillage(villageId);
-      setActionSuccess("村から退出しました。");
-      await refreshNow();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "退出に失敗しました");
-    } finally {
-      setBusyAction(false);
-    }
+  const handleLeave = () => {
+    void leave();
   };
 
-  const handleStart = async () => {
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await startVillage(villageId);
-      setActionSuccess("ゲームを開始しました。");
-      await refreshNow();
-    } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "開始に失敗しました（定員を確認してください）",
-      );
-    } finally {
-      setBusyAction(false);
-    }
+  const handleStart = () => {
+    void start();
   };
 
-  const isCreator = user !== null && state?.creatorUserId === user.userId;
-
-  const handleUpdateSettings = async (
-    payload: UpdateVillageSettingsPayload,
-  ) => {
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await updateVillageSettings(villageId, payload);
-      setActionSuccess("村の設定を変更しました。");
-      await refreshNow();
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "設定の変更に失敗しました",
-      );
-    } finally {
-      setBusyAction(false);
-    }
+  const handleUpdateSettings = (payload: UpdateVillageSettingsPayload) => {
+    void updateSettings(payload);
   };
 
-  const isArchiveAdmin = user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID;
-
-  const handleArchive = async () => {
-    if (
-      !window.confirm(
-        "この村をアーカイブしますか？アーカイブ後は読み取り専用になります。",
-      )
-    ) {
-      return;
-    }
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await archiveVillage(villageId);
-      setActionSuccess("村をアーカイブしました。");
-      await refreshNow({ full: true });
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "アーカイブに失敗しました",
-      );
-    } finally {
-      setBusyAction(false);
-    }
+  const handleArchive = () => {
+    void archive();
   };
 
   const handleSpeechSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const trimmed = speechContent.trim();
-    if (trimmed.length === 0) {
-      setActionError("発言内容を入力してください。");
-      return;
-    }
-    setSendingSpeech(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      forceScrollRef.current = true;
-      await postSpeech(villageId, speechChannel, trimmed);
-      setSpeechContent("");
-      setActionSuccess(`${CHANNEL_LABELS[speechChannel]}を送信しました。`);
-    } catch (err) {
-      forceScrollRef.current = false;
-      setActionError(
-        err instanceof Error ? err.message : "発言の送信に失敗しました",
-      );
-    } finally {
-      setSendingSpeech(false);
-    }
+    await submitSpeech();
   };
 
   const handleVoteSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (selectedVoteTarget.length === 0) {
-      setActionError("投票先を選択してください。");
-      return;
-    }
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      forceScrollRef.current = true;
-      await castVote(villageId, selectedVoteTarget as PlayerId);
-      setActionSuccess("投票を送信しました。");
-      await refreshNow();
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "投票の送信に失敗しました",
-      );
-    } finally {
-      setBusyAction(false);
-    }
+    await submitVote();
   };
 
   const handleNightSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (guide.nightActionKind === null || selectedNightTarget.length === 0) {
-      setActionError("対象プレイヤーを選択してください。");
-      return;
-    }
-    setBusyAction(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      forceScrollRef.current = true;
-      await submitNightAction(
-        villageId,
-        guide.nightActionKind,
-        selectedNightTarget as PlayerId,
-      );
-      setActionSuccess(
-        `${NIGHT_ACTION_LABELS[guide.nightActionKind]}を送信しました。`,
-      );
-      await refreshNow();
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "夜行動の送信に失敗しました",
-      );
-    } finally {
-      setBusyAction(false);
-    }
+    await submitNight();
   };
 
-  const gameEndedEvent = events.find((e) => e.payload.kind === "game_ended");
+  const gameEndedEvent = useMemo(
+    () => events.find((e) => e.payload.kind === "game_ended"),
+    [events],
+  );
   const hasDockContent =
     guide.canJoin ||
     (state?.status === "recruiting" && (guide.canStart || guide.canLeave)) ||
@@ -500,9 +287,7 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
         </div>
         <div className="phase-timer-box">
           <span className="timer-label">残り時間</span>
-          <span className="timer-value">
-            {formatRemainingTime(state?.phaseEndsAt ?? null, nowMs)}
-          </span>
+          <PhaseCountdown phaseEndsAt={state?.phaseEndsAt ?? null} />
         </div>
       </section>
 
@@ -876,7 +661,9 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                     <dt>人狼の仲間</dt>
                     <dd>
                       {state.you.wolfMateIds
-                        .map((id) => formatPlayerNameWithId(state, id))
+                        .map((id) =>
+                          formatPlayerNameWithId(state, id, playerNameMap),
+                        )
                         .join("、")}
                     </dd>
                   </div>
@@ -892,7 +679,11 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                         key={`${ab.dayNumber}-${ab.kind}-${ab.targetPlayerId}`}
                       >
                         Day {ab.dayNumber} {ab.kind}:{" "}
-                        {formatPlayerNameWithId(state, ab.targetPlayerId)}
+                        {formatPlayerNameWithId(
+                          state,
+                          ab.targetPlayerId,
+                          playerNameMap,
+                        )}
                         {ab.result !== undefined
                           ? ` → ${formatSpeciesLabel(ab.result)}`
                           : ""}
@@ -1038,12 +829,18 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                   <li key={d.dayNumber}>
                     Day {d.dayNumber}: 処刑{" "}
                     {d.executedPlayerId !== null
-                      ? formatPlayerNameWithId(state, d.executedPlayerId)
+                      ? formatPlayerNameWithId(
+                          state,
+                          d.executedPlayerId,
+                          playerNameMap,
+                        )
                       : "なし"}{" "}
                     / 犠牲{" "}
                     {d.victimPlayerIds.length > 0
                       ? d.victimPlayerIds
-                          .map((id) => formatPlayerNameWithId(state, id))
+                          .map((id) =>
+                            formatPlayerNameWithId(state, id, playerNameMap),
+                          )
                           .join("、")
                       : "なし"}
                   </li>

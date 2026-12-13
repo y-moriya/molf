@@ -24,12 +24,36 @@ export interface UseVillageStreamResult {
   readonly refreshNow: (options?: { readonly full?: boolean }) => Promise<void>;
 }
 
+function isStrictlyAscending(events: readonly VisibleEvent[]): boolean {
+  for (let i = 1; i < events.length; i += 1) {
+    const prev = events[i - 1];
+    const curr = events[i];
+    if (prev === undefined || curr === undefined || curr.seq <= prev.seq) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function mergeEventsBySeq(
   existing: readonly VisibleEvent[],
   incoming: readonly VisibleEvent[],
 ): readonly VisibleEvent[] {
   if (incoming.length === 0) {
     return existing;
+  }
+  if (existing.length === 0) {
+    return isStrictlyAscending(incoming)
+      ? [...incoming]
+      : [...incoming].sort((a, b) => a.seq - b.seq);
+  }
+  const lastExistingSeq = existing[existing.length - 1]?.seq ?? -1;
+  if (
+    incoming[0] !== undefined &&
+    incoming[0].seq > lastExistingSeq &&
+    isStrictlyAscending(incoming)
+  ) {
+    return [...existing, ...incoming];
   }
   const map = new Map<number, VisibleEvent>();
   for (const ev of existing) {
@@ -63,54 +87,94 @@ export function useVillageStream(
 
   const latestSeqRef = useRef(0);
   const archivedDoneRef = useRef(false);
+  const archiveRefreshTriggeredRef = useRef(false);
   const epilogueFetchedRef = useRef(false);
+  const generationRef = useRef(0);
   latestSeqRef.current = latestSeq;
+
+  const applySnapshotMeta = useCallback(
+    (snap: {
+      readonly trustedSystemState: TrustedSystemState;
+      readonly userAvatars?: Readonly<Record<string, string>> | undefined;
+      readonly personaNames?: Readonly<Record<string, string>> | undefined;
+      readonly latestSeq: number;
+    }) => {
+      setState(snap.trustedSystemState);
+      if (snap.userAvatars !== undefined) {
+        const avatars = snap.userAvatars;
+        setUserAvatars((prev) => ({ ...prev, ...avatars }));
+      }
+      if (snap.personaNames !== undefined) {
+        const names = snap.personaNames;
+        setPersonaNames((prev) => ({ ...prev, ...names }));
+      }
+      setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
+      latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
+    },
+    [],
+  );
 
   const refreshNow = useCallback(
     async (options?: { readonly full?: boolean }) => {
+      const requestGen = generationRef.current;
       try {
         const afterSeq = options?.full === true ? 0 : latestSeqRef.current;
-        const snap = await fetchAllVillageEvents(villageId, afterSeq);
-        setState(snap.trustedSystemState);
-        setEvents((prev) => mergeEventsBySeq(prev, snap.events));
-        if (snap.userAvatars !== undefined) {
-          setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
+        const snap = await fetchAllVillageEvents(villageId, afterSeq, {
+          stopIfArchived: afterSeq === 0,
+        });
+        if (generationRef.current !== requestGen) {
+          return;
         }
-        if (snap.personaNames !== undefined) {
-          setPersonaNames((prev) => ({ ...prev, ...snap.personaNames }));
-        }
-        setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
-        latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
+
+        applySnapshotMeta(snap);
         setError(null);
+
+        if (afterSeq === 0 && snap.trustedSystemState.status === "archived") {
+          archivedDoneRef.current = true;
+          archiveRefreshTriggeredRef.current = true;
+          epilogueFetchedRef.current = true;
+          try {
+            const archive = await fetchVillageArchive(villageId);
+            if (generationRef.current !== requestGen) {
+              return;
+            }
+            setEvents(archive.events);
+          } catch {
+            if (generationRef.current !== requestGen) {
+              return;
+            }
+            setEvents((prev) => mergeEventsBySeq(prev, snap.events));
+          }
+          return;
+        }
+
+        setEvents((prev) => mergeEventsBySeq(prev, snap.events));
 
         if (snap.trustedSystemState.status === "epilogue") {
           epilogueFetchedRef.current = true;
         }
-        if (
-          snap.trustedSystemState.status === "archived" ||
-          snap.trustedSystemState.status === "abandoned"
-        ) {
+        if (snap.trustedSystemState.status === "abandoned") {
           archivedDoneRef.current = true;
-          if (snap.trustedSystemState.status === "archived") {
-            epilogueFetchedRef.current = true;
-            try {
-              const archive = await fetchVillageArchive(villageId);
-              setEvents(archive.events);
-            } catch {}
-          }
         }
       } catch (err) {
+        if (generationRef.current !== requestGen) {
+          return;
+        }
         setError(
           err instanceof Error ? err.message : "村情報の取得に失敗しました",
         );
       } finally {
-        setLoading(false);
+        if (generationRef.current === requestGen) {
+          setLoading(false);
+        }
       }
     },
-    [villageId],
+    [villageId, applySnapshotMeta],
   );
 
   useEffect(() => {
+    generationRef.current += 1;
+    const effectGen = generationRef.current;
     if (!enabled || authIdentityKey.length === 0) {
       return;
     }
@@ -119,6 +183,7 @@ export function useVillageStream(
     let reconnectTimer: number | null = null;
     let reconnectAttempt = 0;
     archivedDoneRef.current = false;
+    archiveRefreshTriggeredRef.current = false;
     epilogueFetchedRef.current = false;
     setLoading(true);
     setError(null);
@@ -128,6 +193,15 @@ export function useVillageStream(
     setState(null);
     setLatestSeq(0);
     latestSeqRef.current = 0;
+
+    const triggerArchiveRefresh = async () => {
+      archivedDoneRef.current = true;
+      setWsStatus("closed");
+      if (!archiveRefreshTriggeredRef.current) {
+        archiveRefreshTriggeredRef.current = true;
+        await refreshNow({ full: true });
+      }
+    };
 
     const connectWs = () => {
       if (disposed || archivedDoneRef.current) {
@@ -153,7 +227,7 @@ export function useVillageStream(
       };
 
       ws.onmessage = async (msgEvent) => {
-        if (disposed) {
+        if (disposed || generationRef.current !== effectGen) {
           return;
         }
         let parsed: WsServerMessage;
@@ -164,9 +238,7 @@ export function useVillageStream(
         }
 
         if (parsed.type === "archived") {
-          archivedDoneRef.current = true;
-          setWsStatus("closed");
-          await refreshNow({ full: true });
+          await triggerArchiveRefresh();
           return;
         }
 
@@ -186,11 +258,11 @@ export function useVillageStream(
           }
           if (parsed.trustedSystemState !== undefined) {
             setState(parsed.trustedSystemState);
-            if (
-              parsed.trustedSystemState.status === "archived" ||
-              parsed.trustedSystemState.status === "abandoned"
-            ) {
+            if (parsed.trustedSystemState.status === "archived") {
+              await triggerArchiveRefresh();
+            } else if (parsed.trustedSystemState.status === "abandoned") {
               archivedDoneRef.current = true;
+              setWsStatus("closed");
               await refreshNow({ full: true });
             } else if (
               parsed.trustedSystemState.status === "epilogue" &&
@@ -206,17 +278,13 @@ export function useVillageStream(
                 latestSeqRef.current,
                 50,
               );
-              setState(snap.trustedSystemState);
-              if (snap.userAvatars !== undefined) {
-                setUserAvatars((prev) => ({ ...prev, ...snap.userAvatars }));
+              if (disposed || generationRef.current !== effectGen) {
+                return;
               }
-              if (snap.personaNames !== undefined) {
-                setPersonaNames((prev) => ({ ...prev, ...snap.personaNames }));
-              }
+              applySnapshotMeta(snap);
               if (snap.events.length > 0) {
                 setEvents((prev) => mergeEventsBySeq(prev, snap.events));
               }
-              setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
             } catch {
               // ignore transient snapshot error
             }
@@ -252,6 +320,7 @@ export function useVillageStream(
 
     return () => {
       disposed = true;
+      generationRef.current += 1;
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }
@@ -259,7 +328,7 @@ export function useVillageStream(
         socket.close();
       }
     };
-  }, [villageId, authIdentityKey, refreshNow, enabled]);
+  }, [villageId, authIdentityKey, refreshNow, applySnapshotMeta, enabled]);
 
   return {
     state,

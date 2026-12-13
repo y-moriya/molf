@@ -1,14 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { createVillage, fetchVillages } from "../api";
+import { useEffect, useId, useRef, useState } from "react";
 import { ROLE_LABELS, STATUS_LABELS } from "../format";
-import type {
-  AuthUser,
-  RoleId,
-  VillageId,
-  VillageIndexItem,
-  VillageStatus,
-} from "../types";
-import { ACTIVE_VILLAGE_STATUSES } from "../types";
+import { useVillageList } from "../hooks/useVillageList";
+import type { AuthUser, RoleId, VillageId } from "../types";
 import {
   DEFAULT_VILLAGE_COMPOSITION,
   VILLAGE_STATUS_FILTERS,
@@ -22,12 +15,18 @@ interface VillageListPageProps {
 
 export function VillageListPage(props: VillageListPageProps) {
   const { user, onOpenVillage, onOpenMuseSetup } = props;
-  const [filter, setFilter] = useState<"all" | "active" | VillageStatus>(
-    "active",
-  );
-  const [villages, setVillages] = useState<readonly VillageIndexItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    filter,
+    setFilter,
+    villages,
+    loading,
+    error,
+    reload,
+    creating,
+    createError,
+    setCreateError,
+    createNewVillage,
+  } = useVillageList();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [villageName, setVillageName] = useState("");
@@ -38,40 +37,10 @@ export function VillageListPage(props: VillageListPageProps) {
   const [daySeconds, setDaySeconds] = useState(300);
   const [voteSeconds, setVoteSeconds] = useState(60);
   const [nightSeconds, setNightSeconds] = useState(60);
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const nameInputId = useId();
-
-  const loadVillages = useCallback(
-    async (targetFilter: "all" | "active" | VillageStatus) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const list = await fetchVillages(
-          targetFilter === "all"
-            ? undefined
-            : targetFilter === "active"
-              ? ACTIVE_VILLAGE_STATUSES
-              : targetFilter,
-        );
-        setVillages(list);
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "村一覧の取得に失敗しました",
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    void loadVillages(filter);
-  }, [filter, loadVillages]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -91,31 +60,18 @@ export function VillageListPage(props: VillageListPageProps) {
 
   const handleCreateSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const trimmed = villageName.trim();
-    if (trimmed.length === 0) {
-      setCreateError("村名を入力してください。");
-      return;
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const created = await createVillage({
-        name: trimmed,
-        roleComposition: composition,
-        openVote,
-        dayDurationMs: Math.max(1, daySeconds) * 1000,
-        voteDurationMs: Math.max(1, voteSeconds) * 1000,
-        nightDurationMs: Math.max(1, nightSeconds) * 1000,
-      });
+    const created = await createNewVillage({
+      name: villageName,
+      roleComposition: composition,
+      openVote,
+      dayDurationMs: Math.max(1, daySeconds) * 1000,
+      voteDurationMs: Math.max(1, voteSeconds) * 1000,
+      nightDurationMs: Math.max(1, nightSeconds) * 1000,
+    });
+    if (created !== null) {
       setDialogOpen(false);
       setVillageName("");
       onOpenVillage(created.villageId);
-    } catch (err) {
-      setCreateError(
-        err instanceof Error ? err.message : "村の作成に失敗しました",
-      );
-    } finally {
-      setCreating(false);
     }
   };
 
@@ -133,7 +89,7 @@ export function VillageListPage(props: VillageListPageProps) {
             type="button"
             className="btn btn-secondary"
             onClick={() => {
-              void loadVillages(filter);
+              void reload();
             }}
           >
             再読込

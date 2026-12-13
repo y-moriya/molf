@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { buildDiscordLoginUrl, createVillage, fetchVillages } from "../api";
+import { useState } from "react";
+import { buildDiscordLoginUrl } from "../api";
 import { STATUS_LABELS } from "../format";
-import type {
-  AuthUser,
-  VillageId,
-  VillageIndexItem,
-  VillageStatus,
-} from "../types";
-import { ACTIVE_VILLAGE_STATUSES } from "../types";
+import { useSystemDarkMode } from "../hooks/useSystemDarkMode";
+import { useVillageList } from "../hooks/useVillageList";
+import type { AuthUser, VillageId } from "../types";
 import { VILLAGE_STATUS_FILTERS } from "../village-helpers";
-import { ChipGroup, Icon, ListRow, loadJson } from "./MobilePrimitives";
+import { ChipGroup, Icon, ListRow } from "./MobilePrimitives";
 import "./mobile.css";
 
 export interface MobileVillageListProps {
@@ -19,92 +15,32 @@ export interface MobileVillageListProps {
   readonly onOpenMuse?: (() => void) | undefined;
 }
 
-type StatusFilter = "all" | "active" | VillageStatus;
-
 export function MobileVillageList(props: MobileVillageListProps) {
-  const [filter, setFilter] = useState<StatusFilter>("active");
-  const [villages, setVillages] = useState<readonly VillageIndexItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    filter,
+    setFilter,
+    villages,
+    loading,
+    error,
+    reload,
+    creating,
+    createError,
+    createNewVillage,
+  } = useVillageList();
   const [search, setSearch] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-
-  const [systemDark, setSystemDark] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  const autoDark =
-    loadJson<{ autoDark?: boolean }>("molf-mobile-settings-v1", {}).autoDark !==
-    false;
-  const effectiveDark = autoDark ? systemDark : false;
-
-  const load = useCallback(async (target: StatusFilter) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await fetchVillages(
-        target === "all"
-          ? undefined
-          : target === "active"
-            ? ACTIVE_VILLAGE_STATUSES
-            : target,
-      );
-      setVillages(list);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "村一覧の取得に失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load(filter);
-  }, [filter, load]);
+  const effectiveDark = useSystemDarkMode();
 
   const visible = villages.filter(
     (v) => search.trim().length === 0 || v.title.includes(search.trim()),
   );
 
   const handleCreate = async () => {
-    const name = newName.trim();
-    if (name.length === 0) {
-      setCreateError("村名を入力してください。");
-      return;
-    }
-    setCreating(true);
-    setCreateError(null);
-    try {
-      const created = await createVillage({
-        name,
-        roleComposition: {
-          villager: 3,
-          werewolf: 2,
-          madman: 1,
-          seer: 1,
-          medium: 1,
-          bodyguard: 1,
-        },
-      });
+    const created = await createNewVillage({ name: newName });
+    if (created !== null) {
       props.onOpenVillage(created.villageId);
-    } catch (e) {
-      setCreateError(
-        e instanceof Error ? e.message : "村の作成に失敗しました。",
-      );
-    } finally {
-      setCreating(false);
     }
   };
 
@@ -136,7 +72,7 @@ export function MobileVillageList(props: MobileVillageListProps) {
             className="mv-iconbtn"
             aria-label="村一覧を再読込"
             onClick={() => {
-              void load(filter);
+              void reload();
             }}
           >
             <Icon name="refresh" />
@@ -182,7 +118,7 @@ export function MobileVillageList(props: MobileVillageListProps) {
                 className="mv-btn"
                 style={{ height: 48, marginTop: 8 }}
                 onClick={() => {
-                  void load(filter);
+                  void reload();
                 }}
               >
                 再読込

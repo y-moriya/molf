@@ -1,5 +1,5 @@
+import { getTotalSeats, validateRoleComposition } from "@molf/engine";
 import type {
-  AuthUser,
   NightActionKind,
   ParticipantKind,
   PlayerId,
@@ -46,23 +46,28 @@ export function validateVillageSettings(input: {
   readonly participantCount: number;
 }): { readonly totalSeats: number; readonly warning: string | null } {
   const { daySec, voteSec, nightSec, composition, participantCount } = input;
-  const totalSeats = ROLE_EDITOR_ORDER.reduce(
-    (sum, role) => sum + (composition[role] ?? 0),
-    0,
-  );
+  const rawTotalSeats = getTotalSeats(composition);
+  const totalSeats = Number.isFinite(rawTotalSeats) ? rawTotalSeats : 0;
   if (!(daySec >= 1) || !(voteSec >= 1) || !(nightSec >= 1)) {
     return { totalSeats, warning: "時間は1秒以上で入力してください。" };
   }
-  if (composition.werewolf < 1) {
-    return { totalSeats, warning: "人狼は1人以上必要です。" };
-  }
-  if (composition.villager < 1) {
-    return { totalSeats, warning: "村人は1人以上必要です。" };
-  }
-  if (totalSeats < 2 * composition.werewolf + 2) {
+  const compositionError = validateRoleComposition(composition);
+  if (compositionError !== null) {
+    if (composition.werewolf < 1) {
+      return { totalSeats, warning: "人狼は1人以上必要です。" };
+    }
+    if (composition.villager < 1) {
+      return { totalSeats, warning: "村人は1人以上必要です。" };
+    }
+    if (totalSeats < 2 * composition.werewolf + 2) {
+      return {
+        totalSeats,
+        warning: `合計は人狼の2倍+2（${2 * composition.werewolf + 2}名）以上必要です。`,
+      };
+    }
     return {
       totalSeats,
-      warning: `合計は人狼の2倍+2（${2 * composition.werewolf + 2}名）以上必要です。`,
+      warning: "配役人数は0以上の整数で入力してください。",
     };
   }
   if (totalSeats < participantCount) {
@@ -74,32 +79,47 @@ export function validateVillageSettings(input: {
   return { totalSeats, warning: null };
 }
 
-export function resolvePlayerVisuals(
-  state: TrustedSystemState | null,
-  userAvatars: Readonly<Record<string, string>>,
-  user: AuthUser | null,
-  playerId: PlayerId | string | null | undefined,
-): {
+export interface PlayerVisuals {
   readonly avatarUrl: string | null;
   readonly participantKind: ParticipantKind | null;
-} {
-  if (state === null || playerId === undefined || playerId === null) {
-    return { avatarUrl: null, participantKind: null };
+}
+
+export const EMPTY_PLAYER_VISUALS: PlayerVisuals = {
+  avatarUrl: null,
+  participantKind: null,
+};
+
+export function getPlayerVisuals(
+  visualsMap: ReadonlyMap<string, PlayerVisuals>,
+  playerId: PlayerId | string | null | undefined,
+): PlayerVisuals {
+  if (playerId === undefined || playerId === null) {
+    return EMPTY_PLAYER_VISUALS;
   }
-  const player = state.players.find((p) => p.playerId === playerId);
-  if (player === undefined) {
-    return { avatarUrl: null, participantKind: null };
+  return visualsMap.get(playerId) ?? EMPTY_PLAYER_VISUALS;
+}
+
+export function buildPlayerVisualsMap(
+  players: TrustedSystemState["players"] | null | undefined,
+  selfPlayerId: PlayerId | null,
+  userAvatars: Readonly<Record<string, string>>,
+  selfAvatarUrl: string | null,
+): ReadonlyMap<PlayerId, PlayerVisuals> {
+  const map = new Map<PlayerId, PlayerVisuals>();
+  if (players == null) {
+    return map;
   }
-  const isSelf = player.playerId === state.you.playerId;
-  const disclosedUserAvatar =
-    userAvatars[player.playerId] ??
-    (player.userId !== null ? (userAvatars[player.userId] ?? null) : null);
-  const avatarUrl =
-    disclosedUserAvatar ?? (isSelf ? (user?.avatarUrl ?? null) : null);
-  return {
-    avatarUrl,
-    participantKind: player.participantKind ?? null,
-  };
+  for (const player of players) {
+    const isSelf = player.playerId === selfPlayerId;
+    const disclosedUserAvatar =
+      userAvatars[player.playerId] ??
+      (player.userId !== null ? (userAvatars[player.userId] ?? null) : null);
+    map.set(player.playerId, {
+      avatarUrl: disclosedUserAvatar ?? (isSelf ? selfAvatarUrl : null),
+      participantKind: player.participantKind ?? null,
+    });
+  }
+  return map;
 }
 
 export function selectVoteTargets(

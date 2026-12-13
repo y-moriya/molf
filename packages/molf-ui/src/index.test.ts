@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { onRequest } from "../functions/api/[[path]]";
+import { computePhaseProgress } from "./components/PhaseTimer";
 
 describe("@molf/ui", () => {
   afterEach(() => {
@@ -64,5 +65,16 @@ describe("@molf/ui", () => {
     expect(sbRes.headers.get("Location")).toBe(
       "https://molf-ui.pages.dev/muse",
     );
+  });
+
+  it("computes phase progress ratio from config phase duration", () => {
+    const endsAt = "2026-12-13T10:05:00.000Z";
+    const endMs = Date.parse(endsAt);
+    expect(computePhaseProgress(null, 300_000, endMs - 100_000)).toBe(0);
+    expect(computePhaseProgress("invalid", 300_000, endMs)).toBe(0);
+    expect(computePhaseProgress(endsAt, 300_000, endMs + 1_000)).toBe(0);
+    expect(computePhaseProgress(endsAt, 300_000, endMs - 150_000)).toBe(0.5);
+    expect(computePhaseProgress(endsAt, 300_000, endMs - 600_000)).toBe(1);
+    expect(computePhaseProgress(endsAt, null, endMs - 150_000)).toBe(1);
   });
 });

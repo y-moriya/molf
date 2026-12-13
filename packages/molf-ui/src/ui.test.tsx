@@ -8,6 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
 import { AdminPage } from "./components/AdminPage";
 import { Avatar } from "./components/Avatar";
 import { Header } from "./components/Header";
@@ -2077,5 +2078,264 @@ describe("AdminPage", () => {
     expect(
       (screen.getByLabelText("本文") as HTMLTextAreaElement).value,
     ).toContain("git pull");
+  });
+});
+
+describe("App village route key", () => {
+  it("remounts VillageRoomPage when navigating between two villageIds on PC", async () => {
+    window.history.replaceState(null, "", "/villages/v_room_a");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/me") {
+          return new Response(JSON.stringify({ user: makeAuthUser() }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.includes("/villages/v_room_a/snapshot")) {
+          return new Response(
+            JSON.stringify({
+              latestSeq: 1,
+              hasMoreEvents: false,
+              trustedSystemState: makePlayingState({
+                villageId: "v_room_a" as VillageId,
+              }),
+              events: [
+                {
+                  seq: 1 as EventSeq,
+                  villageId: "v_room_a" as VillageId,
+                  occurredAt: "2026-12-06T10:00:00.000Z",
+                  phase: "day",
+                  dayNumber: 2,
+                  payload: {
+                    kind: "speech_public",
+                    speakerId: P1,
+                    content: "村Aの挨拶",
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/villages/v_room_b/snapshot")) {
+          return new Response(
+            JSON.stringify({
+              latestSeq: 1,
+              hasMoreEvents: false,
+              trustedSystemState: makePlayingState({
+                villageId: "v_room_b" as VillageId,
+              }),
+              events: [
+                {
+                  seq: 1 as EventSeq,
+                  villageId: "v_room_b" as VillageId,
+                  occurredAt: "2026-12-06T10:00:00.000Z",
+                  phase: "day",
+                  dayNumber: 2,
+                  payload: {
+                    kind: "speech_public",
+                    speakerId: P1,
+                    content: "村Bの挨拶",
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    expect(await screen.findByText("村Aの挨拶")).toBeInTheDocument();
+    const inputA = await screen.findByPlaceholderText(
+      "発言を入力してください...",
+    );
+    fireEvent.change(inputA, { target: { value: "村Aの下書き" } });
+    expect(inputA).toHaveValue("村Aの下書き");
+
+    await act(async () => {
+      window.history.pushState(null, "", "/villages/v_room_b");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(await screen.findByText("村Bの挨拶")).toBeInTheDocument();
+    expect(
+      await screen.findByPlaceholderText("発言を入力してください..."),
+    ).toHaveValue("");
+  });
+});
+
+describe("Wave 2 UI stream & AdminPage safety", () => {
+  it("loads archived villages with 1 snapshot + 1 archive without /events pagination", async () => {
+    const archivedState = makePlayingState({
+      status: "archived",
+      phase: "epilogue",
+      phaseEndsAt: null,
+    });
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.includes("/archive")) {
+          return new Response(
+            JSON.stringify({
+              summary: {
+                villageId: V_ID,
+                status: "archived",
+                winner: "villager",
+                winReason: "決着",
+                players: [],
+              },
+              events: [
+                {
+                  seq: 1 as EventSeq,
+                  villageId: V_ID,
+                  occurredAt: "2026-12-06T10:00:00.000Z",
+                  phase: "day",
+                  dayNumber: 1,
+                  payload: {
+                    kind: "speech_public",
+                    speakerId: P1,
+                    content: "アーカイブ済み発言",
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            latestSeq: 600,
+            hasMoreEvents: true,
+            nextAfterSeq: 500,
+            trustedSystemState: archivedState,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("アーカイブ済み発言")).toBeInTheDocument();
+    expect(requested.some((u) => u.includes("/events?"))).toBe(false);
+    expect(requested.filter((u) => u.includes("/archive"))).toHaveLength(1);
+    expect(MockWebSocket.latest).toBeNull();
+  });
+
+  it("deduplicates archive refreshes when WS sends events(archived) followed by archived", async () => {
+    const playingState = makePlayingState();
+    const archivedState = makePlayingState({
+      status: "archived",
+      phase: "epilogue",
+      phaseEndsAt: null,
+    });
+    const requested: string[] = [];
+    let currentStatus: "playing" | "archived" = "playing";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.includes("/archive")) {
+          return new Response(
+            JSON.stringify({
+              summary: {
+                villageId: V_ID,
+                status: "archived",
+                winner: "villager",
+                winReason: "決着",
+                players: [],
+              },
+              events: [],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            latestSeq: 2,
+            hasMoreEvents: false,
+            trustedSystemState:
+              currentStatus === "archived" ? archivedState : playingState,
+            events: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+    await screen.findByText(/Day 2.*昼フェーズ/);
+
+    const ws = MockWebSocket.latest;
+    expect(ws).not.toBeNull();
+    currentStatus = "archived";
+
+    await act(async () => {
+      ws?.onmessage?.({
+        data: JSON.stringify({
+          type: "events",
+          events: [],
+          latestSeq: 2,
+          trustedSystemState: archivedState,
+        }),
+      } as MessageEvent);
+      ws?.onmessage?.({
+        data: JSON.stringify({
+          type: "archived",
+          villageId: V_ID,
+          archivedAt: "2026-12-06T11:00:00.000Z",
+        }),
+      } as MessageEvent);
+    });
+
+    await waitFor(() => {
+      expect(requested.filter((u) => u.includes("/archive"))).toHaveLength(1);
+    });
+  });
+
+  it("AdminPage safely handles invalid expiry date string during render", async () => {
+    const adminUser: AuthUser = {
+      ...makeAuthUser(),
+      discordUserId: ARCHIVE_ADMIN_DISCORD_USER_ID,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ broadcasts: [], villages: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+
+    render(<AdminPage user={adminUser} />);
+    const expiryInput = await screen.findByLabelText("有効期限（任意）");
+    expect(() => {
+      fireEvent.change(expiryInput, { target: { value: "not-a-date" } });
+    }).not.toThrow();
   });
 });

@@ -222,6 +222,7 @@ export async function fetchVillageEvents(
 export async function fetchAllVillageEvents(
   villageId: VillageId,
   afterSeq = 0,
+  options?: { readonly stopIfArchived?: boolean | undefined },
 ): Promise<VillageSnapshotResponse> {
   const first =
     afterSeq > 0
@@ -234,6 +235,19 @@ export async function fetchAllVillageEvents(
   let personaNames: Record<string, string> = {
     ...(first.personaNames ?? {}),
   };
+  if (
+    options?.stopIfArchived === true &&
+    trustedSystemState.status === "archived"
+  ) {
+    return {
+      latestSeq,
+      hasMoreEvents: first.hasMoreEvents,
+      trustedSystemState,
+      events: allEvents,
+      userAvatars,
+      personaNames,
+    };
+  }
   let hasMore = first.hasMoreEvents;
   let cursorSeq =
     typeof first.nextAfterSeq === "number"

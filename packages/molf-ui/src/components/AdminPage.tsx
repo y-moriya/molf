@@ -7,8 +7,8 @@ import {
   previewSystemMessage,
 } from "../api";
 import {
-  ARCHIVE_ADMIN_DISCORD_USER_ID,
   type AuthUser,
+  isArchiveAdminUser,
   type SystemBroadcastRecord,
   type SystemMessageCreateResult,
   type SystemMessageInput,
@@ -52,9 +52,17 @@ interface AdminPageProps {
   readonly user: AuthUser | null;
 }
 
+function parseSafeIsoOrNull(value: string): string | null {
+  if (value.length === 0) {
+    return null;
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 export function AdminPage(props: AdminPageProps) {
   const { user } = props;
-  const isAdmin = user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID;
+  const isAdmin = isArchiveAdminUser(user);
   const titleId = useId();
   const bodyId = useId();
   const villageIdInputId = useId();
@@ -80,8 +88,7 @@ export function AdminPage(props: AdminPageProps) {
     ...(scope === "village" ? { villageId: targetVillageId.trim() } : {}),
     title: title.trim(),
     body: body.trim(),
-    expiresAt:
-      expiresLocal.length > 0 ? new Date(expiresLocal).toISOString() : null,
+    expiresAt: parseSafeIsoOrNull(expiresLocal),
   });
   const inputKey = JSON.stringify(buildInput());
   const previewFresh = preview !== null && previewKey === inputKey;

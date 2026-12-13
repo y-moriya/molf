@@ -542,10 +542,28 @@ export interface RenderedEventItem {
   readonly systemMessage?: boolean | undefined;
 }
 
+export function buildPlayerNameMap(
+  players: TrustedSystemState["players"] | null | undefined,
+): ReadonlyMap<PlayerId, string> {
+  const map = new Map<PlayerId, string>();
+  if (players == null) {
+    return map;
+  }
+  for (const player of players) {
+    map.set(player.playerId, `${player.displayName} (${player.playerId})`);
+  }
+  return map;
+}
+
 export function formatPlayerNameWithId(
   state: TrustedSystemState | null,
   playerId: PlayerId,
+  playerNameMap?: ReadonlyMap<PlayerId, string>,
 ): string {
+  const mapped = playerNameMap?.get(playerId);
+  if (mapped !== undefined) {
+    return mapped;
+  }
   const found = state?.players.find((p) => p.playerId === playerId);
   return found !== undefined ? `${found.displayName} (${playerId})` : playerId;
 }
@@ -553,13 +571,15 @@ export function formatPlayerNameWithId(
 function findPlayerName(
   state: TrustedSystemState | null,
   playerId: PlayerId,
+  playerNameMap?: ReadonlyMap<PlayerId, string>,
 ): string {
-  return formatPlayerNameWithId(state, playerId);
+  return formatPlayerNameWithId(state, playerId, playerNameMap);
 }
 
 export function formatVisibleEvent(
   event: VisibleEvent,
   state: TrustedSystemState | null,
+  playerNameMap?: ReadonlyMap<PlayerId, string>,
 ): RenderedEventItem {
   const p = event.payload;
   const base = {
@@ -581,7 +601,7 @@ export function formatVisibleEvent(
             : p.kind === "speech_monologue"
               ? "monologue"
               : "grave";
-      const speakerName = findPlayerName(state, p.speakerId);
+      const speakerName = findPlayerName(state, p.speakerId, playerNameMap);
       return {
         ...base,
         category: "speech",
@@ -623,7 +643,7 @@ export function formatVisibleEvent(
         ...base,
         category: "system",
         title: "退出",
-        body: `${findPlayerName(state, p.playerId)} が退出しました (${p.reason})`,
+        body: `${findPlayerName(state, p.playerId, playerNameMap)} が退出しました (${p.reason})`,
       };
     case "game_started":
       return {
@@ -650,21 +670,24 @@ export function formatVisibleEvent(
       const votersByTarget = new Map<PlayerId, string[]>();
       for (const b of p.ballots) {
         const list = votersByTarget.get(b.targetPlayerId) ?? [];
-        list.push(findPlayerName(state, b.voterPlayerId));
+        list.push(findPlayerName(state, b.voterPlayerId, playerNameMap));
         votersByTarget.set(b.targetPlayerId, list);
       }
       const sortedCounts = [...p.counts].sort((a, b) => b.count - a.count);
       const topCount = sortedCounts[0]?.count ?? 0;
       const rows: VoteTalliedRow[] = sortedCounts.map((c) => ({
         targetId: c.targetPlayerId,
-        targetLabel: findPlayerName(state, c.targetPlayerId),
+        targetLabel: findPlayerName(state, c.targetPlayerId, playerNameMap),
         count: c.count,
         voters: votersByTarget.get(c.targetPlayerId) ?? [],
         isTop: c.count === topCount && topCount > 0,
       }));
       const totalVotes = sortedCounts.reduce((acc, c) => acc + c.count, 0);
       const summary = sortedCounts
-        .map((c) => `${findPlayerName(state, c.targetPlayerId)}: ${c.count}票`)
+        .map(
+          (c) =>
+            `${findPlayerName(state, c.targetPlayerId, playerNameMap)}: ${c.count}票`,
+        )
         .join(" / ");
       return {
         ...base,
@@ -684,14 +707,14 @@ export function formatVisibleEvent(
         ...base,
         category: "system",
         title: "処刑確定",
-        body: `${findPlayerName(state, p.playerId)} が処刑されました。`,
+        body: `${findPlayerName(state, p.playerId, playerNameMap)} が処刑されました。`,
       };
     case "player_sudden_death":
       return {
         ...base,
         category: "system",
         title: "突然死",
-        body: `${findPlayerName(state, p.playerId)} が突然死しました (${p.reason})。`,
+        body: `${findPlayerName(state, p.playerId, playerNameMap)} が突然死しました (${p.reason})。`,
       };
     case "night_victims_revealed":
       return {
@@ -700,17 +723,19 @@ export function formatVisibleEvent(
         title: "夜明けの犠牲者",
         body:
           p.victimPlayerIds.length > 0
-            ? `${p.victimPlayerIds.map((id) => findPlayerName(state, id)).join("、")} が無残な姿で発見されました。`
+            ? `${p.victimPlayerIds.map((id) => findPlayerName(state, id, playerNameMap)).join("、")} が無残な姿で発見されました。`
             : "今夜の犠牲者はいませんでした。",
       };
     case "day_digest": {
       const execLabel =
         p.executedPlayerId !== null
-          ? findPlayerName(state, p.executedPlayerId)
+          ? findPlayerName(state, p.executedPlayerId, playerNameMap)
           : "なし";
       const vicLabel =
         p.victimPlayerIds.length > 0
-          ? p.victimPlayerIds.map((id) => findPlayerName(state, id)).join("、")
+          ? p.victimPlayerIds
+              .map((id) => findPlayerName(state, id, playerNameMap))
+              .join("、")
           : "なし";
       return {
         ...base,
@@ -724,56 +749,56 @@ export function formatVisibleEvent(
         ...base,
         category: "secret",
         title: "役職通知",
-        body: `${findPlayerName(state, p.playerId)} の役職は「${ROLE_LABELS[p.role]}」です。`,
+        body: `${findPlayerName(state, p.playerId, playerNameMap)} の役職は「${ROLE_LABELS[p.role]}」です。`,
       };
     case "wolf_roster_revealed":
       return {
         ...base,
         category: "secret",
         title: "人狼陣営の確認",
-        body: `人狼: ${p.wolfPlayerIds.map((id) => findPlayerName(state, id)).join("、")}`,
+        body: `人狼: ${p.wolfPlayerIds.map((id) => findPlayerName(state, id, playerNameMap)).join("、")}`,
       };
     case "fortune_result":
       return {
         ...base,
         category: "secret",
         title: "占い結果",
-        body: `${findPlayerName(state, p.seerPlayerId)} の占い: ${findPlayerName(state, p.targetPlayerId)} は ${formatSpeciesLabel(p.result)}`,
+        body: `${findPlayerName(state, p.seerPlayerId, playerNameMap)} の占い: ${findPlayerName(state, p.targetPlayerId, playerNameMap)} は ${formatSpeciesLabel(p.result)}`,
       };
     case "medium_result":
       return {
         ...base,
         category: "secret",
         title: "霊能結果",
-        body: `${findPlayerName(state, p.mediumPlayerId)} の霊能: ${findPlayerName(state, p.executedPlayerId)} は ${formatSpeciesLabel(p.result)}`,
+        body: `${findPlayerName(state, p.mediumPlayerId, playerNameMap)} の霊能: ${findPlayerName(state, p.executedPlayerId, playerNameMap)} は ${formatSpeciesLabel(p.result)}`,
       };
     case "guard_submitted":
       return {
         ...base,
         category: "secret",
         title: "護衛指定",
-        body: `${findPlayerName(state, p.bodyguardPlayerId)} が ${findPlayerName(state, p.targetPlayerId)} を護衛指定しました。`,
+        body: `${findPlayerName(state, p.bodyguardPlayerId, playerNameMap)} が ${findPlayerName(state, p.targetPlayerId, playerNameMap)} を護衛指定しました。`,
       };
     case "night_action_submitted":
       return {
         ...base,
         category: "secret",
         title: "夜行動受理",
-        body: `${findPlayerName(state, p.actorPlayerId)} が ${NIGHT_ACTION_LABELS[p.actionKind]} → ${findPlayerName(state, p.targetPlayerId)}`,
+        body: `${findPlayerName(state, p.actorPlayerId, playerNameMap)} が ${NIGHT_ACTION_LABELS[p.actionKind]} → ${findPlayerName(state, p.targetPlayerId, playerNameMap)}`,
       };
     case "vote_submitted":
       return {
         ...base,
         category: "secret",
         title: "投票受付",
-        body: `${findPlayerName(state, p.voterPlayerId)} → ${findPlayerName(state, p.targetPlayerId)}`,
+        body: `${findPlayerName(state, p.voterPlayerId, playerNameMap)} → ${findPlayerName(state, p.targetPlayerId, playerNameMap)}`,
       };
     case "wolf_attack_selected":
       return {
         ...base,
         category: "secret",
         title: "襲撃候補選択",
-        body: `${findPlayerName(state, p.selectedByPlayerId)} が襲撃先に ${findPlayerName(state, p.targetPlayerId)} を選択しました。`,
+        body: `${findPlayerName(state, p.selectedByPlayerId, playerNameMap)} が襲撃先に ${findPlayerName(state, p.targetPlayerId, playerNameMap)} を選択しました。`,
       };
     case "speech_wolf_howl":
       return {

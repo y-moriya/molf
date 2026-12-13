@@ -18,6 +18,7 @@ import type {
   VillageId,
   VisibleEvent,
 } from "../types";
+import { DEFAULT_VILLAGE_COMPOSITION } from "../village-helpers";
 import { MobileVillage } from "./MobileVillage";
 import { MobileVillageList } from "./MobileVillageList";
 
@@ -213,6 +214,7 @@ interface MockApi {
   readonly postedVotes: string[];
   readonly postedJoins: string[];
   readonly postedSettings: Record<string, unknown>[];
+  readonly createdVillages: Record<string, unknown>[];
 }
 
 interface StubFetchOptions {
@@ -252,6 +254,7 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
   const postedVotes: string[] = [];
   const postedJoins: string[] = [];
   const postedSettings: Record<string, unknown>[] = [];
+  const createdVillages: Record<string, unknown>[] = [];
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -323,6 +326,15 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
         );
       }
       if (url.includes("/villages")) {
+        if ((init?.method ?? "GET").toUpperCase() === "POST") {
+          createdVillages.push(
+            JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+          );
+          return new Response(JSON.stringify({ villageId: "v_created_01" }), {
+            status: 201,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
         return new Response(
           JSON.stringify({
             villages: [
@@ -363,6 +375,7 @@ function stubFetch(options: StubFetchOptions = {}): MockApi {
     postedVotes,
     postedJoins,
     postedSettings,
+    createdVillages,
   };
 }
 
@@ -390,6 +403,27 @@ describe("MobileVillageList", () => {
     expect(screen.getByText("募集中｜3/9 人")).toBeInTheDocument();
     fireEvent.click(screen.getByText("霧の村"));
     expect(onOpenVillage).toHaveBeenCalledWith(V_ID);
+  });
+
+  it("creates a village with DEFAULT_VILLAGE_COMPOSITION on mobile", async () => {
+    const api = stubFetch();
+    const onOpenVillage = vi.fn();
+    render(
+      <MobileVillageList user={makeAuthUser()} onOpenVillage={onOpenVillage} />,
+    );
+    expect(await screen.findByText("霧の村")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新しい村を作成" }));
+    fireEvent.change(screen.getByLabelText("新しい村の名前"), {
+      target: { value: "モバイル新規村" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "作成" }));
+    await waitFor(() =>
+      expect(onOpenVillage).toHaveBeenCalledWith("v_created_01"),
+    );
+    expect(api.createdVillages).toHaveLength(1);
+    expect(api.createdVillages[0]?.roleComposition).toEqual(
+      DEFAULT_VILLAGE_COMPOSITION,
+    );
   });
 });
 

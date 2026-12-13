@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { buildDiscordLoginUrl } from "../api";
-import { ARCHIVE_ADMIN_DISCORD_USER_ID, type AuthUser } from "../types";
+import { type AuthUser, isArchiveAdminUser } from "../types";
 import { Avatar } from "./Avatar";
 
 export type AppRoute =
@@ -123,7 +123,7 @@ export function Header(props: HeaderProps) {
             >
               Museかんたん導入
             </a>
-            {user?.discordUserId === ARCHIVE_ADMIN_DISCORD_USER_ID && (
+            {isArchiveAdminUser(user) && (
               <a
                 href="/admin"
                 className={

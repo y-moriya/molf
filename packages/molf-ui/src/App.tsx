@@ -1,14 +1,37 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { fetchMe, logout } from "./api";
-import { AdminPage } from "./components/AdminPage";
 import { type AppRoute, Header } from "./components/Header";
-import { MuseSetupPage } from "./components/MuseSetupPage";
-import { TokensPage } from "./components/TokensPage";
-import { VillageListPage } from "./components/VillageListPage";
-import { VillageRoomPage } from "./components/VillageRoomPage";
-import { MobileVillage } from "./mobile/MobileVillage";
-import { MobileVillageList } from "./mobile/MobileVillageList";
 import type { AuthUser, VillageId } from "./types";
+
+const AdminPage = lazy(() =>
+  import("./components/AdminPage").then((m) => ({ default: m.AdminPage })),
+);
+const MuseSetupPage = lazy(() =>
+  import("./components/MuseSetupPage").then((m) => ({
+    default: m.MuseSetupPage,
+  })),
+);
+const TokensPage = lazy(() =>
+  import("./components/TokensPage").then((m) => ({ default: m.TokensPage })),
+);
+const VillageListPage = lazy(() =>
+  import("./components/VillageListPage").then((m) => ({
+    default: m.VillageListPage,
+  })),
+);
+const VillageRoomPage = lazy(() =>
+  import("./components/VillageRoomPage").then((m) => ({
+    default: m.VillageRoomPage,
+  })),
+);
+const MobileVillage = lazy(() =>
+  import("./mobile/MobileVillage").then((m) => ({ default: m.MobileVillage })),
+);
+const MobileVillageList = lazy(() =>
+  import("./mobile/MobileVillageList").then((m) => ({
+    default: m.MobileVillageList,
+  })),
+);
 
 function detectNarrowViewport(): boolean {
   if (typeof window === "undefined") return false;
@@ -142,27 +165,33 @@ export function App() {
     }
   };
 
+  const suspenseFallback = <p className="muted-text">読み込み中...</p>;
+
   if (isNarrow && route.kind === "list") {
     return (
-      <MobileVillageList
-        user={user}
-        onOpenTokens={() => navigate({ kind: "tokens" })}
-        onOpenMuse={() => navigate({ kind: "muse" })}
-        onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
-      />
+      <Suspense fallback={suspenseFallback}>
+        <MobileVillageList
+          user={user}
+          onOpenTokens={() => navigate({ kind: "tokens" })}
+          onOpenMuse={() => navigate({ kind: "muse" })}
+          onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
+        />
+      </Suspense>
     );
   }
 
   if (isNarrow && route.kind === "village") {
     return (
-      <MobileVillage
-        key={route.villageId}
-        villageId={route.villageId as VillageId}
-        user={user}
-        onOpenTokens={() => navigate({ kind: "tokens" })}
-        onOpenMuse={() => navigate({ kind: "muse" })}
-        onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
-      />
+      <Suspense fallback={suspenseFallback}>
+        <MobileVillage
+          key={route.villageId}
+          villageId={route.villageId as VillageId}
+          user={user}
+          onOpenTokens={() => navigate({ kind: "tokens" })}
+          onOpenMuse={() => navigate({ kind: "muse" })}
+          onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
+        />
+      </Suspense>
     );
   }
 
@@ -182,27 +211,32 @@ export function App() {
         onDismissAuthError={() => setAuthError(null)}
       />
 
-      {route.kind === "list" && (
-        <VillageListPage
-          user={user}
-          onOpenVillage={(vid) => navigate({ kind: "village", villageId: vid })}
-          onOpenMuseSetup={() => navigate({ kind: "muse" })}
-        />
-      )}
+      <Suspense fallback={suspenseFallback}>
+        {route.kind === "list" && (
+          <VillageListPage
+            user={user}
+            onOpenVillage={(vid) =>
+              navigate({ kind: "village", villageId: vid })
+            }
+            onOpenMuseSetup={() => navigate({ kind: "muse" })}
+          />
+        )}
 
-      {route.kind === "village" && (
-        <VillageRoomPage
-          villageId={route.villageId as VillageId}
-          user={user}
-          onBackToList={() => navigate({ kind: "list" })}
-        />
-      )}
+        {route.kind === "village" && (
+          <VillageRoomPage
+            key={route.villageId}
+            villageId={route.villageId as VillageId}
+            user={user}
+            onBackToList={() => navigate({ kind: "list" })}
+          />
+        )}
 
-      {route.kind === "tokens" && <TokensPage user={user} />}
+        {route.kind === "tokens" && <TokensPage user={user} />}
 
-      {route.kind === "muse" && <MuseSetupPage user={user} />}
+        {route.kind === "muse" && <MuseSetupPage user={user} />}
 
-      {route.kind === "admin" && <AdminPage user={user} />}
+        {route.kind === "admin" && <AdminPage user={user} />}
+      </Suspense>
     </div>
   );
 }
