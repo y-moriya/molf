@@ -866,6 +866,23 @@ class MockD1Database implements D1Database {
       return 1;
     }
 
+    if (
+      query.includes("DELETE FROM village_players") &&
+      query.includes("AND player_id = ?")
+    ) {
+      const [villageId, playerId] = bindings;
+      for (let i = this.villagePlayers.length - 1; i >= 0; i -= 1) {
+        const row = this.villagePlayers[i];
+        if (
+          row !== undefined &&
+          row.village_id === villageId &&
+          row.player_id === playerId
+        ) {
+          this.villagePlayers.splice(i, 1);
+        }
+      }
+      return 1;
+    }
     if (query.includes("DELETE FROM village_players")) {
       const villageId = bindings[0];
       for (let i = this.villagePlayers.length - 1; i >= 0; i -= 1) {
@@ -875,7 +892,10 @@ class MockD1Database implements D1Database {
       }
       return 1;
     }
-    if (query.includes("INSERT INTO village_players")) {
+    if (
+      query.includes("INSERT INTO village_players") ||
+      query.includes("INSERT OR REPLACE INTO village_players")
+    ) {
       const [
         villageId,
         playerId,
@@ -892,14 +912,22 @@ class MockD1Database implements D1Database {
         (typeof personaId === "string" || personaId === null) &&
         typeof participantKind === "string"
       ) {
-        this.villagePlayers.push({
+        const existingIdx = this.villagePlayers.findIndex(
+          (row) => row.village_id === villageId && row.player_id === playerId,
+        );
+        const nextRow: MockVillagePlayerRow = {
           village_id: villageId,
           player_id: playerId,
           user_id: userId,
           display_name: displayName,
           persona_id: personaId,
           participant_kind: participantKind,
-        });
+        };
+        if (existingIdx >= 0) {
+          this.villagePlayers[existingIdx] = nextRow;
+        } else {
+          this.villagePlayers.push(nextRow);
+        }
       }
       return 1;
     }

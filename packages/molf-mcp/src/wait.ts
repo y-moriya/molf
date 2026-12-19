@@ -1,51 +1,34 @@
-import type {
-  PlayerId,
-  TrustedSystemState,
-  VillageId,
-  VisibleEvent,
+import {
+  isTerminalVillageStatus,
+  type PlayerId,
+  type TrustedSystemState,
+  type VillageId,
+  type VisibleEvent,
 } from "@molf/engine";
 import type { MolfApiClient } from "./api-client";
 import {
   type BuiltStructuredContext,
   buildStructuredContextPayload,
   computeNextActionHint,
+} from "./context";
+import {
   type FetchedVisibleEvents,
   fetchAllVisibleEvents,
-} from "./context";
+  fetchIncrementalVisibleEvents,
+} from "./event-fetcher";
+import {
+  WAIT_DEFAULTS,
+  WAKE_ON_CONDITIONS,
+  type WaitTimingConfig,
+  type WakeOnCondition,
+} from "./wait-constants";
 
-export const WAIT_DEFAULTS = {
-  defaultTimeoutSeconds: 20,
-  maxTimeoutSeconds: 55,
-  debounceMs: 800,
-  maxWaitMs: 2_000,
-  minBatchEvents: 4,
-  pollIntervalMs: 350,
-  progressIntervalMs: 2_000,
-  deadlineLeadSeconds: 25,
-} as const;
-
-export const WAKE_ON_CONDITIONS = [
-  "phase_change",
-  "mention_or_question",
-  "vote_start",
-  "night_action_required",
-  "resolution",
-  "game_end",
-  "deadline_approaching",
-  "speech_batch",
-  "day_digest",
-  "system_message",
-] as const;
-
-export type WakeOnCondition = (typeof WAKE_ON_CONDITIONS)[number];
-
-export interface WaitTimingConfig {
-  readonly debounceMs: number;
-  readonly maxWaitMs: number;
-  readonly minBatchEvents: number;
-  readonly pollIntervalMs: number;
-  readonly progressIntervalMs: number;
-}
+export {
+  WAIT_DEFAULTS,
+  WAKE_ON_CONDITIONS,
+  type WaitTimingConfig,
+  type WakeOnCondition,
+};
 
 export interface WaitProgressUpdate {
   readonly progress: number;
@@ -118,11 +101,31 @@ export function isSpeechEvent(event: VisibleEvent): boolean {
   return getSpeechSpeakerId(event) !== null;
 }
 
+function isReplyToViewer(
+  replyToSeq: number | undefined,
+  viewerPlayerId: PlayerId | null,
+  events: readonly VisibleEvent[],
+  speakerBySeq?: ReadonlyMap<number, PlayerId>,
+): boolean {
+  if (replyToSeq === undefined || viewerPlayerId === null) {
+    return false;
+  }
+  if (speakerBySeq !== undefined) {
+    return speakerBySeq.get(replyToSeq) === viewerPlayerId;
+  }
+  const targetEvent = events.find((candidate) => candidate.seq === replyToSeq);
+  return (
+    targetEvent !== undefined &&
+    getSpeechSpeakerId(targetEvent) === viewerPlayerId
+  );
+}
+
 export function isMentionOrQuestionForViewer(
   event: VisibleEvent,
   viewerPlayerId: PlayerId | null,
   viewerName: string | null,
   events: readonly VisibleEvent[],
+  speakerBySeq?: ReadonlyMap<number, PlayerId>,
 ): boolean {
   const speakerId = getSpeechSpeakerId(event);
   if (speakerId === null) {
@@ -132,17 +135,15 @@ export function isMentionOrQuestionForViewer(
     return false;
   }
 
-  const replyToSeq = getSpeechReplyToSeq(event);
-  if (replyToSeq !== undefined && viewerPlayerId !== null) {
-    const targetEvent = events.find(
-      (candidate) => candidate.seq === replyToSeq,
-    );
-    if (
-      targetEvent !== undefined &&
-      getSpeechSpeakerId(targetEvent) === viewerPlayerId
-    ) {
-      return true;
-    }
+  if (
+    isReplyToViewer(
+      getSpeechReplyToSeq(event),
+      viewerPlayerId,
+      events,
+      speakerBySeq,
+    )
+  ) {
+    return true;
   }
 
   const content = getSpeechContent(event);
@@ -166,6 +167,7 @@ export function isHighPriorityEvent(
   event: VisibleEvent,
   viewerPlayerId: PlayerId | null,
   events: readonly VisibleEvent[],
+  speakerBySeq?: ReadonlyMap<number, PlayerId>,
 ): boolean {
   switch (event.payload.kind) {
     case "phase_changed":
@@ -181,21 +183,12 @@ export function isHighPriorityEvent(
       break;
   }
 
-  if (viewerPlayerId === null) {
-    return false;
-  }
-
-  const replyToSeq = getSpeechReplyToSeq(event);
-  if (replyToSeq === undefined) {
-    return false;
-  }
-
-  const targetEvent = events.find((candidate) => candidate.seq === replyToSeq);
-  if (targetEvent === undefined) {
-    return false;
-  }
-
-  return getSpeechSpeakerId(targetEvent) === viewerPlayerId;
+  return isReplyToViewer(
+    getSpeechReplyToSeq(event),
+    viewerPlayerId,
+    events,
+    speakerBySeq,
+  );
 }
 
 function clampTimeoutSeconds(raw: number | undefined): number {
@@ -222,67 +215,6 @@ function clampDeadlineLeadMs(raw: number | undefined): number {
   return Math.min(Math.max(value, 1), 120) * 1_000;
 }
 
-async function fetchIncrementalVisibleEvents(
-  apiClient: MolfApiClient,
-  villageId: VillageId,
-  previous: FetchedVisibleEvents | number,
-  maxPages = 20,
-): Promise<FetchedVisibleEvents> {
-  const afterSeq = typeof previous === "number" ? previous : previous.latestSeq;
-  let cursor = afterSeq;
-  let latestSeq = afterSeq;
-  let trustedSystemState: TrustedSystemState | null =
-    typeof previous === "number" ? null : previous.trustedSystemState;
-  const baseEvents = typeof previous === "number" ? [] : previous.events;
-  const appended: VisibleEvent[] = [];
-  let truncated = typeof previous === "number" ? false : previous.truncated;
-
-  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
-    const page = await apiClient.getEvents(villageId, {
-      afterSeq: cursor,
-      limit: 500,
-    });
-    latestSeq = Math.max(latestSeq, page.latestSeq);
-    trustedSystemState = page.trustedSystemState;
-
-    if (page.events.length === 0) {
-      truncated = typeof previous === "number" ? false : truncated;
-      break;
-    }
-
-    for (const event of page.events) {
-      if (event.seq > afterSeq) {
-        appended.push(event);
-      }
-    }
-
-    const lastEvent = page.events[page.events.length - 1];
-    if (!page.hasMoreEvents || lastEvent === undefined) {
-      truncated = false;
-      break;
-    }
-    if (lastEvent.seq <= cursor) {
-      truncated = true;
-      break;
-    }
-    cursor = lastEvent.seq;
-    if (pageIndex === maxPages - 1) {
-      truncated = true;
-    }
-  }
-
-  if (trustedSystemState === null) {
-    throw new Error("getEvents did not return trustedSystemState");
-  }
-
-  return {
-    latestSeq,
-    trustedSystemState,
-    events: appended.length === 0 ? baseEvents : [...baseEvents, ...appended],
-    truncated,
-  };
-}
-
 function mergeVisibleEvents(
   existing: readonly VisibleEvent[],
   incoming: readonly VisibleEvent[],
@@ -290,6 +222,30 @@ function mergeVisibleEvents(
 ): readonly VisibleEvent[] {
   if (incoming.length === 0) {
     return existing;
+  }
+  let lastSeq =
+    existing.length > 0
+      ? (existing[existing.length - 1]?.seq ?? minSeqExclusive)
+      : minSeqExclusive;
+  const tail: VisibleEvent[] = [];
+  let isMonotonic = true;
+  for (const ev of incoming) {
+    if (ev.seq <= minSeqExclusive) {
+      continue;
+    }
+    if (ev.seq > lastSeq) {
+      tail.push(ev);
+      lastSeq = ev.seq;
+    } else {
+      isMonotonic = false;
+      break;
+    }
+  }
+  if (isMonotonic) {
+    if (tail.length === 0) {
+      return existing;
+    }
+    return existing.length === 0 ? tail : [...existing, ...tail];
   }
   const seen = new Set<number>();
   for (const ev of existing) {
@@ -312,6 +268,7 @@ function shouldWakeImmediatelyLegacy(
   newEvents: readonly VisibleEvent[],
   fetched: FetchedVisibleEvents,
   minBatchEvents: number,
+  speakerBySeq?: ReadonlyMap<number, PlayerId>,
 ): boolean {
   if (newEvents.length === 0) {
     return false;
@@ -322,17 +279,12 @@ function shouldWakeImmediatelyLegacy(
   if (newEvents.length >= minBatchEvents) {
     return true;
   }
-  const status = fetched.trustedSystemState.status;
-  if (
-    status === "epilogue" ||
-    status === "archived" ||
-    status === "abandoned"
-  ) {
+  if (isTerminalVillageStatus(fetched.trustedSystemState.status)) {
     return true;
   }
   const viewerPlayerId = fetched.trustedSystemState.you.playerId;
   return newEvents.some((event) =>
-    isHighPriorityEvent(event, viewerPlayerId, fetched.events),
+    isHighPriorityEvent(event, viewerPlayerId, fetched.events, speakerBySeq),
   );
 }
 
@@ -375,6 +327,7 @@ export function evaluateWakeCondition(params: {
   readonly lastNewSpeechAtMs: number | null;
   readonly timing: WaitTimingConfig;
   readonly batchMaxWaitSeconds?: number | undefined;
+  readonly speakerBySeq?: ReadonlyMap<number, PlayerId> | undefined;
 }): WakeOnCondition | null {
   const {
     wakeOnSet,
@@ -386,6 +339,7 @@ export function evaluateWakeCondition(params: {
     lastNewSpeechAtMs,
     timing,
     batchMaxWaitSeconds,
+    speakerBySeq,
   } = params;
   const state = fetched.trustedSystemState;
   const viewerId = state.you.playerId;
@@ -403,9 +357,7 @@ export function evaluateWakeCondition(params: {
 
   if (
     wakeOnSet.has("game_end") &&
-    (state.status === "epilogue" ||
-      state.status === "archived" ||
-      state.status === "abandoned" ||
+    (isTerminalVillageStatus(state.status) ||
       newEvents.some((e) => e.payload.kind === "game_ended"))
   ) {
     return "game_end";
@@ -467,7 +419,13 @@ export function evaluateWakeCondition(params: {
   if (
     wakeOnSet.has("mention_or_question") &&
     newEvents.some((e) =>
-      isMentionOrQuestionForViewer(e, viewerId, viewerName, fetched.events),
+      isMentionOrQuestionForViewer(
+        e,
+        viewerId,
+        viewerName,
+        fetched.events,
+        speakerBySeq,
+      ),
     )
   ) {
     return "mention_or_question";
@@ -641,7 +599,9 @@ export async function waitForVillageEvents(
   const sleep = input.sleepImpl ?? defaultSleep;
   const now = input.nowImpl ?? Date.now;
   const useAdaptiveBackoff =
-    input.timing?.pollIntervalMs === undefined && input.sleepImpl === undefined;
+    input.timing?.adaptiveBackoff ??
+    (input.timing?.pollIntervalMs === undefined &&
+      input.sleepImpl === undefined);
 
   const timing: WaitTimingConfig = {
     debounceMs: input.timing?.debounceMs ?? WAIT_DEFAULTS.debounceMs,
@@ -661,6 +621,8 @@ export async function waitForVillageEvents(
   let fetched: FetchedVisibleEvents | null = null;
   let newEvents: VisibleEvent[] = [];
   let newSpeeches: VisibleEvent[] = [];
+  const speakerBySeq = new Map<number, PlayerId>();
+  let prevIndexedEvents: readonly VisibleEvent[] | null = null;
 
   let firstNewEventAt: number | null = null;
   let lastNewEventAt: number | null = null;
@@ -672,10 +634,36 @@ export async function waitForVillageEvents(
 
   let matchedWakeReason: WakeOnCondition | null = null;
 
+  const updateSpeakerIndex = (events: readonly VisibleEvent[]): void => {
+    const startIdx =
+      prevIndexedEvents !== null &&
+      events.length >= prevIndexedEvents.length &&
+      (prevIndexedEvents.length === 0 ||
+        events[prevIndexedEvents.length - 1] ===
+          prevIndexedEvents[prevIndexedEvents.length - 1])
+        ? prevIndexedEvents.length
+        : 0;
+    if (startIdx === 0) {
+      speakerBySeq.clear();
+    }
+    for (let i = startIdx; i < events.length; i += 1) {
+      const event = events[i];
+      if (event === undefined) {
+        continue;
+      }
+      const speakerId = getSpeechSpeakerId(event);
+      if (speakerId !== null) {
+        speakerBySeq.set(event.seq, speakerId);
+      }
+    }
+    prevIndexedEvents = events;
+  };
+
   const applyFetchedSnapshot = (
     nextFetched: FetchedVisibleEvents,
   ): FetchedVisibleEvents => {
     fetched = nextFetched;
+    updateSpeakerIndex(nextFetched.events);
     newEvents = nextFetched.events.filter((e) => e.seq > input.afterSeq);
     newSpeeches = newEvents.filter(isSpeechEvent);
     const observedAt = now();
@@ -711,11 +699,17 @@ export async function waitForVillageEvents(
         lastNewSpeechAtMs: lastNewSpeechAt,
         timing,
         batchMaxWaitSeconds: input.batchMaxWaitSeconds,
+        speakerBySeq,
       });
       return matchedWakeReason !== null;
     }
     if (
-      shouldWakeImmediatelyLegacy(newEvents, fetched, timing.minBatchEvents)
+      shouldWakeImmediatelyLegacy(
+        newEvents,
+        fetched,
+        timing.minBatchEvents,
+        speakerBySeq,
+      )
     ) {
       return true;
     }

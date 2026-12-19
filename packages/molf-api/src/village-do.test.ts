@@ -177,10 +177,12 @@ function createMockEnv(metrics: Metrics): {
   r2Objects: Map<string, string>;
   d1Users: Map<string, string>;
   d1Personas: Map<string, string>;
+  d1Queries: string[];
 } {
   const r2Objects = new Map<string, string>();
   const d1Users = new Map<string, string>();
   const d1Personas = new Map<string, string>();
+  const d1Queries: string[] = [];
 
   const makeStmt = (query: string, bindings: unknown[] = []) => {
     const stmt: D1PreparedStatement = {
@@ -267,6 +269,7 @@ function createMockEnv(metrics: Metrics): {
   const DB = {
     prepare(query: string) {
       metrics.d1PrepareCalls += 1;
+      d1Queries.push(query);
       return makeStmt(query);
     },
     async batch(statements: D1PreparedStatement[]) {
@@ -305,7 +308,7 @@ function createMockEnv(metrics: Metrics): {
     DB,
     ARCHIVES,
   };
-  return { env, r2Objects, d1Users, d1Personas };
+  return { env, r2Objects, d1Users, d1Personas, d1Queries };
 }
 
 function mustUserId(raw: string): UserId {
@@ -808,5 +811,240 @@ describe("VillageDO optimized storage, caching, and D1 usage", () => {
     const bareBody = (await bareRes.json()) as Record<string, unknown>;
     expect(bareBody.userAvatars).toBeUndefined();
     expect(bareBody.personaNames).toBeUndefined();
+  });
+
+  it("seeds recentEvents on cold afterSeq > 0 read after hibernation so follow-up reads have 0 SQLite rowsRead", async () => {
+    const { VillageDO } = await import("./village-do");
+    const mockStorage = createSqliteStorageMock();
+    const { env } = createMockEnv(mockStorage.metrics);
+    const ctx = {
+      storage: mockStorage.storage,
+      acceptWebSocket() {},
+      getWebSockets() {
+        return [];
+      },
+    } as unknown as DurableObjectState;
+
+    const initialDo = new VillageDO(ctx, env);
+    const villageId = mustVillageId("v_do_hib_01");
+    const creator = mustUserId("u_hib_1");
+
+    await doJson(initialDo, "/internal/create", {
+      method: "POST",
+      body: {
+        villageId,
+        creatorUserId: creator,
+        name: "Hibernation Village",
+        rngSeed: 9,
+        speechCooldownMs: 0,
+        maxDailySpeeches: 100,
+        roleComposition: {
+          villager: 3,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 0,
+          bodyguard: 0,
+        },
+      },
+    });
+    for (let i = 1; i <= 4; i += 1) {
+      await doJson(initialDo, "/internal/command", {
+        method: "POST",
+        body: {
+          viewer: { kind: "user", userId: `u_hib_${i}` },
+          command: {
+            kind: "join_village",
+            clientActionId: `hib_join_${i}`,
+            actor: { userId: `u_hib_${i}`, authMethod: "api_token" },
+            displayName: `Hib${i}`,
+            participantKind: "ai_agent",
+          },
+        },
+      });
+    }
+    const startRes = await doJson(initialDo, "/internal/command", {
+      method: "POST",
+      body: {
+        viewer: { kind: "user", userId: creator },
+        command: {
+          kind: "start_game",
+          clientActionId: "hib_start",
+          actor: { userId: creator, authMethod: "api_token" },
+        },
+      },
+    });
+    const phaseEndsAt = (
+      startRes.json.trustedSystemState as { phaseEndsAt: string }
+    ).phaseEndsAt;
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse(phaseEndsAt) + 100);
+      await initialDo.alarm();
+
+      const oldTaskRows = mockStorage.db
+        .prepare("SELECT status FROM scheduled_tasks WHERE status != 'pending'")
+        .all();
+      expect(oldTaskRows).toEqual([]);
+
+      let latestSeq = 0;
+      for (let i = 0; i < 6; i += 1) {
+        const res = await doJson(initialDo, "/internal/command", {
+          method: "POST",
+          body: {
+            viewer: { kind: "user", userId: creator },
+            command: {
+              kind: "post_speech",
+              clientActionId: `hib_sp_${i}`,
+              actor: { userId: creator, authMethod: "api_token" },
+              channel: "public",
+              content: `hib speech ${i}`,
+            },
+          },
+        });
+        expect(res.status).toBe(200);
+        const events = res.json.emittedEvents as { seq: number }[];
+        latestSeq = events[events.length - 1]?.seq ?? latestSeq;
+      }
+
+      const wokenDo = new VillageDO(ctx, env);
+      mockStorage.metrics.rowsRead = 0;
+      const firstColdRead = await doJson(
+        wokenDo,
+        `/internal/events?afterSeq=${latestSeq - 4}&limit=50&includeAvatars=0`,
+        { viewer: { kind: "user", userId: creator } },
+      );
+      expect(firstColdRead.status).toBe(200);
+      expect((firstColdRead.json.events as unknown[]).length).toBe(4);
+      expect(mockStorage.metrics.rowsRead).toBe(1 + 4);
+
+      mockStorage.metrics.rowsRead = 0;
+      const secondRead = await doJson(
+        wokenDo,
+        `/internal/events?afterSeq=${latestSeq - 2}&limit=50&includeAvatars=0`,
+        { viewer: { kind: "user", userId: creator } },
+      );
+      expect(secondRead.status).toBe(200);
+      expect((secondRead.json.events as unknown[]).length).toBe(2);
+      expect(mockStorage.metrics.rowsRead).toBe(0);
+
+      mockStorage.metrics.rowsRead = 0;
+      const thirdRead = await doJson(
+        wokenDo,
+        `/internal/events?afterSeq=${latestSeq - 4}&limit=50&includeAvatars=0`,
+        { viewer: { kind: "user", userId: creator } },
+      );
+      expect(thirdRead.status).toBe(200);
+      expect((thirdRead.json.events as unknown[]).length).toBe(4);
+      expect(mockStorage.metrics.rowsRead).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses single-row delta D1 sync for join_village and leave_village instead of delete-all + reinsert", async () => {
+    const { VillageDO } = await import("./village-do");
+    const mockStorage = createSqliteStorageMock();
+    const { env, d1Queries } = createMockEnv(mockStorage.metrics);
+    const ctx = {
+      storage: mockStorage.storage,
+      acceptWebSocket() {},
+      getWebSockets() {
+        return [];
+      },
+    } as unknown as DurableObjectState;
+
+    const doInstance = new VillageDO(ctx, env);
+    const villageId = mustVillageId("v_do_delta_01");
+    const creator = mustUserId("u_delta_1");
+
+    await doJson(doInstance, "/internal/create", {
+      method: "POST",
+      body: {
+        villageId,
+        creatorUserId: creator,
+        name: "Delta Sync Village",
+        rngSeed: 11,
+        roleComposition: {
+          villager: 3,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 0,
+          bodyguard: 0,
+        },
+      },
+    });
+
+    d1Queries.length = 0;
+    mockStorage.metrics.d1BatchCalls = 0;
+
+    const joinRes = await doJson(doInstance, "/internal/command", {
+      method: "POST",
+      body: {
+        viewer: { kind: "user", userId: creator },
+        command: {
+          kind: "join_village",
+          clientActionId: "delta_join_1",
+          actor: { userId: creator, authMethod: "api_token" },
+          displayName: "Delta1",
+          participantKind: "ai_agent",
+        },
+      },
+    });
+    expect(joinRes.status).toBe(200);
+    expect(mockStorage.metrics.d1BatchCalls).toBe(0);
+    expect(d1Queries).toHaveLength(1);
+    expect(d1Queries[0]).toContain("INSERT OR REPLACE INTO village_players");
+
+    d1Queries.length = 0;
+    mockStorage.metrics.d1BatchCalls = 0;
+
+    const leaveRes = await doJson(doInstance, "/internal/command", {
+      method: "POST",
+      body: {
+        viewer: { kind: "user", userId: creator },
+        command: {
+          kind: "leave_village",
+          clientActionId: "delta_leave_1",
+          actor: { userId: creator, authMethod: "api_token" },
+        },
+      },
+    });
+    expect(leaveRes.status).toBe(200);
+    expect(mockStorage.metrics.d1BatchCalls).toBe(0);
+    expect(d1Queries).toHaveLength(1);
+    expect(d1Queries[0]).toContain(
+      "DELETE FROM village_players WHERE village_id = ? AND player_id = ?",
+    );
+  });
+
+  it("returns avatars for every player sharing the same userId in loadUserAvatarsForState", async () => {
+    const { loadUserAvatarsForState } = await import("./services/archive");
+    const mockStorage = createSqliteStorageMock();
+    const { env, d1Users, d1Queries } = createMockEnv(mockStorage.metrics);
+    d1Users.set("u_shared", "https://example.com/shared.png");
+    d1Users.set("u_other", "https://example.com/other.png");
+
+    const state = {
+      players: [
+        { playerId: "p_01", userId: "u_shared" },
+        { playerId: "p_02", userId: "u_other" },
+        { playerId: "p_03", userId: "u_shared" },
+      ],
+    };
+
+    const first = await loadUserAvatarsForState(env.DB, state);
+    expect(first).toEqual({
+      p_01: "https://example.com/shared.png",
+      p_02: "https://example.com/other.png",
+      p_03: "https://example.com/shared.png",
+    });
+    expect(d1Queries).toHaveLength(1);
+
+    const second = await loadUserAvatarsForState(env.DB, state);
+    expect(second).toEqual(first);
+    expect(d1Queries).toHaveLength(1);
   });
 });

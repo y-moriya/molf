@@ -1,13 +1,10 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isPlainObject, TOKEN_PREFIX } from "@molf/engine";
+import { writeFileAtomicSync } from "./atomic-fs";
+
+const TOKEN_REDACT_RE = new RegExp(`${TOKEN_PREFIX}[a-zA-Z0-9_-]+`, "g");
 
 export const DEFAULT_MOLF_MCP_URL = "http://127.0.0.1:8788/mcp";
 
@@ -39,10 +36,7 @@ export function redactSecrets(
   text: string,
   extraSecrets: readonly (string | undefined)[] = [],
 ): string {
-  let redacted = text.replace(
-    /molf_tok_[a-zA-Z0-9_-]+/g,
-    "molf_tok_[REDACTED]",
-  );
+  let redacted = text.replace(TOKEN_REDACT_RE, `${TOKEN_PREFIX}[REDACTED]`);
   redacted = redacted.replace(
     /MOLF-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}/gi,
     "MOLF-[REDACTED]",
@@ -60,9 +54,6 @@ export function saveRunnerConfig(
   config: RunnerConfig,
   configPath = getDefaultRunnerConfigPath(),
 ): void {
-  const dir = dirname(configPath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
   const payload = {
     mcpUrl: config.mcpUrl,
     ...(config.token !== undefined ? { token: config.token } : {}),
@@ -72,11 +63,12 @@ export function saveRunnerConfig(
     ...(config.llmApiKey !== undefined ? { llmApiKey: config.llmApiKey } : {}),
     ...(config.llmModel !== undefined ? { llmModel: config.llmModel } : {}),
   };
-  writeFileSync(configPath, `${JSON.stringify(payload, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  chmodSync(configPath, 0o600);
+  writeFileAtomicSync(
+    configPath,
+    `${JSON.stringify(payload, null, 2)}\n`,
+    0o600,
+  );
+  chmodSync(dirname(configPath), 0o700);
 }
 
 export function loadRunnerConfigFile(
@@ -85,20 +77,28 @@ export function loadRunnerConfigFile(
   if (!existsSync(configPath)) {
     return {};
   }
-  const raw = readFileSync(configPath, "utf8");
-  const parsed: unknown = JSON.parse(raw);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  let parsed: unknown;
+  try {
+    const raw = readFileSync(configPath, "utf8");
+    parsed = JSON.parse(raw);
+  } catch {
     return {};
   }
-  const obj = parsed as Record<string, unknown>;
+  if (!isPlainObject(parsed)) {
+    return {};
+  }
   return {
-    ...(typeof obj.mcpUrl === "string" ? { mcpUrl: obj.mcpUrl } : {}),
-    ...(typeof obj.token === "string" ? { token: obj.token } : {}),
-    ...(typeof obj.llmEndpoint === "string"
-      ? { llmEndpoint: obj.llmEndpoint }
+    ...(typeof parsed.mcpUrl === "string" ? { mcpUrl: parsed.mcpUrl } : {}),
+    ...(typeof parsed.token === "string" ? { token: parsed.token } : {}),
+    ...(typeof parsed.llmEndpoint === "string"
+      ? { llmEndpoint: parsed.llmEndpoint }
       : {}),
-    ...(typeof obj.llmApiKey === "string" ? { llmApiKey: obj.llmApiKey } : {}),
-    ...(typeof obj.llmModel === "string" ? { llmModel: obj.llmModel } : {}),
+    ...(typeof parsed.llmApiKey === "string"
+      ? { llmApiKey: parsed.llmApiKey }
+      : {}),
+    ...(typeof parsed.llmModel === "string"
+      ? { llmModel: parsed.llmModel }
+      : {}),
   };
 }
 

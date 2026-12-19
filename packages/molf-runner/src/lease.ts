@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   mkdirSync,
@@ -8,9 +8,34 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { isPlainObject } from "@molf/engine";
 
 export interface VillageLease {
   release(): void;
+}
+
+interface LeasePayload {
+  readonly pid: number | null;
+  readonly ownerToken: string | null;
+  readonly raw: string;
+}
+
+function readLeasePayload(path: string): LeasePayload | null {
+  try {
+    const raw = readFileSync(path, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      return { pid: null, ownerToken: null, raw };
+    }
+    return {
+      pid: typeof parsed.pid === "number" ? parsed.pid : null,
+      ownerToken:
+        typeof parsed.ownerToken === "string" ? parsed.ownerToken : null,
+      raw,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -42,15 +67,23 @@ export class VillageLeaseManager {
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     } catch {
-      // リース基点を作れない環境では排他を諦めて続行する（同プロセス内はMapで排他）
       return { release: () => undefined };
     }
+    const ownerToken = randomUUID();
     const content = `${JSON.stringify({
       pid: process.pid,
+      ownerToken,
       villageId,
       acquiredAt: new Date().toISOString(),
     })}\n`;
     const release = (): void => {
+      const current = readLeasePayload(path);
+      if (current === null) {
+        return;
+      }
+      if (current.ownerToken !== ownerToken) {
+        return;
+      }
       try {
         unlinkSync(path);
       } catch {
@@ -70,24 +103,17 @@ export class VillageLeaseManager {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
           return { release: () => undefined };
         }
-        let holderPid: number | null = null;
-        try {
-          const holder: unknown = JSON.parse(readFileSync(path, "utf8"));
-          if (
-            typeof holder === "object" &&
-            holder !== null &&
-            typeof (holder as { pid?: unknown }).pid === "number"
-          ) {
-            holderPid = (holder as { pid: number }).pid;
-          }
-        } catch {
-          holderPid = null;
-        }
+        const holder = readLeasePayload(path);
+        const holderPid = holder?.pid ?? null;
         if (
           holderPid !== null &&
           holderPid !== process.pid &&
           isProcessAlive(holderPid)
         ) {
+          return null;
+        }
+        const recheck = readLeasePayload(path);
+        if (recheck !== null && holder !== null && recheck.raw !== holder.raw) {
           return null;
         }
         try {

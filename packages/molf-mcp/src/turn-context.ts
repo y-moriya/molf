@@ -17,18 +17,20 @@ import {
   type SituationTag,
 } from "@molf/persona";
 import {
-  computeNextActionHint,
-  computeStateHash,
   escapeUntrustedMessage,
   extractClaimedResults,
   extractRoleClaims,
+  makePlayerNameMap,
+  type StructuredClaimResult,
+  type StructuredRoleClaim,
+} from "./claim-extractor";
+import {
+  computeNextActionHint,
+  computeStateHash,
   extractSystemMessages,
   extractUntrustedPlayerMessages,
   extractVoteHistory,
-  makePlayerNameMap,
   type NextActionHint,
-  type StructuredClaimResult,
-  type StructuredRoleClaim,
   type StructuredVoteBallot,
   type StructuredVoteCount,
   type StructuredVoteDay,
@@ -222,10 +224,11 @@ export function computeContradictionHints(input: {
   readonly voteHistory: readonly StructuredVoteDay[];
   readonly claims: readonly StructuredRoleClaim[];
   readonly claimedResults: readonly StructuredClaimResult[];
+  readonly playerNameMap?: ReadonlyMap<PlayerId, string> | undefined;
 }): readonly ContradictionHint[] {
-  const { state, voteHistory, claims, claimedResults } = input;
+  const { state, voteHistory, claims, claimedResults, playerNameMap } = input;
   const hints: ContradictionHint[] = [];
-  const names = makePlayerNameMap(state.players);
+  const names = playerNameMap ?? makePlayerNameMap(state.players);
   const aliveSet = new Set(
     state.players.filter((p) => p.alive).map((p) => p.playerId),
   );
@@ -403,15 +406,61 @@ export function buildTurnContextPacket(
     ? Math.max(0, Math.round((phaseEndsAtMs - nowMs) / 1000))
     : null;
 
-  const voteHistory = extractVoteHistory(allEvents);
-  const claims = extractRoleClaims(allEvents, state.players);
+  const playerNameMap = makePlayerNameMap(state.players);
+  const publicSpeechEvents: VisibleEvent[] = [];
+  const dayDigestEvents: VisibleEvent[] = [];
+  const systemMessageEvents: VisibleEvent[] = [];
+  const voteEvents: VisibleEvent[] = [];
+  const speakerBySeq = new Map<EventSeq, PlayerId>();
+  const todaySpeechEvents: VisibleEvent[] = [];
+
+  for (const event of allEvents) {
+    if ("speakerId" in event.payload) {
+      speakerBySeq.set(event.seq, event.payload.speakerId);
+    }
+    switch (event.payload.kind) {
+      case "speech_public":
+        publicSpeechEvents.push(event);
+        if (event.dayNumber === state.dayNumber) {
+          todaySpeechEvents.push(event);
+        }
+        break;
+      case "speech_wolf":
+      case "speech_grave":
+      case "speech_monologue":
+        if (event.dayNumber === state.dayNumber) {
+          todaySpeechEvents.push(event);
+        }
+        break;
+      case "day_digest":
+        dayDigestEvents.push(event);
+        break;
+      case "system_message":
+        systemMessageEvents.push(event);
+        break;
+      case "vote_tallied":
+      case "player_executed":
+        voteEvents.push(event);
+        break;
+      default:
+        break;
+    }
+  }
+
+  const voteHistory = extractVoteHistory(voteEvents);
+  const claims = extractRoleClaims(
+    publicSpeechEvents,
+    state.players,
+    playerNameMap,
+  );
   const claimedResults = extractClaimedResults(
-    allEvents,
+    publicSpeechEvents,
     state.players,
     claims,
+    playerNameMap,
   );
   const dayDigests = enrichDayDigests(
-    allEvents,
+    dayDigestEvents,
     state,
     claims,
     claimedResults,
@@ -422,6 +471,7 @@ export function buildTurnContextPacket(
     voteHistory,
     claims,
     claimedResults,
+    playerNameMap,
   });
   const nextActionHint = computeNextActionHint(state, allEvents);
 
@@ -468,33 +518,28 @@ export function buildTurnContextPacket(
     situation,
   });
 
-  const allMessages = extractUntrustedPlayerMessages(allEvents, state.players);
-  const fullTodaySpeeches: TurnContextSpeech[] = allMessages
-    .filter((m) => m.dayNumber === state.dayNumber)
-    .map((m) => ({
-      seq: m.seq,
-      phase: m.phase,
-      channel: m.channel,
-      speakerId: m.speakerId,
-      speakerName: m.speakerName,
-      content: escapeUntrustedMessage(m.content),
-      ...(m.replyToSeq !== undefined ? { replyToSeq: m.replyToSeq } : {}),
-    }));
+  const fullTodaySpeeches: TurnContextSpeech[] = extractUntrustedPlayerMessages(
+    todaySpeechEvents,
+    state.players,
+    playerNameMap,
+  ).map((m) => ({
+    seq: m.seq,
+    phase: m.phase,
+    channel: m.channel,
+    speakerId: m.speakerId,
+    speakerName: m.speakerName,
+    content: escapeUntrustedMessage(m.content),
+    ...(m.replyToSeq !== undefined ? { replyToSeq: m.replyToSeq } : {}),
+  }));
 
   const selfId = state.you.playerId;
-  const selfName =
-    selfId !== null
-      ? (state.players.find((p) => p.playerId === selfId)?.displayName ?? null)
-      : null;
+  const selfName = selfId !== null ? (playerNameMap.get(selfId) ?? null) : null;
 
   const stateHash = computeStateHash(state);
-  const systemMessages = extractSystemMessages(allEvents, nowMs).slice(-5);
-  const speakerBySeq = new Map<EventSeq, PlayerId>();
-  for (const event of allEvents) {
-    if ("speakerId" in event.payload) {
-      speakerBySeq.set(event.seq, event.payload.speakerId);
-    }
-  }
+  const systemMessages = extractSystemMessages(
+    systemMessageEvents,
+    nowMs,
+  ).slice(-5);
 
   const buildPacketWithSpeeches = (
     speeches: readonly TurnContextSpeech[],
@@ -574,7 +619,10 @@ export function buildTurnContextPacket(
   const prepared: PreparedSpeech[] = fullTodaySpeeches.map((speech) => ({
     speech,
     isSelfRef: isSpeechReferencingSelf(speech, selfId, selfName, speakerBySeq),
-    approxTokens: estimateTokens(JSON.stringify(speech)) + 1,
+    approxTokens:
+      Math.ceil(
+        (speech.content.length * 1.5 + speech.speakerName.length + 72) / 3,
+      ) + 1,
   }));
 
   let totalSpeechTokens = 0;
@@ -632,20 +680,51 @@ export function buildTurnContextPacket(
   );
 
   if (packet.budget.estimatedTokens > maxTokens && selectedEntries.length > 0) {
-    let remaining = selectedEntries;
-    while (packet.budget.estimatedTokens > maxTokens && remaining.length > 0) {
-      const nonMentionIndex = remaining.findIndex((entry) => !entry.isSelfRef);
-      const dropIndex = Math.max(nonMentionIndex, 0);
-      remaining = [
-        ...remaining.slice(0, dropIndex),
-        ...remaining.slice(dropIndex + 1),
-      ];
-      omittedOlderSpeechCount += 1;
-      packet = buildPacketWithSpeeches(
-        remaining.map((entry) => entry.speech),
-        omittedOlderSpeechCount,
-      );
+    const nonMentionIndices: number[] = [];
+    const mentionIndices: number[] = [];
+    for (let i = 0; i < selectedEntries.length; i += 1) {
+      if (selectedEntries[i]?.isSelfRef) {
+        mentionIndices.push(i);
+      } else {
+        nonMentionIndices.push(i);
+      }
     }
+    const dropOrder = [...nonMentionIndices, ...mentionIndices];
+
+    const buildWithoutFirstK = (k: number): TurnContextPacket => {
+      const droppedIndices = new Set<number>();
+      for (let i = 0; i < k; i += 1) {
+        const idx = dropOrder[i];
+        if (idx !== undefined) {
+          droppedIndices.add(idx);
+        }
+      }
+      const kept: TurnContextSpeech[] = [];
+      for (let i = 0; i < selectedEntries.length; i += 1) {
+        if (!droppedIndices.has(i)) {
+          const entry = selectedEntries[i];
+          if (entry !== undefined) {
+            kept.push(entry.speech);
+          }
+        }
+      }
+      return buildPacketWithSpeeches(kept, omittedOlderSpeechCount + k);
+    };
+
+    let lo = 1;
+    let hi = selectedEntries.length;
+    let bestPacket = buildWithoutFirstK(hi);
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const candidate = buildWithoutFirstK(mid);
+      if (candidate.budget.estimatedTokens <= maxTokens) {
+        bestPacket = candidate;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    packet = bestPacket;
   }
 
   return packet;

@@ -21,7 +21,6 @@ import {
 import type { Env } from "../env";
 import {
   errorCodeToHttpStatus,
-  isPlainObject,
   parseJsonUnknown,
   parseVillageStatusValue,
 } from "../validation";
@@ -420,8 +419,4 @@ export function resolveServerApiVersion(env: Env): string {
   return override !== undefined && override.length > 0
     ? override
     : MOLF_API_VERSION;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return isPlainObject(value);
 }

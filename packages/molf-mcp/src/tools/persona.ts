@@ -217,7 +217,9 @@ export function registerPersonaTools(
           activePersonaId: listed.activePersonaId,
           fallbackVanillaId: VANILLA_PERSONA_ID,
         };
-        return makeJsonToolResult(payload);
+        return makeJsonToolResult(payload, undefined, {
+          toolName: "list_personas",
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }
@@ -256,6 +258,7 @@ export function registerPersonaTools(
         return makeJsonToolResult(
           { persona, isActive, personaPrompt },
           personaPrompt,
+          { toolName: "get_persona" },
         );
       } catch (error) {
         return handleCaughtToolError(error);
@@ -292,6 +295,7 @@ export function registerPersonaTools(
       return makeJsonToolResult(
         { draft: result.value, previewPrompt },
         `Created persona draft ${result.value.id}.\n\n${previewPrompt}`,
+        { toolName: "create_persona_draft" },
       );
     },
   );
@@ -355,6 +359,7 @@ export function registerPersonaTools(
         return makeJsonToolResult(
           { draft: updated.value, previewPrompt },
           `Updated persona draft ${updated.value.id}.\n\n${previewPrompt}`,
+          { toolName: "update_persona_draft" },
         );
       } catch (error) {
         return handleCaughtToolError(error);
@@ -387,6 +392,7 @@ export function registerPersonaTools(
       return makeJsonToolResult(
         { valid: true, persona: parsed.value, previewPrompt },
         previewPrompt,
+        { toolName: "preview_persona" },
       );
     },
   );
@@ -423,7 +429,9 @@ export function registerPersonaTools(
             : {}),
           clientActionId,
         });
-        return makeJsonToolResult(saved);
+        return makeJsonToolResult(saved, undefined, {
+          toolName: "save_persona",
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }
@@ -454,7 +462,9 @@ export function registerPersonaTools(
           );
         }
         const result = await apiClient.deletePersona(personaId);
-        return makeJsonToolResult(result);
+        return makeJsonToolResult(result, undefined, {
+          toolName: "delete_persona",
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }

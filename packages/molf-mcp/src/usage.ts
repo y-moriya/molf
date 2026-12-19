@@ -25,8 +25,10 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(asciiCount / 4 + nonAsciiCount * 1.1));
 }
 
+const TEXT_ENCODER = new TextEncoder();
+
 export function measureUtf8Bytes(text: string): number {
-  return new TextEncoder().encode(text).length;
+  return TEXT_ENCODER.encode(text).length;
 }
 
 export interface McpUsageRecord {
@@ -80,6 +82,7 @@ function accumulateBucket(
 
 export class McpUsageRecorder {
   private readonly records: McpUsageRecord[] = [];
+  private head = 0;
   private readonly maxRecords: number;
 
   constructor(maxRecords = 5000) {
@@ -110,23 +113,38 @@ export class McpUsageRecorder {
       recordedAt: input.nowIso ?? new Date().toISOString(),
     };
     this.records.push(entry);
-    if (this.records.length > this.maxRecords) {
-      this.records.shift();
+    if (this.records.length - this.head > this.maxRecords) {
+      this.head += 1;
+      if (
+        this.head >= this.maxRecords &&
+        this.head * 2 >= this.records.length
+      ) {
+        this.records.splice(0, this.head);
+        this.head = 0;
+      }
     }
     return entry;
   }
 
   clear(): void {
     this.records.length = 0;
+    this.head = 0;
   }
 
   summarize(filter?: {
     readonly villageId?: string | undefined;
   }): McpUsageSummary {
-    const filtered =
-      filter?.villageId !== undefined
-        ? this.records.filter((r) => r.villageId === filter.villageId)
-        : this.records;
+    const filterVillageId = filter?.villageId;
+    const filtered: McpUsageRecord[] = [];
+    for (let i = this.head; i < this.records.length; i += 1) {
+      const record = this.records[i];
+      if (
+        record !== undefined &&
+        (filterVillageId === undefined || record.villageId === filterVillageId)
+      ) {
+        filtered.push(record);
+      }
+    }
 
     let totalBytes = 0;
     let totalEstimatedTokens = 0;
@@ -178,7 +196,7 @@ export class McpUsageRecorder {
       byPlayer: Object.fromEntries(byPlayer),
       byPhase: Object.fromEntries(byPhase),
       byTool: Object.fromEntries(byTool),
-      records: [...filtered],
+      records: filtered,
     };
   }
 }

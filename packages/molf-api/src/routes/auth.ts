@@ -28,7 +28,11 @@ import {
   runInBackground,
   setUserAvatarUrl,
 } from "../http/context";
-import { isPlainObject, parseSetAvatarUrlBody } from "../validation";
+import {
+  isPlainObject,
+  parseJsonUnknown,
+  parseSetAvatarUrlBody,
+} from "../validation";
 
 interface OAuthTxPayload {
   readonly state: string;
@@ -94,12 +98,31 @@ function buildAuthErrorRedirect(
   return new Response(null, { status: 302, headers });
 }
 
+const DISCORD_FETCH_TIMEOUT_MS = 10_000;
+
+function resolveDiscordCredentials(c: AppContext): {
+  readonly clientId: string;
+  readonly clientSecret: string;
+} | null {
+  const clientId = c.env.DISCORD_CLIENT_ID?.trim();
+  const clientSecret = c.env.DISCORD_CLIENT_SECRET?.trim();
+  if (
+    clientId === undefined ||
+    clientId.length === 0 ||
+    clientSecret === undefined ||
+    clientSecret.length === 0
+  ) {
+    return null;
+  }
+  return { clientId, clientSecret };
+}
+
 function parseOAuthTxCookie(raw: string | undefined): OAuthTxPayload | null {
   if (raw === undefined || raw.length === 0) {
     return null;
   }
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed = parseJsonUnknown(raw);
     if (!isPlainObject(parsed)) {
       return null;
     }
@@ -125,20 +148,15 @@ function parseOAuthTxCookie(raw: string | undefined): OAuthTxPayload | null {
 export const authRoutes = new Hono<{ Bindings: Env }>();
 
 authRoutes.get("/auth/discord", async (c) => {
-  const clientId = c.env.DISCORD_CLIENT_ID?.trim();
-  const clientSecret = c.env.DISCORD_CLIENT_SECRET?.trim();
-  if (
-    clientId === undefined ||
-    clientId.length === 0 ||
-    clientSecret === undefined ||
-    clientSecret.length === 0
-  ) {
+  const credentials = resolveDiscordCredentials(c);
+  if (credentials === null) {
     return errorJson(c, {
       code: "CONFLICT_ACTION",
       message: "Discord OAuth is not configured on this server",
       retryable: false,
     });
   }
+  const { clientId } = credentials;
 
   const state = generateRandomHex(24);
   const verifierBytes = new Uint8Array(48);
@@ -181,20 +199,15 @@ authRoutes.get("/auth/discord", async (c) => {
 
 authRoutes.get("/auth/discord/callback", async (c) => {
   const useHostPrefix = isHttpsRequest(c.req.raw, c.env.UI_ORIGIN);
-  const clientId = c.env.DISCORD_CLIENT_ID?.trim();
-  const clientSecret = c.env.DISCORD_CLIENT_SECRET?.trim();
-  if (
-    clientId === undefined ||
-    clientId.length === 0 ||
-    clientSecret === undefined ||
-    clientSecret.length === 0
-  ) {
+  const credentials = resolveDiscordCredentials(c);
+  if (credentials === null) {
     return errorJson(c, {
       code: "CONFLICT_ACTION",
       message: "Discord OAuth is not configured on this server",
       retryable: false,
     });
   }
+  const { clientId, clientSecret } = credentials;
 
   const oauthError = c.req.query("error");
   if (oauthError !== undefined && oauthError.length > 0) {
@@ -240,6 +253,7 @@ authRoutes.get("/auth/discord/callback", async (c) => {
         redirect_uri: redirectUri,
         code_verifier: tx.codeVerifier,
       }).toString(),
+      signal: AbortSignal.timeout(DISCORD_FETCH_TIMEOUT_MS),
     });
     if (!tokenRes.ok) {
       return buildAuthErrorRedirect(c, "oauth_token_exchange_failed", true);
@@ -263,6 +277,7 @@ authRoutes.get("/auth/discord/callback", async (c) => {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
+      signal: AbortSignal.timeout(DISCORD_FETCH_TIMEOUT_MS),
     });
     if (!meRes.ok) {
       return buildAuthErrorRedirect(c, "oauth_profile_failed", true);

@@ -7,7 +7,7 @@ import { registerPersonaTools } from "./tools/persona";
 import { registerResourcesAndPrompts } from "./tools/resources-prompts";
 import { registerVillageTools } from "./tools/village";
 import type { McpUsageRecorder } from "./usage";
-import type { WaitTimingConfig } from "./wait";
+import type { WaitTimingConfig } from "./wait-constants";
 
 export interface CreateMolfMcpServerOptions {
   readonly apiClient: MolfApiClient;

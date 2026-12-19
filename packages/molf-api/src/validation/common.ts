@@ -4,12 +4,12 @@ import {
   CAMP_IDS,
   type CampId,
   type DailyHistoryEntry,
-  ERROR_CODES,
   type ErrorCode,
   EVENT_PHASES,
   type EventPhase,
   GAME_PHASES,
   type GamePhase,
+  isPlainObject,
   NIGHT_ACTION_KINDS,
   type NightActionKind,
   PARTICIPANT_KINDS,
@@ -55,11 +55,7 @@ export function validationError(
   };
 }
 
-export function isPlainObject(
-  value: unknown,
-): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+export { isPlainObject };
 
 export function isNonNegativeSafeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -80,10 +76,6 @@ function parseTupleMember<const T extends readonly string[]>(
   return typeof value === "string" && tuple.includes(value)
     ? (value as T[number])
     : null;
-}
-
-export function parseErrorCode(value: unknown): ErrorCode | null {
-  return parseTupleMember(ERROR_CODES, value);
 }
 
 export function parseRoleId(value: unknown): RoleId | null {

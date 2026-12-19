@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import {
   checkApiVersionCompatibility,
+  isPlainObject,
   MOLF_API_VERSION,
   MOLF_API_VERSION_HEADER,
   MOLF_CLIENT_API_VERSION_HEADER,
@@ -79,10 +80,6 @@ export interface DiagnoseConnectionOptions {
   readonly fetchImpl?: typeof fetch | undefined;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 async function readJsonRecord(
   response: Response,
 ): Promise<Record<string, unknown> | null> {
@@ -92,7 +89,7 @@ async function readJsonRecord(
       return null;
     }
     const parsed: unknown = JSON.parse(text);
-    return isPlainRecord(parsed) ? parsed : null;
+    return isPlainObject(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -178,7 +175,7 @@ export async function exchangeDeviceCodeViaMcp(
   }
 
   const metadata =
-    body !== null && isPlainRecord(body.metadata) ? body.metadata : null;
+    body !== null && isPlainObject(body.metadata) ? body.metadata : null;
   const tokenPrefix =
     getStringField(body, "tokenPrefix") ??
     getStringField(metadata, "tokenPrefix") ??
@@ -306,7 +303,7 @@ function extractUpstreamApiVersion(
   response: Response,
   body: Record<string, unknown> | null,
 ): string | undefined {
-  if (body !== null && isPlainRecord(body.upstream)) {
+  if (body !== null && isPlainObject(body.upstream)) {
     const fromUpstream = getStringField(body.upstream, "apiVersion");
     if (fromUpstream !== undefined) {
       return fromUpstream;

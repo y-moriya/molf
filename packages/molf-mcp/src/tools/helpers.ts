@@ -1,6 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   type EventPhase,
+  isPlainObject,
   NIGHT_ACTION_KINDS,
   type PlayerId,
   parseClientActionId,
@@ -19,7 +20,7 @@ import {
   RESPONSE_FORMATS,
   type ResponseFormat,
 } from "../usage";
-import { WAKE_ON_CONDITIONS, type WaitTimingConfig } from "../wait";
+import { WAKE_ON_CONDITIONS, type WaitTimingConfig } from "../wait-constants";
 
 export const ROLE_ID_ENUM = zEnum(ROLE_IDS);
 export const JOINABLE_PARTICIPANT_KIND_ENUM = zEnum(["ai_agent", "bot"]);
@@ -53,10 +54,6 @@ export interface McpToolDeps {
   readonly makeJsonToolResult: MakeJsonToolResult;
 }
 
-function toStructuredRecord(value: object): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(value));
-}
-
 export function makeJsonToolResult(
   payload: object,
   textOverride?: string,
@@ -64,27 +61,33 @@ export function makeJsonToolResult(
 ): CallToolResult {
   const format: ResponseFormat = options?.responseFormat ?? "legacy";
   let text: string;
+  let serializedPayload: string | undefined;
   let includeStructured = true;
 
   if (format === "text_only") {
-    text = JSON.stringify(payload);
+    serializedPayload = JSON.stringify(payload);
+    text = serializedPayload;
     includeStructured = false;
   } else if (format === "compact_structured") {
-    text = options?.compactSummary ?? JSON.stringify(payload);
+    if (options?.compactSummary !== undefined) {
+      text = options.compactSummary;
+    } else {
+      serializedPayload = JSON.stringify(payload);
+      text = serializedPayload;
+    }
     includeStructured = true;
   } else {
     text = textOverride ?? JSON.stringify(payload, null, 2);
     includeStructured = true;
   }
 
-  const structured = includeStructured
-    ? toStructuredRecord(payload)
-    : undefined;
+  const structured =
+    includeStructured && isPlainObject(payload) ? payload : undefined;
 
   if (options?.usageRecorder !== undefined) {
     const serializedForUsage =
       structured !== undefined
-        ? `${text}\n${JSON.stringify(structured)}`
+        ? `${text}\n${serializedPayload ?? JSON.stringify(structured)}`
         : text;
     options.usageRecorder.record({
       villageId: options.villageId,

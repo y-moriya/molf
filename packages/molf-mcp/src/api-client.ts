@@ -9,6 +9,7 @@ import {
   type EventPhase,
   type EventSeq,
   type GameEventEnvelope,
+  isPlainObject,
   type JoinableParticipantKind,
   type JoinedVillageSummary,
   MOLF_API_VERSION,
@@ -77,6 +78,7 @@ export interface CreateVillageResult {
 export interface EventsPageResult {
   readonly latestSeq: number;
   readonly hasMoreEvents: boolean;
+  readonly nextAfterSeq?: number | undefined;
   readonly trustedSystemState: TrustedSystemState;
   readonly events: readonly VisibleEvent[];
 }
@@ -369,10 +371,6 @@ export type ExchangeDeviceAuthCodeResult =
       readonly body: Record<string, unknown>;
       readonly serverApiVersion?: string | undefined;
     };
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function parseErrorCode(value: unknown): ErrorCode {
   return ERROR_CODES.find((code) => code === value) ?? "VALIDATION_ERROR";

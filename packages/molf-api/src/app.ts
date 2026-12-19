@@ -53,9 +53,8 @@ app.use(
 );
 
 app.use("*", async (c, next) => {
-  const url = new URL(c.req.url);
   const clientApiVersion = c.req.header(MOLF_CLIENT_API_VERSION_HEADER);
-  if (clientApiVersion !== undefined && url.pathname !== "/health") {
+  if (clientApiVersion !== undefined && c.req.path !== "/health") {
     const serverApiVersion = resolveServerApiVersion(c.env);
     const check = checkApiVersionCompatibility(
       clientApiVersion,

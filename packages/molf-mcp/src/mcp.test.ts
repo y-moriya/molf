@@ -48,6 +48,7 @@ import {
   extractClaimedResults,
   extractRoleClaims,
   extractVoteHistory,
+  fetchAllVisibleEvents,
 } from "./context";
 import { createMolfMcpFetchHandler } from "./handler";
 import { runExternalAgentMatch } from "./runner";
@@ -3375,7 +3376,26 @@ describe("DO optimization: WebSocket push wait and single-fetch get_events", () 
 
   it("village-rules resource calls getSnapshot once with { afterSeq: 0, limit: 5 } and never calls getEvents", async () => {
     const villageId = mustVillageId("v_rules_snapshot");
-    const state = makeBaseState({ villageId, phase: "day", dayNumber: 2 });
+    const roleComposition: Readonly<Record<RoleId, number>> = {
+      villager: 2,
+      werewolf: 1,
+      madman: 0,
+      seer: 1,
+      medium: 0,
+      bodyguard: 1,
+    };
+    const state = makeBaseState({
+      villageId,
+      phase: "day",
+      dayNumber: 2,
+      config: {
+        roleComposition,
+        dayDurationMs: 300_000,
+        voteDurationMs: 60_000,
+        nightDurationMs: 60_000,
+        openVote: true,
+      },
+    });
     const createdEvent = makeTestEvent(
       1,
       0,
@@ -3385,14 +3405,7 @@ describe("DO optimization: WebSocket push wait and single-fetch get_events", () 
         name: "ルール確認村",
         creatorUserId: mustUserId("u_creator_01"),
         maxPlayers: 5,
-        roleComposition: {
-          villager: 2,
-          werewolf: 1,
-          madman: 0,
-          seer: 1,
-          medium: 0,
-          bodyguard: 1,
-        },
+        roleComposition,
       },
       villageId,
     );
@@ -3628,5 +3641,356 @@ describe("DO optimization: WebSocket push wait and single-fetch get_events", () 
         expect(current).toBeGreaterThan(previous);
       }
     }
+  });
+
+  it("fetchAllVisibleEvents and waitForVillageEvents advance past empty pages using nextAfterSeq", async () => {
+    const villageId = mustVillageId("v_next_after_seq");
+    const p1 = makePlayerId(1);
+    const state = makeBaseState({ villageId, phase: "day", dayNumber: 1 });
+    const visibleTailEvent = makeTestEvent(
+      12,
+      1,
+      "day",
+      {
+        kind: "speech_public",
+        speakerId: p1,
+        content: "不可視ページを越えた後の発言です。",
+      },
+      villageId,
+    );
+
+    const allCursors: number[] = [];
+    const apiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async () => ({
+        latestSeq: 12,
+        hasMoreEvents: false,
+        trustedSystemState: state,
+        events: [],
+      }),
+      getEvents: async (_vId, input) => {
+        const afterSeq = input?.afterSeq ?? 0;
+        allCursors.push(afterSeq);
+        if (afterSeq === 0) {
+          return {
+            latestSeq: 12,
+            hasMoreEvents: true,
+            nextAfterSeq: 10,
+            trustedSystemState: state,
+            events: [],
+          };
+        }
+        if (afterSeq === 10) {
+          return {
+            latestSeq: 12,
+            hasMoreEvents: false,
+            nextAfterSeq: 12,
+            trustedSystemState: state,
+            events: [visibleTailEvent],
+          };
+        }
+        return {
+          latestSeq: 12,
+          hasMoreEvents: false,
+          nextAfterSeq: afterSeq,
+          trustedSystemState: state,
+          events: [],
+        };
+      },
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => ({ persona: VANILLA_PERSONA }),
+      getPersona: async () => ({ persona: VANILLA_PERSONA }),
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const fetched = await fetchAllVisibleEvents(apiClient, villageId);
+    expect(allCursors).toEqual([0, 10]);
+    expect(fetched.truncated).toBe(false);
+    expect(fetched.events.map((e) => Number(e.seq))).toEqual([12]);
+
+    allCursors.length = 0;
+    let currentNow = 1_000;
+    const waited = await waitForVillageEvents({
+      apiClient,
+      villageId,
+      afterSeq: 0,
+      timeoutSeconds: 5,
+      wakeOn: ["speech_batch"],
+      includeState: false,
+      nowImpl: () => currentNow,
+      sleepImpl: async (ms) => {
+        currentNow += ms;
+      },
+    });
+    expect(allCursors.slice(0, 2)).toEqual([0, 10]);
+    expect(waited.structuredContent.events.map((e) => Number(e.seq))).toEqual([
+      12,
+    ]);
+  });
+
+  it("village-rules resource and play_werewolf prompt return updated trustedSystemState.config instead of stale village_created", async () => {
+    const villageId = mustVillageId("v_rules_updated_cfg");
+    const updatedComposition: Readonly<Record<RoleId, number>> = {
+      villager: 3,
+      werewolf: 1,
+      madman: 1,
+      seer: 1,
+      medium: 1,
+      bodyguard: 0,
+    };
+    const state = makeBaseState({
+      villageId,
+      status: "recruiting",
+      phase: "recruiting",
+      dayNumber: 0,
+      config: {
+        roleComposition: updatedComposition,
+        dayDurationMs: 180_000,
+        voteDurationMs: 45_000,
+        nightDurationMs: 30_000,
+        openVote: false,
+      },
+    });
+    const staleCreatedEvent = makeTestEvent(
+      1,
+      0,
+      "recruiting",
+      {
+        kind: "village_created",
+        name: "設定変更後の村",
+        creatorUserId: mustUserId("u_creator_01"),
+        maxPlayers: 5,
+        roleComposition: {
+          villager: 2,
+          werewolf: 1,
+          madman: 0,
+          seer: 1,
+          medium: 0,
+          bodyguard: 1,
+        },
+      },
+      villageId,
+    );
+
+    const apiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async () => ({
+        latestSeq: 2,
+        hasMoreEvents: false,
+        trustedSystemState: state,
+        events: [staleCreatedEvent],
+      }),
+      getEvents: async () => {
+        throw new Error("unused");
+      },
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => ({ persona: VANILLA_PERSONA }),
+      getPersona: async () => ({ persona: VANILLA_PERSONA }),
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const handler = createMolfMcpFetchHandler({
+      apiBaseUrl: "http://127.0.0.1:8787",
+      apiClientFactory: () => apiClient,
+    });
+    const client = new Client(
+      { name: "test-rules-updated", version: "0.1.0" },
+      { capabilities: {} },
+    );
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        fetch: async (input, init) => {
+          const req = new Request(input, init);
+          req.headers.set("Authorization", "Bearer molf_tok_test_rules_cfg");
+          return handler(req);
+        },
+      },
+    );
+    await client.connect(transport);
+    try {
+      const resource = await client.readResource({
+        uri: `molf://villages/${villageId}/rules`,
+      });
+      const parsed = JSON.parse(
+        (resource.contents[0] as { text: string }).text,
+      ) as {
+        maxPlayers: number;
+        roleComposition: Record<RoleId, number>;
+        dayDurationMs: number;
+        voteDurationMs: number;
+        nightDurationMs: number;
+        openVote: boolean;
+      };
+      expect(parsed.maxPlayers).toBe(7);
+      expect(parsed.roleComposition).toEqual(updatedComposition);
+      expect(parsed.dayDurationMs).toBe(180_000);
+      expect(parsed.voteDurationMs).toBe(45_000);
+      expect(parsed.nightDurationMs).toBe(30_000);
+      expect(parsed.openVote).toBe(false);
+
+      const prompt = await client.getPrompt({
+        name: "play_werewolf",
+        arguments: { villageId },
+      });
+      const promptText =
+        (prompt.messages[0]?.content as { text?: string } | undefined)?.text ??
+        "";
+      expect(promptText).toContain(JSON.stringify(updatedComposition));
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("waitForVillageEvents applies adaptive backoff when timing.adaptiveBackoff is true", async () => {
+    const villageId = mustVillageId("v_adaptive_backoff");
+    const state = makeBaseState({
+      villageId,
+      phase: "day",
+      dayNumber: 1,
+      phaseEndsAt: null,
+    });
+    const sleeps: number[] = [];
+    let currentNow = 0;
+
+    const apiClient: MolfApiClient = {
+      listVillages: async () => ({ villages: [] }),
+      listJoinedVillages: async () => ({ villages: [] }),
+      createVillage: async () => {
+        throw new Error("unused");
+      },
+      getSnapshot: async () => ({
+        latestSeq: 5,
+        hasMoreEvents: false,
+        trustedSystemState: state,
+        events: [],
+      }),
+      getEvents: async () => ({
+        latestSeq: 5,
+        hasMoreEvents: false,
+        trustedSystemState: state,
+        events: [],
+      }),
+      joinVillage: async () => {
+        throw new Error("unused");
+      },
+      setAvatarUrl: async () => {
+        throw new Error("unused");
+      },
+      startVillage: async () => {
+        throw new Error("unused");
+      },
+      updateVillageSettings: async () => {
+        throw new Error("unused");
+      },
+      postSpeech: async () => {
+        throw new Error("unused");
+      },
+      castVote: async () => {
+        throw new Error("unused");
+      },
+      submitNightAction: async () => {
+        throw new Error("unused");
+      },
+      getArchive: async () => {
+        throw new Error("unused");
+      },
+      listPersonas: async () => ({ personas: [], activePersonaId: null }),
+      getActivePersona: async () => ({ persona: VANILLA_PERSONA }),
+      getPersona: async () => ({ persona: VANILLA_PERSONA }),
+      savePersona: async () => {
+        throw new Error("unused");
+      },
+      deletePersona: async () => {
+        throw new Error("unused");
+      },
+    };
+
+    const result = await waitForVillageEvents({
+      apiClient,
+      villageId,
+      afterSeq: 5,
+      timeoutSeconds: 15,
+      wakeOn: ["phase_change"],
+      includeState: false,
+      timing: {
+        pollIntervalMs: 250,
+        adaptiveBackoff: true,
+      },
+      nowImpl: () => currentNow,
+      sleepImpl: async (ms) => {
+        sleeps.push(ms);
+        currentNow += ms;
+      },
+    });
+
+    expect(result.structuredContent.timedOut).toBe(true);
+    expect(sleeps).toEqual([1_000, 2_000, 4_000, 5_000, 3_000]);
   });
 });

@@ -1,9 +1,11 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
+  isPlainObject,
   MOLF_API_VERSION,
   MOLF_API_VERSION_HEADER,
   MOLF_CLIENT_API_VERSION_HEADER,
   MOLF_MCP_VERSION,
+  TOKEN_PREFIX,
 } from "@molf/engine";
 import {
   checkUpstreamApiHealth,
@@ -13,9 +15,7 @@ import {
 } from "./api-client";
 import { createMolfMcpServer } from "./server";
 import type { McpUsageRecorder } from "./usage";
-import type { WaitTimingConfig } from "./wait";
-
-const TOKEN_PREFIX = "molf_tok_";
+import type { WaitTimingConfig } from "./wait-constants";
 
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "Access-Control-Allow-Origin": "*",
@@ -52,10 +52,6 @@ export function extractValidatedBearerToken(
     return null;
   }
   return token;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function jsonResponse(

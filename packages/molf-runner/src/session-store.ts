@@ -1,12 +1,8 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isPlainObject } from "@molf/engine";
+import { writeFileAtomicSync } from "./atomic-fs";
 
 /**
  * 参加済み村の永続記録。ランナー再起動時の自動再開と不在警告に使う。
@@ -33,10 +29,10 @@ export function getDefaultSessionStorePath(homeDir = homedir()): string {
 }
 
 function parseStoredSession(raw: unknown): StoredVillageSession | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  if (!isPlainObject(raw)) {
     return null;
   }
-  const obj = raw as Record<string, unknown>;
+  const obj = raw;
   const villageId = obj.villageId;
   const playerId = obj.playerId;
   const displayName = obj.displayName;
@@ -86,14 +82,12 @@ export function saveStoredSessions(
   sessions: readonly StoredVillageSession[],
   storePath = getDefaultSessionStorePath(),
 ): void {
-  const dir = dirname(storePath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-  writeFileSync(storePath, `${JSON.stringify(sessions, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  chmodSync(storePath, 0o600);
+  writeFileAtomicSync(
+    storePath,
+    `${JSON.stringify(sessions, null, 2)}\n`,
+    0o600,
+  );
+  chmodSync(dirname(storePath), 0o700);
 }
 
 export function upsertStoredSession(

@@ -2,10 +2,11 @@ import {
   type ApiError,
   type Principal,
   parseUserId,
+  TOKEN_PREFIX,
   type Viewer,
 } from "@molf/engine";
 
-export const TOKEN_PREFIX = "molf_tok_";
+export { TOKEN_PREFIX };
 export const SESSION_PREFIX = "molf_ses_";
 export const REQUIRED_TOKEN_SCOPE = "village:participate";
 export const DEVICE_CODE_PREFIX = "MOLF";

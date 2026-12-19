@@ -4,11 +4,8 @@ import {
   type PlayerId,
   SPEECH_CHANNELS,
 } from "@molf/engine";
-import {
-  estimateTokens,
-  measureUtf8Bytes,
-  type TurnContextPacket,
-} from "@molf/mcp";
+import type { TurnContextPacket } from "@molf/mcp/turn-context";
+import { estimateTokens, measureUtf8Bytes } from "@molf/mcp/usage";
 import { PERSONA_LIMITS } from "@molf/persona";
 import { z } from "zod";
 import { redactSecrets } from "./config";
@@ -435,12 +432,12 @@ export class DeterministicRuleLlmAdapter implements RunnerLlmAdapter {
       });
     }
 
-    const decision = LLM_ACTION_OUTPUT_SCHEMA.parse({
+    const decision: LlmDecisionOutput = {
       speeches,
       vote,
       nightAction,
       notebookPatch: suspicions.length > 0 ? { suspicions } : null,
-    });
+    };
 
     return {
       adapterKind: this.kind,

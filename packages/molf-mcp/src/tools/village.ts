@@ -152,7 +152,9 @@ export function registerVillageTools(
           ...(args.status !== undefined ? { status: args.status } : {}),
           ...(args.limit !== undefined ? { limit: args.limit } : {}),
         });
-        return makeJsonToolResult(result);
+        return makeJsonToolResult(result, undefined, {
+          toolName: "list_villages",
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }
@@ -173,7 +175,9 @@ export function registerVillageTools(
           ...(args.status !== undefined ? { status: args.status } : {}),
           ...(args.limit !== undefined ? { limit: args.limit } : {}),
         });
-        return makeJsonToolResult(result);
+        return makeJsonToolResult(result, undefined, {
+          toolName: "list_joined_villages",
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }
@@ -219,7 +223,12 @@ export function registerVillageTools(
             : {}),
           clientActionId,
         });
-        return makeJsonToolResult(result);
+        return makeJsonToolResult(result, undefined, {
+          toolName: "create_village",
+          villageId: result.villageId,
+          phase: result.trustedSystemState.phase,
+          dayNumber: result.trustedSystemState.dayNumber,
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }
@@ -289,7 +298,12 @@ export function registerVillageTools(
             clientActionId,
           },
         );
-        return makeJsonToolResult(result);
+        return makeJsonToolResult(result, undefined, {
+          toolName: "update_village_settings",
+          villageId: result.villageId,
+          phase: result.trustedSystemState.phase,
+          dayNumber: result.trustedSystemState.dayNumber,
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }
@@ -427,7 +441,12 @@ export function registerVillageTools(
         const started = await apiClient.startVillage(villageIdOrErr, {
           clientActionId,
         });
-        return makeJsonToolResult(started);
+        return makeJsonToolResult(started, undefined, {
+          toolName: "start_village",
+          villageId: started.villageId,
+          phase: started.phase,
+          dayNumber: started.dayNumber,
+        });
       } catch (error) {
         return handleCaughtToolError(error);
       }

@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import type { TurnContextPacket } from "@molf/mcp";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isPlainObject } from "@molf/engine";
+import type { TurnContextPacket } from "@molf/mcp/turn-context";
+import { writeFileAtomicSync } from "./atomic-fs";
 import { getDefaultNotebookDir } from "./config";
 
 export const NOTEBOOK_LIMITS = {
@@ -104,16 +106,16 @@ export function loadNotebook(
   if (!existsSync(filePath)) {
     return createEmptyNotebook(villageId);
   }
-  const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    (parsed as Record<string, unknown>).schemaVersion !== 1
-  ) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(filePath, "utf8"));
+  } catch {
     return createEmptyNotebook(villageId);
   }
-  const notebook = parsed as VillageNotebookState;
+  if (!isPlainObject(parsed) || parsed.schemaVersion !== 1) {
+    return createEmptyNotebook(villageId);
+  }
+  const notebook = parsed as unknown as VillageNotebookState;
   const rawMessages: unknown = notebook.systemMessages;
   const systemMessages = Array.isArray(rawMessages)
     ? rawMessages.filter(
@@ -133,11 +135,10 @@ export function saveNotebook(
   notebookDir?: string,
 ): void {
   const filePath = getNotebookFilePath(state.villageId, notebookDir);
-  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-  writeFileSync(
+  writeFileAtomicSync(
     filePath,
     `${JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2)}\n`,
-    { encoding: "utf8", mode: 0o600 },
+    0o600,
   );
 }
 
@@ -145,7 +146,6 @@ export function syncNotebookWithPacket(
   notebook: VillageNotebookState,
   packet: TurnContextPacket,
 ): VillageNotebookState {
-  const dayChanged = packet.phaseInfo.dayNumber !== notebook.currentDayNumber;
   const trimmedSpeeches = packet.todaySpeeches
     .slice(-NOTEBOOK_LIMITS.maxTodaySpeeches)
     .map((s) => ({
@@ -189,7 +189,7 @@ export function syncNotebookWithPacket(
       roleClaims: packet.fixedLedger.roleClaims,
       claimedResults: packet.fixedLedger.claimedResults,
     },
-    todaySpeeches: dayChanged ? trimmedSpeeches : trimmedSpeeches,
+    todaySpeeches: trimmedSpeeches,
     systemMessages: mergedSystemMessages,
     updatedAt: new Date().toISOString(),
   };

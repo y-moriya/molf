@@ -1,7 +1,7 @@
 {
   "name": "molf-play",
   "version": "0.1.0",
-  "description": "Play online Werewolf on molf via a token-efficient deterministic local driver.",
+  "description": "Play online Werewolf on molf via an LLM-driven local runner with managed sessions and MCP tools.",
   "mcpServers": "./.mcp.json",
   "skills": "./skills/"
 }

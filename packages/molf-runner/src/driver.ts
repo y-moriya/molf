@@ -1,20 +1,30 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type {
-  JoinableParticipantKind,
-  RoleId,
-  TrustedSystemState,
+import {
+  isPlainObject,
+  type JoinableParticipantKind,
+  type RoleId,
+  type TrustedSystemState,
 } from "@molf/engine";
 import {
   buildTurnContextPacket,
-  type NextActionHint,
   type TurnContextPacket,
+} from "@molf/mcp/turn-context";
+
+type NextActionHint = TurnContextPacket["phaseInfo"]["nextActionHint"];
+
+import {
   WAKE_ON_CONDITIONS,
   type WakeOnCondition,
-} from "@molf/mcp";
+} from "@molf/mcp/wait-constants";
 import { VANILLA_PERSONA } from "@molf/persona";
 import { redactSecrets } from "./config";
+import {
+  abortableSleep,
+  isAbortError,
+  withTransientRetry,
+} from "./driver-retry";
 import type { LlmDecisionOutput, RunnerLlmAdapter } from "./llm-adapter";
 import {
   applyNotebookPatch,
@@ -93,8 +103,15 @@ export interface MolfGameDriverResult {
 
 const DEFAULT_WAKE_ON: readonly WakeOnCondition[] = WAKE_ON_CONDITIONS;
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function makeClientActionId(parts: readonly (string | number)[]): string {
+  return parts
+    .map((p) => String(p).replace(/[^a-zA-Z0-9._-]/g, "_"))
+    .join("_")
+    .slice(0, 120);
+}
+
+function notebookSaveKey(notebook: VillageNotebookState): string {
+  return `${notebook.playerId ?? ""}|${notebook.lastSeq}|${notebook.lastStateHash ?? ""}|${notebook.currentDayNumber}|${notebook.usageLogs.length}|${notebook.systemMessages.length}|${notebook.todaySpeeches.length}|${Object.keys(notebook.suspicions).length}`;
 }
 
 export function readToolText(res: unknown): string {
@@ -147,10 +164,6 @@ function isUnknownTurnContextError(message: string): boolean {
   );
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function extractAppliedSeq(res: Record<string, unknown>): number | null {
   if (typeof res.appliedEventSeq === "number") {
     return res.appliedEventSeq;
@@ -182,6 +195,7 @@ type DriverCallToolFn = (
 
 export class MolfGameDriver {
   private stopRequested = false;
+  private abortController = new AbortController();
   private status: DriverSessionStatus;
   private readonly options: MolfGameDriverOptions;
 
@@ -208,6 +222,7 @@ export class MolfGameDriver {
 
   requestStop(): void {
     this.stopRequested = true;
+    this.abortController.abort();
   }
 
   private updateStatus(partial: Partial<DriverSessionStatus>): void {
@@ -311,6 +326,15 @@ export class MolfGameDriver {
           villageId: this.options.villageId,
           actionKind: decision.nightAction.actionKind,
           targetPlayerId: decision.nightAction.targetPlayerId,
+          clientActionId: makeClientActionId([
+            "runner",
+            this.options.villageId,
+            "d",
+            day,
+            "night",
+            decision.nightAction.actionKind,
+            decision.nightAction.targetPlayerId,
+          ]),
           responseFormat: "text_only",
         });
         nightActedDays.add(day);
@@ -332,6 +356,14 @@ export class MolfGameDriver {
         const voteRes = await callTool("cast_vote", {
           villageId: this.options.villageId,
           targetPlayerId: decision.vote.targetPlayerId,
+          clientActionId: makeClientActionId([
+            "runner",
+            this.options.villageId,
+            "d",
+            day,
+            "vote",
+            decision.vote.targetPlayerId,
+          ]),
           responseFormat: "text_only",
         });
         votedDays.add(day);
@@ -344,7 +376,13 @@ export class MolfGameDriver {
       }
     }
 
-    for (const speech of decision.speeches) {
+    for (
+      let speechIdx = 0;
+      speechIdx < decision.speeches.length;
+      speechIdx += 1
+    ) {
+      const speech = decision.speeches[speechIdx];
+      if (speech === undefined) continue;
       if (
         speech.channel === "public" &&
         packet.phaseInfo.phase === "day" &&
@@ -352,7 +390,13 @@ export class MolfGameDriver {
       ) {
         const elapsed = Date.now() - lastSpeechSentAtMs;
         if (elapsed < speechCooldownMs) {
-          await sleep(speechCooldownMs - elapsed);
+          await abortableSleep(
+            speechCooldownMs - elapsed,
+            this.abortController.signal,
+          );
+          if (this.stopRequested) {
+            break;
+          }
         }
       }
       try {
@@ -360,6 +404,17 @@ export class MolfGameDriver {
           villageId: this.options.villageId,
           channel: speech.channel,
           content: speech.content,
+          clientActionId: makeClientActionId([
+            "runner",
+            this.options.villageId,
+            "d",
+            day,
+            packet.phaseInfo.phase,
+            "speech",
+            speech.channel,
+            speechIdx,
+            packet.latestSeq,
+          ]),
           ...(speech.replyToSeq !== undefined
             ? { replyToSeq: speech.replyToSeq }
             : {}),
@@ -382,6 +437,10 @@ export class MolfGameDriver {
   }
 
   async run(): Promise<MolfGameDriverResult> {
+    this.abortController = new AbortController();
+    if (this.stopRequested) {
+      this.abortController.abort();
+    }
     const client = new Client(
       { name: "molf-runner", version: "0.1.0" },
       { capabilities: {} },
@@ -421,6 +480,7 @@ export class MolfGameDriver {
       const res = await client.callTool({ name, arguments: args }, undefined, {
         resetTimeoutOnProgress: true,
         timeout: 60_000,
+        signal: this.abortController.signal,
       });
       const text = readToolText(res);
       if (res.isError === true) {
@@ -433,9 +493,30 @@ export class MolfGameDriver {
       return parseToolPayload(res);
     };
 
+    const callToolWithRetry = async (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<Record<string, unknown>> =>
+      withTransientRetry(() => callTool(name, args), {
+        signal: this.abortController.signal,
+      });
+
+    let lastSavedKey = notebookSaveKey(notebook);
+    const saveNotebookIfChanged = (
+      nextNotebook: VillageNotebookState,
+      force = false,
+    ): void => {
+      const key = notebookSaveKey(nextNotebook);
+      if (!force && key === lastSavedKey) {
+        return;
+      }
+      saveNotebook(nextNotebook, this.options.notebookDir);
+      lastSavedKey = key;
+    };
+
     const fetchTurnContextPacket = async (): Promise<TurnContextPacket> => {
       try {
-        const raw = await callTool("get_turn_context", {
+        const raw = await callToolWithRetry("get_turn_context", {
           villageId: this.options.villageId,
           ...(this.options.personaId !== undefined
             ? { personaId: this.options.personaId }
@@ -516,7 +597,7 @@ export class MolfGameDriver {
 
       const status = packet.phaseInfo.status;
       if (status !== "playing") {
-        saveNotebook(notebook, this.options.notebookDir);
+        saveNotebookIfChanged(notebook);
         return;
       }
 
@@ -571,7 +652,7 @@ export class MolfGameDriver {
       notebook = applied.notebook;
       lastSpeechSentAtMs = applied.lastSpeechSentAtMs;
 
-      saveNotebook(notebook, this.options.notebookDir);
+      saveNotebookIfChanged(notebook, true);
       const usageTotals = summarizeNotebookUsage(notebook);
       this.updateStatus({
         state: "running",
@@ -594,6 +675,12 @@ export class MolfGameDriver {
             villageId: this.options.villageId,
             displayName: this.options.displayName,
             participantKind: this.options.participantKind ?? "ai_agent",
+            clientActionId: makeClientActionId([
+              "runner",
+              this.options.villageId,
+              "join",
+              this.options.displayName,
+            ]),
             ...(this.options.personaId !== undefined
               ? { personaId: this.options.personaId }
               : {}),
@@ -659,26 +746,30 @@ export class MolfGameDriver {
         await executeDecisionTurn("initial_sync", initialPacket);
       }
 
+      const buildStoppedResult = (): MolfGameDriverResult => {
+        const totals = summarizeNotebookUsage(notebook);
+        this.updateStatus({ state: "stopped" });
+        return {
+          villageId: this.options.villageId,
+          playerId: notebook.playerId,
+          finalStatus: "stopped",
+          waitCalls,
+          decisionTurns,
+          ...totals,
+          finalResult: null,
+        };
+      };
+
       const maxIterations = this.options.maxIterations ?? 2000;
       for (let iter = 0; iter < maxIterations; iter += 1) {
         if (this.stopRequested) {
-          const totals = summarizeNotebookUsage(notebook);
-          this.updateStatus({ state: "stopped" });
-          return {
-            villageId: this.options.villageId,
-            playerId: notebook.playerId,
-            finalStatus: "stopped",
-            waitCalls,
-            decisionTurns,
-            ...totals,
-            finalResult: null,
-          };
+          return buildStoppedResult();
         }
 
         waitCalls += 1;
         let waitPayload: Record<string, unknown>;
         try {
-          waitPayload = await callTool("wait_for_events", {
+          waitPayload = await callToolWithRetry("wait_for_events", {
             villageId: this.options.villageId,
             afterSeq: notebook.lastSeq,
             timeoutSeconds: waitTimeoutSeconds,
@@ -695,13 +786,16 @@ export class MolfGameDriver {
               : {}),
           });
         } catch (err) {
+          if (this.stopRequested || isAbortError(err)) {
+            return buildStoppedResult();
+          }
           const msg = err instanceof Error ? err.message : String(err);
           if (
             supportsServerWakeOn &&
             (msg.includes("wakeOn") || msg.includes("VALIDATION_ERROR"))
           ) {
             supportsServerWakeOn = false;
-            waitPayload = await callTool("wait_for_events", {
+            waitPayload = await callToolWithRetry("wait_for_events", {
               villageId: this.options.villageId,
               afterSeq: notebook.lastSeq,
               timeoutSeconds: waitTimeoutSeconds,
@@ -858,7 +952,7 @@ export class MolfGameDriver {
               await executeDecisionTurn("client_deadline_guard");
             }
           }
-          saveNotebook(notebook, this.options.notebookDir);
+          saveNotebookIfChanged(notebook);
         }
       }
 
@@ -866,9 +960,22 @@ export class MolfGameDriver {
         `Driver exceeded maxIterations (${maxIterations}) before village ended`,
       );
     } catch (error) {
+      if (this.stopRequested || isAbortError(error)) {
+        const totals = summarizeNotebookUsage(notebook);
+        this.updateStatus({ state: "stopped" });
+        return {
+          villageId: this.options.villageId,
+          playerId: notebook.playerId,
+          finalStatus: "stopped",
+          waitCalls,
+          decisionTurns,
+          ...totals,
+          finalResult: null,
+        };
+      }
       const safeMessage = redactSecrets(
         error instanceof Error ? error.message : String(error),
-        [this.options.bearerToken, notebook.playerId ?? undefined],
+        [this.options.bearerToken],
       );
       this.updateStatus({
         state: "error",

@@ -50,6 +50,7 @@ import {
 import { VANILLA_PERSONA } from "@molf/persona";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { withTransientRetry } from "./driver-retry";
 import {
   applyNotebookPatch,
   createEmptyNotebook,
@@ -77,6 +78,8 @@ import {
   saveStoredSessions,
   syncNotebookWithPacket,
 } from "./index";
+import { VillageLeaseManager } from "./lease";
+import { getNotebookFilePath } from "./notebook";
 
 function requireParsed<T>(value: T | null, label: string): T {
   if (value === null) {
@@ -2396,4 +2399,272 @@ describe("auto-resume, absence warnings, and village lease", () => {
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
   }, 15_000);
+});
+
+describe("runner reliability & atomic persistence", () => {
+  it("recovers safely from corrupted notebook.json and config.json", () => {
+    const dir = createTempDir();
+    const nbPath = getNotebookFilePath("v_corrupt", dir);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(nbPath, "{ invalid json !!!", "utf8");
+    const recovered = loadNotebook("v_corrupt", dir);
+    expect(recovered.villageId).toBe("v_corrupt");
+    expect(recovered.schemaVersion).toBe(1);
+    expect(recovered.lastSeq).toBe(0);
+
+    const cfgPath = join(dir, "config.json");
+    writeFileSync(cfgPath, "[not valid", "utf8");
+    expect(loadRunnerConfigFile(cfgPath)).toEqual({});
+  });
+
+  it("retries transient 502 errors and succeeds on subsequent attempt", async () => {
+    let attempts = 0;
+    const value = await withTransientRetry(
+      async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          throw new Error("Upstream HTTP 502 Bad Gateway");
+        }
+        return "ok";
+      },
+      { baseDelayMs: 5, maxDelayMs: 10 },
+    );
+    expect(value).toBe("ok");
+    expect(attempts).toBe(3);
+
+    let nonRetryAttempts = 0;
+    await expect(
+      withTransientRetry(
+        async () => {
+          nonRetryAttempts += 1;
+          throw new Error("UNAUTHORIZED");
+        },
+        { baseDelayMs: 5 },
+      ),
+    ).rejects.toThrow("UNAUTHORIZED");
+    expect(nonRetryAttempts).toBe(1);
+  });
+
+  it("protects lease files with ownerToken so stale release cannot delete a newer lease", () => {
+    const dir = createTempDir();
+    const storePath = join(dir, "sessions.json");
+    const mgr = new VillageLeaseManager(storePath);
+    const leasePath = mgr.leasePathFor("v_token_test");
+
+    const lease1 = mgr.acquire("v_token_test");
+    expect(lease1).not.toBeNull();
+
+    writeFileSync(
+      leasePath,
+      JSON.stringify({
+        pid: process.pid,
+        ownerToken: "other-owner-token",
+        villageId: "v_token_test",
+        acquiredAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+
+    lease1?.release();
+    expect(existsSync(leasePath)).toBe(true);
+  });
+
+  it("aborts in-flight wait_for_events immediately on requestStop and sends deterministic clientActionId", async () => {
+    const seenClientActionIds: string[] = [];
+    let waitStarted = false;
+    let driverRef: MolfGameDriver | null = null;
+    const server = createHttpServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      if (rawBody.trim().length === 0) {
+        res.writeHead(405).end();
+        return;
+      }
+      const rpc = JSON.parse(rawBody) as {
+        id?: number;
+        method?: string;
+        params?: { name?: string; arguments?: Record<string, unknown> };
+      };
+      const respond = (result: unknown) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id ?? 1,
+            result,
+          }),
+        );
+      };
+      if (rpc.method === "initialize") {
+        respond({
+          protocolVersion: "2025-03-26",
+          capabilities: { tools: {} },
+          serverInfo: { name: "stub", version: "0.0.1" },
+        });
+        return;
+      }
+      if (rpc.method === "notifications/initialized") {
+        res.writeHead(202).end();
+        return;
+      }
+      if (rpc.method === "tools/call") {
+        const name = rpc.params?.name;
+        const args = rpc.params?.arguments ?? {};
+        if (typeof args.clientActionId === "string") {
+          seenClientActionIds.push(`${name}:${args.clientActionId}`);
+        }
+        if (name === "join_village") {
+          respond({
+            content: [{ type: "text", text: "{}" }],
+            structuredContent: { playerId: "p_1" },
+          });
+          return;
+        }
+        if (name === "get_turn_context") {
+          respond({
+            content: [{ type: "text", text: "{}" }],
+            structuredContent: {
+              packetVersion: 1,
+              villageId: "v_stop_test",
+              latestSeq: 5,
+              stateHash: "hash_1",
+              self: {
+                playerId: "p_1",
+                alive: true,
+                role: "villager",
+                wolfMateIds: [],
+                privateAbilityHistory: [],
+              },
+              phaseInfo: {
+                status: "playing",
+                phase: "day",
+                dayNumber: 2,
+                phaseEndsAt: null,
+                remainingSeconds: 60,
+                nextActionHint: {
+                  suggestedTool: "post_speech",
+                  actionRequired: true,
+                  allowedChannels: ["public"],
+                  requiredNightActionKind: null,
+                  reason: "test",
+                },
+              },
+              aliveTable: [
+                {
+                  playerId: "p_1",
+                  displayName: "Me",
+                  alive: true,
+                  claimedRoles: [],
+                  claimCount: 0,
+                  claimedJudgmentsCount: 0,
+                  selfAbilityResult: null,
+                },
+                {
+                  playerId: "p_2",
+                  displayName: "Other",
+                  alive: true,
+                  claimedRoles: [],
+                  claimCount: 0,
+                  claimedJudgmentsCount: 0,
+                  selfAbilityResult: null,
+                },
+              ],
+              fixedLedger: {
+                dayDigests: [],
+                voteHistory: [],
+                roleClaims: [],
+                claimedResults: [],
+              },
+              contradictionHints: [],
+              untrustedBoundaryNote: "",
+              todaySpeeches: [],
+              systemMessages: [],
+              personaFragment: "",
+              budget: {
+                targetMinTokens: 3000,
+                targetMaxTokens: 5000,
+                maxTokens: 4200,
+                estimatedTokens: 100,
+                truncatedTodaySpeeches: false,
+                omittedOlderSpeechCount: 0,
+                fetchMoreHint: null,
+              },
+            },
+          });
+          return;
+        }
+        if (name === "post_speech") {
+          respond({
+            content: [{ type: "text", text: "{}" }],
+            structuredContent: { appliedEventSeq: 6 },
+          });
+          return;
+        }
+        if (name === "wait_for_events") {
+          waitStarted = true;
+          const stopTimer = setTimeout(() => driverRef?.requestStop(), 30);
+          await new Promise<void>((resolve) => {
+            const doneTimer = setTimeout(resolve, 10_000);
+            req.once("close", () => {
+              clearTimeout(doneTimer);
+              resolve();
+            });
+          });
+          clearTimeout(stopTimer);
+          if (!res.writableEnded && !res.destroyed) {
+            respond({
+              content: [{ type: "text", text: "{}" }],
+              structuredContent: { timedOut: true },
+            });
+          }
+          return;
+        }
+      }
+      respond({});
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const addr = server.address();
+    if (addr === null || typeof addr === "string") {
+      throw new Error("Expected numeric port");
+    }
+    const dir = createTempDir();
+    const driver = new MolfGameDriver({
+      mcpUrl: `http://127.0.0.1:${addr.port}/mcp`,
+      bearerToken: "molf_tok_test_abort_token",
+      villageId: "v_stop_test",
+      displayName: "AbortBot",
+      notebookDir: dir,
+      waitTimeoutSeconds: 30,
+      llmAdapter: new DeterministicRuleLlmAdapter({ seed: 1 }),
+    });
+    driverRef = driver;
+
+    try {
+      const startMs = Date.now();
+      const result = await driver.run();
+      const elapsedMs = Date.now() - startMs;
+      expect(waitStarted).toBe(true);
+      expect(result.finalStatus).toBe("stopped");
+      expect(elapsedMs).toBeLessThan(2_000);
+      expect(
+        seenClientActionIds.some((entry) =>
+          entry.startsWith("join_village:runner_v_stop_test_join_"),
+        ),
+      ).toBe(true);
+      expect(
+        seenClientActionIds.some((entry) =>
+          entry.startsWith("post_speech:runner_v_stop_test_d_2_day_speech_"),
+        ),
+      ).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 10_000);
 });

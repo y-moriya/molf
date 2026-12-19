@@ -1,12 +1,12 @@
-import type {
-  ApiError,
-  ArchiveSummary,
-  GameEventEnvelope,
-  VillageId,
-  VillageState,
+import {
+  type ApiError,
+  type ArchiveSummary,
+  type GameEventEnvelope,
+  isPlainObject,
+  type VillageId,
+  type VillageState,
 } from "@molf/engine";
 import {
-  isPlainObject,
   parseArchiveSummary,
   parseEventsJsonl,
   parseJsonUnknown,
@@ -14,14 +14,65 @@ import {
 } from "../validation";
 
 const ARCHIVE_CACHE_MAX_ENTRIES = 16;
+const ARCHIVE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const ARCHIVE_METADATA_TTL_MS = 60_000;
+const ARCHIVE_METADATA_MAX_ENTRIES = 64;
 
 interface CachedArchiveEntry {
   readonly summary: ArchiveSummary;
   readonly events: readonly GameEventEnvelope[];
   readonly state: VillageState;
+  readonly byteSize: number;
 }
 
-const r2ArchiveCache = new WeakMap<R2Bucket, Map<string, CachedArchiveEntry>>();
+interface BucketArchiveCache {
+  readonly entries: Map<string, CachedArchiveEntry>;
+  totalBytes: number;
+}
+
+interface TtlStringMapEntry {
+  readonly values: Record<string, string>;
+  readonly fetchedAtMs: number;
+}
+
+const r2ArchiveCache = new WeakMap<R2Bucket, BucketArchiveCache>();
+const avatarLookupCache = new WeakMap<
+  D1Database,
+  Map<string, TtlStringMapEntry>
+>();
+const personaNameLookupCache = new WeakMap<
+  D1Database,
+  Map<string, TtlStringMapEntry>
+>();
+
+function getOrCreateTtlMap(
+  store: WeakMap<D1Database, Map<string, TtlStringMapEntry>>,
+  db: D1Database,
+): Map<string, TtlStringMapEntry> {
+  let map = store.get(db);
+  if (map === undefined) {
+    map = new Map();
+    store.set(db, map);
+  }
+  return map;
+}
+
+function setTtlEntry(
+  map: Map<string, TtlStringMapEntry>,
+  key: string,
+  values: Record<string, string>,
+  nowMs: number,
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= ARCHIVE_METADATA_MAX_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, { values, fetchedAtMs: nowMs });
+}
 
 export async function loadArchiveFromR2(
   bucket: R2Bucket | undefined,
@@ -48,10 +99,10 @@ export async function loadArchiveFromR2(
   }
   const prefix = r2Prefix ?? `archives/${villageId}`;
   let bucketCache = r2ArchiveCache.get(bucket);
-  const cached = bucketCache?.get(prefix);
+  const cached = bucketCache?.entries.get(prefix);
   if (bucketCache !== undefined && cached !== undefined) {
-    bucketCache.delete(prefix);
-    bucketCache.set(prefix, cached);
+    bucketCache.entries.delete(prefix);
+    bucketCache.entries.set(prefix, cached);
     return {
       ok: true,
       summary: cached.summary,
@@ -93,17 +144,27 @@ export async function loadArchiveFromR2(
       };
     }
     const state = reconstructStateFromArchive(summary, events);
-    if (bucketCache === undefined) {
-      bucketCache = new Map();
-      r2ArchiveCache.set(bucket, bucketCache);
-    }
-    if (bucketCache.size >= ARCHIVE_CACHE_MAX_ENTRIES) {
-      const oldestKey = bucketCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        bucketCache.delete(oldestKey);
+    const byteSize = (summaryText.length + eventsText.length) * 2;
+    if (byteSize <= ARCHIVE_CACHE_MAX_BYTES) {
+      if (bucketCache === undefined) {
+        bucketCache = { entries: new Map(), totalBytes: 0 };
+        r2ArchiveCache.set(bucket, bucketCache);
       }
+      while (
+        bucketCache.entries.size >= ARCHIVE_CACHE_MAX_ENTRIES ||
+        bucketCache.totalBytes + byteSize > ARCHIVE_CACHE_MAX_BYTES
+      ) {
+        const oldest = bucketCache.entries.entries().next().value;
+        if (oldest === undefined) {
+          break;
+        }
+        const [oldestKey, oldestEntry] = oldest;
+        bucketCache.entries.delete(oldestKey);
+        bucketCache.totalBytes -= oldestEntry.byteSize;
+      }
+      bucketCache.entries.set(prefix, { summary, events, state, byteSize });
+      bucketCache.totalBytes += byteSize;
     }
-    bucketCache.set(prefix, { summary, events, state });
     return { ok: true, summary, events, state };
   } catch {
     return {
@@ -134,45 +195,55 @@ export async function loadUserAvatarsForState(
   if (!isPlainObject(stateObj) || !Array.isArray(stateObj.players)) {
     return {};
   }
-  // playerId -> userId の対応を取り、戻り値は playerId キーで返す。
-  // 投影で userId が伏せられている対戦中でも、DO が解決した場合は
-  // そちらを優先するため、ここは開示済みの場合のフォールバック。
   const pairs: { playerId: string; userId: string }[] = [];
-  const seen = new Set<string>();
+  const uniqueUserIds = new Set<string>();
   for (const player of stateObj.players) {
     if (
       isPlainObject(player) &&
       typeof player.playerId === "string" &&
       player.playerId.length > 0 &&
       typeof player.userId === "string" &&
-      player.userId.length > 0 &&
-      !seen.has(player.userId)
+      player.userId.length > 0
     ) {
-      seen.add(player.userId);
       pairs.push({ playerId: player.playerId, userId: player.userId });
+      uniqueUserIds.add(player.userId);
     }
   }
   if (pairs.length === 0) {
     return {};
   }
 
-  const userIds = pairs.map((p) => p.userId);
-  const placeholders = userIds.map(() => "?").join(", ");
-  const dbRes = await db
-    .prepare(`SELECT id, avatar_url FROM users WHERE id IN (${placeholders})`)
-    .bind(...userIds)
-    .all();
+  const userIds = [...uniqueUserIds];
+  const cacheKey = userIds.slice().sort().join(",");
+  const cacheMap = getOrCreateTtlMap(avatarLookupCache, db);
+  const nowMs = Date.now();
+  const cached = cacheMap.get(cacheKey);
+  let byUserId: Record<string, string>;
+  if (
+    cached !== undefined &&
+    nowMs - cached.fetchedAtMs < ARCHIVE_METADATA_TTL_MS
+  ) {
+    byUserId = cached.values;
+  } else {
+    const placeholders = userIds.map(() => "?").join(", ");
+    const dbRes = await db
+      .prepare(`SELECT id, avatar_url FROM users WHERE id IN (${placeholders})`)
+      .bind(...userIds)
+      .all();
 
-  const byUserId: Record<string, string> = {};
-  for (const row of dbRes.results) {
-    if (
-      typeof row.id === "string" &&
-      typeof row.avatar_url === "string" &&
-      row.avatar_url.length > 0
-    ) {
-      byUserId[row.id] = row.avatar_url;
+    byUserId = {};
+    for (const row of dbRes.results) {
+      if (
+        typeof row.id === "string" &&
+        typeof row.avatar_url === "string" &&
+        row.avatar_url.length > 0
+      ) {
+        byUserId[row.id] = row.avatar_url;
+      }
     }
+    setTtlEntry(cacheMap, cacheKey, byUserId, nowMs);
   }
+
   const avatars: Record<string, string> = {};
   for (const pair of pairs) {
     const url = byUserId[pair.userId];
@@ -203,23 +274,32 @@ export async function loadPersonaNamesForState(
   if (!isPlainObject(stateObj) || !Array.isArray(stateObj.players)) {
     return {};
   }
-  const personaIds: string[] = [];
+  const uniquePersonaIds = new Set<string>();
   for (const entry of stateObj.players) {
     if (!isPlainObject(entry)) {
       continue;
     }
     const personaId = entry.personaId;
-    if (
-      typeof personaId === "string" &&
-      personaId.length > 0 &&
-      !personaIds.includes(personaId)
-    ) {
-      personaIds.push(personaId);
+    if (typeof personaId === "string" && personaId.length > 0) {
+      uniquePersonaIds.add(personaId);
     }
   }
-  if (personaIds.length === 0) {
+  if (uniquePersonaIds.size === 0) {
     return {};
   }
+
+  const personaIds = [...uniquePersonaIds];
+  const cacheKey = personaIds.slice().sort().join(",");
+  const cacheMap = getOrCreateTtlMap(personaNameLookupCache, db);
+  const nowMs = Date.now();
+  const cached = cacheMap.get(cacheKey);
+  if (
+    cached !== undefined &&
+    nowMs - cached.fetchedAtMs < ARCHIVE_METADATA_TTL_MS
+  ) {
+    return cached.values;
+  }
+
   const placeholders = personaIds.map(() => "?").join(", ");
   const rows = await db
     .prepare(`SELECT id, name FROM personas WHERE id IN (${placeholders})`)
@@ -231,6 +311,7 @@ export async function loadPersonaNamesForState(
       result[row.id] = row.name;
     }
   }
+  setTtlEntry(cacheMap, cacheKey, result, nowMs);
   return result;
 }
 

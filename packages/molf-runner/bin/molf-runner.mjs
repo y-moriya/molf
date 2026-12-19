@@ -1,19 +1,6 @@
 #!/usr/bin/env node
 import "./ts-loader.mjs";
 
-const {
-  DeterministicRuleLlmAdapter,
-  diagnoseConnection,
-  ExternalHttpLlmAdapter,
-  getDefaultRunnerConfigPath,
-  MolfGameDriver,
-  redactSecrets,
-  resolveRunnerConfig,
-  runInitCli,
-  runStdioMcpServer,
-  runUninstallCli,
-} = await import("../src/index.ts");
-
 function parseFlagArgs(argv) {
   const flags = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -73,6 +60,10 @@ if (
 }
 
 if (subcommand === "init") {
+  const [{ runInitCli }, { redactSecrets }] = await Promise.all([
+    import("../src/init-cli.ts"),
+    import("../src/config.ts"),
+  ]);
   try {
     const result = await runInitCli({
       configPath: flags.config,
@@ -92,6 +83,7 @@ if (subcommand === "init") {
     process.exit(1);
   }
 } else if (subcommand === "uninstall") {
+  const { runUninstallCli } = await import("../src/init-cli.ts");
   try {
     const result = runUninstallCli({
       configPath: flags.config,
@@ -108,6 +100,13 @@ if (subcommand === "init") {
     process.exit(1);
   }
 } else if (subcommand === "doctor") {
+  const [
+    { diagnoseConnection },
+    { getDefaultRunnerConfigPath, resolveRunnerConfig },
+  ] = await Promise.all([
+    import("../src/auth-exchange.ts"),
+    import("../src/config.ts"),
+  ]);
   const configPath = flags.config ?? getDefaultRunnerConfigPath();
   const config = resolveRunnerConfig({
     mcpUrl: flags["mcp-url"],
@@ -124,6 +123,10 @@ if (subcommand === "init") {
     process.exit(1);
   }
 } else if (subcommand === "serve") {
+  const [{ runStdioMcpServer }, { resolveRunnerConfig }] = await Promise.all([
+    import("../src/mcp-stdio-server.ts"),
+    import("../src/config.ts"),
+  ]);
   const config = resolveRunnerConfig({
     mcpUrl: flags["mcp-url"],
     token: flags.token,
@@ -131,6 +134,15 @@ if (subcommand === "init") {
   });
   await runStdioMcpServer({ config });
 } else if (subcommand === "play") {
+  const [
+    { MolfGameDriver },
+    { DeterministicRuleLlmAdapter, ExternalHttpLlmAdapter },
+    { redactSecrets, resolveRunnerConfig },
+  ] = await Promise.all([
+    import("../src/driver.ts"),
+    import("../src/llm-adapter.ts"),
+    import("../src/config.ts"),
+  ]);
   const villageId = flags.village ?? process.env.MOLF_VILLAGE_ID;
   const config = resolveRunnerConfig({
     mcpUrl: flags["mcp-url"],

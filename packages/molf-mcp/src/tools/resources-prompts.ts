@@ -4,6 +4,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   DEFAULT_VILLAGE_CONFIG_VALUES,
+  getTotalSeats,
   parsePersonaId,
   parseVillageId,
 } from "@molf/engine";
@@ -129,13 +130,16 @@ export function registerResourcesAndPrompts(
           ? createdEvent.payload
           : null;
 
+      const config = fetched.trustedSystemState.config;
       const rulesDoc = {
         villageId,
         name: villageCreated?.name ?? null,
-        maxPlayers:
-          villageCreated?.maxPlayers ??
-          fetched.trustedSystemState.players.length,
-        roleComposition: villageCreated?.roleComposition ?? null,
+        maxPlayers: getTotalSeats(config.roleComposition),
+        roleComposition: config.roleComposition,
+        dayDurationMs: config.dayDurationMs,
+        voteDurationMs: config.voteDurationMs,
+        nightDurationMs: config.nightDurationMs,
+        openVote: config.openVote,
         defaults: DEFAULT_VILLAGE_CONFIG_VALUES,
         mechanics: {
           format: "CARD",
@@ -184,16 +188,11 @@ export function registerResourcesAndPrompts(
           try {
             const snapshot = await apiClient.getSnapshot(villageId, {
               afterSeq: 0,
-              limit: 50,
+              limit: 5,
             });
-            const created = snapshot.events.find(
-              (event) => event.payload.kind === "village_created",
+            const compText = JSON.stringify(
+              snapshot.trustedSystemState.config.roleComposition,
             );
-            const compText =
-              created !== undefined &&
-              created.payload.kind === "village_created"
-                ? JSON.stringify(created.payload.roleComposition)
-                : "不明";
             villageRulesSummary = `村ID: ${villageId} / 状態: ${snapshot.trustedSystemState.status} / 配役: ${compText} / 発言上限: ${DEFAULT_VILLAGE_CONFIG_VALUES.maxSpeechLength}文字・クールダウン${DEFAULT_VILLAGE_CONFIG_VALUES.speechCooldownMs}ms`;
           } catch {
             villageRulesSummary = `村ID: ${villageId}`;
