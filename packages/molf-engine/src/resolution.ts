@@ -1,3 +1,9 @@
+import {
+  createEventBuffer,
+  type EventBuffer,
+  upsertDailyHistory,
+  upsertGuardAbilityRecord,
+} from "./events";
 import { findPlayerById } from "./helpers";
 import { pickOne } from "./rng";
 import { evaluateWinner, ROLE_METADATA } from "./roles";
@@ -5,105 +11,19 @@ import type {
   AbilityHistoryRecord,
   CampId,
   DailyHistoryEntry,
-  EventPhase,
   GameEvent,
   GameEventEnvelope,
   LatestVoteTally,
   PlayerId,
   PlayerState,
-  VillageId,
   VillageState,
-  VisibilityScope,
 } from "./types";
-import { makeEventSeq } from "./types";
+
+export { buildEventEnvelope } from "./events";
 
 export interface ResolutionOutput {
   readonly state: VillageState;
   readonly emittedEvents: readonly GameEventEnvelope[];
-}
-
-interface EventBuffer {
-  readonly occurredAt: string;
-  readonly emitted: GameEventEnvelope[];
-  readonly nextSeq: number;
-  push(
-    visibility: VisibilityScope,
-    payload: GameEvent,
-    phase?: EventPhase,
-    dayNumber?: number,
-  ): void;
-}
-
-function createEventBuffer(
-  state: VillageState,
-  nowMs: number,
-  defaultPhase: EventPhase,
-): EventBuffer {
-  const occurredAt = new Date(nowMs).toISOString();
-  let currentSeq = state.nextSeq;
-  const emitted: GameEventEnvelope[] = [];
-
-  return {
-    occurredAt,
-    emitted,
-    get nextSeq(): number {
-      return currentSeq;
-    },
-    push(
-      visibility: VisibilityScope,
-      payload: GameEvent,
-      phase: EventPhase = defaultPhase,
-      dayNumber: number = state.dayNumber,
-    ): void {
-      const envelope = buildEventEnvelope({
-        seq: currentSeq,
-        villageId: state.villageId,
-        occurredAt,
-        phase,
-        dayNumber,
-        visibility,
-        payload,
-      });
-      currentSeq += 1;
-      emitted.push(envelope);
-    },
-  };
-}
-
-export function buildEventEnvelope(params: {
-  readonly seq: number;
-  readonly villageId: VillageId;
-  readonly occurredAt: string;
-  readonly phase: EventPhase;
-  readonly dayNumber: number;
-  readonly visibility: VisibilityScope;
-  readonly payload: GameEvent;
-}): GameEventEnvelope {
-  return {
-    seq: makeEventSeq(params.seq),
-    villageId: params.villageId,
-    occurredAt: params.occurredAt,
-    phase: params.phase,
-    dayNumber: params.dayNumber,
-    visibility: params.visibility,
-    payload: params.payload,
-  };
-}
-
-export function upsertGuardAbilityRecord(
-  records: readonly AbilityHistoryRecord[],
-  record: AbilityHistoryRecord,
-): AbilityHistoryRecord[] {
-  const idx = records.findIndex(
-    (entry) =>
-      entry.dayNumber === record.dayNumber &&
-      entry.actorPlayerId === record.actorPlayerId &&
-      entry.kind === "guard",
-  );
-  if (idx >= 0) {
-    return records.map((entry, i) => (i === idx ? record : entry));
-  }
-  return [...records, record];
 }
 
 function toNonEmptyArray<T>(items: readonly T[]): readonly [T, ...T[]] | null {
@@ -112,25 +32,6 @@ function toNonEmptyArray<T>(items: readonly T[]): readonly [T, ...T[]] | null {
     return null;
   }
   return [first, ...items.slice(1)];
-}
-
-function upsertDailyHistory(
-  history: readonly DailyHistoryEntry[],
-  dayNumber: number,
-  updater: (existing: DailyHistoryEntry | null) => DailyHistoryEntry,
-): readonly DailyHistoryEntry[] {
-  let found = false;
-  const next = history.map((entry) => {
-    if (entry.dayNumber === dayNumber) {
-      found = true;
-      return updater(entry);
-    }
-    return entry;
-  });
-  if (!found) {
-    next.push(updater(null));
-  }
-  return next;
 }
 
 function gameEndReason(winner: CampId): string {
@@ -278,9 +179,14 @@ function resolveWolfAttack(
     return { attackTargetId, rngState };
   }
 
-  const aliveWolves = state.players.filter(
-    (p) => p.alive && p.role === "werewolf",
-  );
+  const aliveWolves: PlayerState[] = [];
+  const playersById = new Map<PlayerId, PlayerState>();
+  for (const player of state.players) {
+    playersById.set(player.playerId, player);
+    if (player.alive && player.role === "werewolf") {
+      aliveWolves.push(player);
+    }
+  }
   const voteCounts = new Map<PlayerId, number>();
   const firstVoter = new Map<PlayerId, PlayerId>();
 
@@ -289,7 +195,7 @@ function resolveWolfAttack(
     if (submitted === undefined || submitted.actionKind !== "attack") {
       continue;
     }
-    const candidate = findPlayerById(state.players, submitted.targetPlayerId);
+    const candidate = playersById.get(submitted.targetPlayerId) ?? null;
     if (
       candidate === null ||
       !candidate.alive ||
@@ -487,6 +393,8 @@ function finalizePhaseOrEndGame(params: {
   } = params;
 
   const winner = evaluateWinner(updatedPlayers);
+  const nextPhaseEndsAtMs =
+    winner !== null ? null : nowMs + nextPhaseDurationMs;
   if (winner !== null) {
     buffer.push(
       { kind: "public" },
@@ -499,45 +407,26 @@ function finalizePhaseOrEndGame(params: {
       "epilogue",
       state.dayNumber,
     );
-
-    const nextState: VillageState = {
-      ...state,
-      status: "epilogue",
-      phase: "epilogue",
-      phaseEndsAtMs: null,
-      rngState,
-      nextSeq: buffer.nextSeq,
-      players: updatedPlayers,
-      votes: {},
-      nightActions: {},
-      dailyHistory: updatedHistory,
-      events: [...state.events, ...buffer.emitted],
-      ...(nextAbilityRecords !== undefined
-        ? { abilityRecords: nextAbilityRecords }
-        : {}),
-      latestVoteTally,
-    };
-    return { state: nextState, emittedEvents: buffer.emitted };
-  }
-
-  const nextPhaseEndsAtMs = nowMs + nextPhaseDurationMs;
-  buffer.push(
-    { kind: "public" },
-    {
-      kind: "phase_changed",
-      fromPhase,
+  } else {
+    buffer.push(
+      { kind: "public" },
+      {
+        kind: "phase_changed",
+        fromPhase,
+        toPhase,
+        dayNumber: nextDayNumber,
+        phaseEndsAt: new Date(nextPhaseEndsAtMs as number).toISOString(),
+      },
       toPhase,
-      dayNumber: nextDayNumber,
-      phaseEndsAt: new Date(nextPhaseEndsAtMs).toISOString(),
-    },
-    toPhase,
-    nextDayNumber,
-  );
+      nextDayNumber,
+    );
+  }
 
   const nextState: VillageState = {
     ...state,
-    phase: toPhase,
-    dayNumber: nextDayNumber,
+    status: winner !== null ? "epilogue" : state.status,
+    phase: winner !== null ? "epilogue" : toPhase,
+    dayNumber: winner !== null ? state.dayNumber : nextDayNumber,
     phaseEndsAtMs: nextPhaseEndsAtMs,
     rngState,
     nextSeq: buffer.nextSeq,
@@ -642,34 +531,29 @@ export function resolveDay(
   state: VillageState,
   nowMs: number,
 ): ResolutionOutput {
-  const occurredAt = new Date(nowMs).toISOString();
+  const buffer = createEventBuffer(state, nowMs, "vote");
   const nextPhaseEndsAtMs = nowMs + state.config.voteDurationMs;
-  const envelope = buildEventEnvelope({
-    seq: state.nextSeq,
-    villageId: state.villageId,
-    occurredAt,
-    phase: "vote",
-    dayNumber: state.dayNumber,
-    visibility: { kind: "public" },
-    payload: {
+  buffer.push(
+    { kind: "public" },
+    {
       kind: "phase_changed",
       fromPhase: "day",
       toPhase: "vote",
       dayNumber: state.dayNumber,
       phaseEndsAt: new Date(nextPhaseEndsAtMs).toISOString(),
     },
-  });
+  );
 
   const nextState: VillageState = {
     ...state,
     phase: "vote",
     phaseEndsAtMs: nextPhaseEndsAtMs,
-    nextSeq: state.nextSeq + 1,
+    nextSeq: buffer.nextSeq,
     votes: {},
-    events: [...state.events, envelope],
+    events: [...state.events, ...buffer.emitted],
   };
 
-  return { state: nextState, emittedEvents: [envelope] };
+  return { state: nextState, emittedEvents: buffer.emitted };
 }
 
 export function resolveVote(
@@ -682,6 +566,10 @@ export function resolveVote(
     state.abilityRecords !== undefined ? [...state.abilityRecords] : undefined;
 
   const alivePlayers = state.players.filter((p) => p.alive);
+  const aliveById = new Map<PlayerId, PlayerState>();
+  for (const player of alivePlayers) {
+    aliveById.set(player.playerId, player);
+  }
   const ballots: {
     readonly voterPlayerId: PlayerId;
     readonly targetPlayerId: PlayerId;
@@ -692,8 +580,8 @@ export function resolveVote(
     let targetId: PlayerId | null = null;
     const submittedTarget = state.votes[voter.playerId];
     if (submittedTarget !== undefined && submittedTarget !== voter.playerId) {
-      const candidate = findPlayerById(alivePlayers, submittedTarget);
-      if (candidate !== null) {
+      const candidate = aliveById.get(submittedTarget);
+      if (candidate !== undefined) {
         targetId = candidate.playerId;
       }
     }

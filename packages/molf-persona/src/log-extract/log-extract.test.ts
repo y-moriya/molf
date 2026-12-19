@@ -21,6 +21,8 @@ import {
   buildComparisonReportMarkdown,
   generatePersonaStyleSpeech,
 } from "./comparison-report";
+import { summarizeTextCorpus } from "./corpus-metrics";
+import { scoreSampleForSituation } from "./few-shot-selector";
 import { buildPersonaFromExtractedLogs } from "./persona-builder";
 import type { ExtractedVillageLog, FetchTextFn } from "./types";
 import {
@@ -104,6 +106,7 @@ describe("@molf/persona log-extract", () => {
     expect(
       classifySupportedSiteId("http://real.gunjobiyori.com/sow.cgi?vid=124"),
     ).toBe("real-sow");
+    expect(classifySupportedSiteId("http://real.gunjobiyori.com/")).toBeNull();
     expect(
       classifySupportedSiteId(
         "https://euros.gunjobiyori.com/villages/270/day1",
@@ -1332,5 +1335,182 @@ describe("@molf/persona log-extract", () => {
         (ex) => ex.utterance.length >= 15,
       ),
     ).toBe(true);
+  });
+
+  it("counts anonymized >>N anchors in anchorRatio and few-shot scoring", () => {
+    const anonymized = anonymizeUtterance(
+      ">>12 太郎さんの意見に賛成ですが、今日は別の位置も見ておきたいです。",
+      ["太郎"],
+    );
+    expect(anonymized).toContain(">>N");
+
+    const corpus = summarizeTextCorpus([anonymized]);
+    expect(corpus.anchorRatio).toBeGreaterThan(0);
+
+    const anchorLogs: ExtractedVillageLog[] = [
+      {
+        siteId: "melon-cirrus",
+        siteHost: "melon-cirrus.sakura.ne.jp",
+        villageUrl: "http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?vid=99",
+        villageTitle: "アンカー検証村",
+        targetCharacterName: "ゆーろ",
+        targetPlayerId: "euro",
+        role: "villager",
+        otherParticipantNames: ["太郎"],
+        fetchedAt: "2026-12-10T00:00:00.000Z",
+        speeches: [
+          {
+            villageUrl: "http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?vid=99",
+            siteId: "melon-cirrus",
+            dayNumber: 2,
+            isPrologue: false,
+            isEpilogue: false,
+            channel: "public",
+            speakerName: "ゆーろ",
+            content:
+              ">>12 太郎さんの意見を踏まえて、投票先と理由を整理しておきたいですね。",
+          },
+        ],
+      },
+    ];
+    const personaId = parsePersonaId("anchor-ratio-01");
+    if (personaId === null) {
+      throw new Error("Invalid test personaId");
+    }
+    const built = buildPersonaFromExtractedLogs({
+      id: personaId,
+      name: "AnchorTest",
+      targetPlayerId: "euro",
+      targetCharacterName: "ゆーろ",
+      logs: anchorLogs,
+      fetchedAt: "2026-12-10T00:00:00.000Z",
+    });
+    expect(built.roleProfiles.villager.anchorRatio).toBe(1);
+
+    const baseSpeech = anchorLogs[0]?.speeches[0];
+    if (baseSpeech === undefined) {
+      throw new Error("Missing baseSpeech fixture");
+    }
+    const withAnchorScore = scoreSampleForSituation(
+      {
+        speech: baseSpeech,
+        villageUrl: baseSpeech.villageUrl,
+        anonymized:
+          ">>N 〇〇さんの意見を見ておきたいですが、今日は他の人の動きも丁寧に確認しておきたいですね。",
+        situation: "earlyDay",
+        role: "villager",
+      },
+      "earlyDay",
+    );
+    const withoutAnchorScore = scoreSampleForSituation(
+      {
+        speech: baseSpeech,
+        villageUrl: baseSpeech.villageUrl,
+        anonymized:
+          "〇〇さんの意見を見ておきたいですが、今日は他の人の動きも丁寧に確認しておきたいですね。",
+        situation: "earlyDay",
+        role: "villager",
+      },
+      "earlyDay",
+    );
+    expect(withAnchorScore).toBe(withoutAnchorScore + 2);
+  });
+
+  it("collects all validation errors in log-extract provenance without early return", () => {
+    const result = parsePersonaDocument({
+      schemaVersion: 1,
+      id: "err-collect-01",
+      name: "Test",
+      source: "log-extract",
+      summary: "Summary",
+      createdAt: "2026-12-10T00:00:00.000Z",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+      speakingStyle: {
+        firstPerson: "私",
+        secondPersonStyle: "さん",
+        tone: "丁寧",
+        sentenceEndings: ["です"],
+        lengthRangeChars: { min: 20, max: 100 },
+        catchphrases: [],
+        ngWords: [],
+        reactionStyle: "冷静",
+      },
+      roleTendencies: {
+        villager: {
+          playStyle: "a",
+          coTiming: "b",
+          targetPolicy: "c",
+          speechGuidance: "d",
+        },
+        werewolf: {
+          playStyle: "a",
+          coTiming: "b",
+          targetPolicy: "c",
+          speechGuidance: "d",
+        },
+        madman: {
+          playStyle: "a",
+          coTiming: "b",
+          targetPolicy: "c",
+          speechGuidance: "d",
+        },
+        seer: {
+          playStyle: "a",
+          coTiming: "b",
+          targetPolicy: "c",
+          speechGuidance: "d",
+        },
+        medium: {
+          playStyle: "a",
+          coTiming: "b",
+          targetPolicy: "c",
+          speechGuidance: "d",
+        },
+        bodyguard: {
+          playStyle: "a",
+          coTiming: "b",
+          targetPolicy: "c",
+          speechGuidance: "d",
+        },
+      },
+      situationHeuristics: {
+        prologue: "a",
+        earlyDay: "a",
+        midDay: "a",
+        lateDay: "a",
+        underSuspicion: "a",
+        voteDecision: "a",
+        nightAction: "a",
+        wolfWhisper: "a",
+        epilogue: "a",
+      },
+      fewShotExamples: [],
+      provenance: {
+        kind: "log-extract",
+        sourceIdentifier: "src",
+        anonymized: false,
+        extractedMessageCount: 0,
+        targetCharacterName: "ゆーろ",
+        fetchedAt: "not-a-date",
+        sourceSites: [],
+        targetPlayerId: "",
+      },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors).toContain("provenance.anonymized must be true");
+      expect(result.errors).toContain(
+        "provenance.extractedMessageCount must be an integer >= 1",
+      );
+      expect(
+        result.errors.some((e) => e.startsWith("provenance.fetchedAt")),
+      ).toBe(true);
+      expect(result.errors).toContain(
+        "provenance.sourceSites must contain at least 1 site",
+      );
+      expect(
+        result.errors.some((e) => e.startsWith("provenance.targetPlayerId")),
+      ).toBe(true);
+    }
   });
 });

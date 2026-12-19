@@ -6,7 +6,22 @@ import type {
   PlayerState,
   UserId,
   VillageState,
+  VillageStatus,
 } from "./types";
+
+export const TOKEN_PREFIX = "molf_tok_";
+
+export function isPlainObject(
+  value: unknown,
+): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isTerminalVillageStatus(status: VillageStatus): boolean {
+  return (
+    status === "epilogue" || status === "archived" || status === "abandoned"
+  );
+}
 
 export function errorResult(error: ApiError): EngineResult {
   return { ok: false, error };

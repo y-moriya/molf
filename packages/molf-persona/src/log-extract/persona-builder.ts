@@ -1,25 +1,30 @@
 import {
-  type FewShotExample,
   PERSONA_LIMITS,
   type PersonaDocument,
   type PersonaId,
   type RoleId,
   type RoleTendency,
-  SITUATION_TAGS,
   type SituationTag,
 } from "../types";
 import { parsePersonaDocument } from "../validation";
-import { anonymizeUtterance, sanitizePersonaText } from "./anonymize";
+import {
+  anonymizeUtterance,
+  buildAnonymizationTokens,
+  sanitizePersonaText,
+} from "./anonymize";
 import {
   clamp,
   classifySpeechSituation,
   computePercentile,
   type ExtractedStyleStats,
-  FOCUS_AXIS_DEFS,
   type NormalizedLogEntry,
   summarizeTextCorpus,
   truncateText,
 } from "./corpus-metrics";
+import {
+  buildAnonymizedSamplesBySituation,
+  selectFewShotExamples,
+} from "./few-shot-selector";
 import {
   buildRoleProfile,
   buildRoleTendency,
@@ -62,112 +67,6 @@ const DEFAULT_AI_NG_WORDS = [
   "結論から言うと",
 ] as const;
 
-function scoreSampleForSituation(
-  entry: NormalizedLogEntry,
-  tag: SituationTag,
-): number {
-  const text = entry.anonymized;
-  let score = 0;
-
-  if (text.length >= 35 && text.length <= 145) {
-    score += 4;
-  } else if (text.length >= 22 && text.length <= 185) {
-    score += 2;
-  } else if (text.length < 18) {
-    score -= 4;
-  }
-
-  let domainHits = 0;
-  for (const def of FOCUS_AXIS_DEFS) {
-    if (def.regex.test(text)) {
-      domainHits += 1;
-    }
-  }
-  score += Math.min(domainHits, 3) * 3;
-  if (/(人狼|占い|霊能|狩人|狂人|白|黒)/.test(text)) {
-    score += 2;
-  }
-
-  if (/>>\d+/.test(text) || /[■●・◆▼]/.test(text)) {
-    score += 2;
-  }
-  if (
-    (tag === "earlyDay" || tag === "midDay" || tag === "underSuspicion") &&
-    /[？?]/.test(text)
-  ) {
-    score += 1;
-  }
-
-  const isDayOrAction = tag !== "prologue" && tag !== "epilogue";
-  const hasGreetingOrLaughterOnly =
-    domainHits === 0 &&
-    (/^[\s　]*(おはよう|おやすみ|こんにちは|こんばんは|よろしく|おつかれ|お疲れ|ただいま)/.test(
-      text,
-    ) ||
-      /[wｗ]{3,}/.test(text));
-  if (isDayOrAction && hasGreetingOrLaughterOnly) {
-    score -= 5;
-  }
-
-  return score;
-}
-
-function selectRankedDiverseEntries(
-  entries: readonly NormalizedLogEntry[],
-  tag: SituationTag,
-  limit: number,
-  excludedUtterances?: ReadonlySet<string>,
-): NormalizedLogEntry[] {
-  const scored = entries
-    .filter(
-      (e) =>
-        excludedUtterances === undefined ||
-        !excludedUtterances.has(e.anonymized),
-    )
-    .map((entry) => ({
-      entry,
-      score: scoreSampleForSituation(entry, tag),
-    }))
-    .sort((a, b) => {
-      if (b.score !== a.score) {
-        return b.score - a.score;
-      }
-      return b.entry.anonymized.length - a.entry.anonymized.length;
-    });
-
-  const selected: NormalizedLogEntry[] = [];
-  const seenText = new Set<string>();
-  const usedVillages = new Set<string>();
-
-  for (const item of scored) {
-    if (selected.length >= limit) {
-      break;
-    }
-    if (
-      seenText.has(item.entry.anonymized) ||
-      usedVillages.has(item.entry.villageUrl)
-    ) {
-      continue;
-    }
-    selected.push(item.entry);
-    seenText.add(item.entry.anonymized);
-    usedVillages.add(item.entry.villageUrl);
-  }
-
-  for (const item of scored) {
-    if (selected.length >= limit) {
-      break;
-    }
-    if (seenText.has(item.entry.anonymized)) {
-      continue;
-    }
-    selected.push(item.entry);
-    seenText.add(item.entry.anonymized);
-  }
-
-  return selected;
-}
-
 export function buildPersonaFromExtractedLogs(
   input: BuildPersonaFromLogsInput,
 ): BuildPersonaFromLogsResult {
@@ -204,13 +103,17 @@ export function buildPersonaFromExtractedLogs(
     epilogue: [],
   };
 
+  const minSpeechChars = input.minSpeechCharsForStyle ?? 0;
   for (const log of input.logs) {
+    const precomputedTokens = buildAnonymizationTokens(
+      log.otherParticipantNames,
+    );
     for (const speech of log.speeches) {
       const anonymized = anonymizeUtterance(
         speech.content,
         log.otherParticipantNames,
+        precomputedTokens,
       );
-      const minSpeechChars = input.minSpeechCharsForStyle ?? 0;
       if (anonymized.length === 0 || anonymized.length < minSpeechChars) {
         continue;
       }
@@ -232,24 +135,11 @@ export function buildPersonaFromExtractedLogs(
     }
   }
 
-  const anonymizedSamplesBySituation: Record<SituationTag, string[]> = {
-    prologue: [],
-    earlyDay: [],
-    midDay: [],
-    lateDay: [],
-    underSuspicion: [],
-    voteDecision: [],
-    nightAction: [],
-    wolfWhisper: [],
-    epilogue: [],
-  };
-  for (const tag of SITUATION_TAGS) {
-    anonymizedSamplesBySituation[tag] = selectRankedDiverseEntries(
-      entriesBySituation[tag],
-      tag,
-      24,
-    ).map((e) => e.anonymized);
-  }
+  const scoreCache = new Map<NormalizedLogEntry, Map<SituationTag, number>>();
+  const anonymizedSamplesBySituation = buildAnonymizedSamplesBySituation(
+    entriesBySituation,
+    scoreCache,
+  );
 
   if (normalizedEntries.length === 0) {
     throw new Error(
@@ -471,104 +361,13 @@ export function buildPersonaFromExtractedLogs(
     ),
   };
 
-  const fewShotExamples: FewShotExample[] = [];
-  let totalFewShotChars = 0;
-
-  const usedFewShotUtterances = new Set<string>();
-  const usedFewShotVillages = new Set<string>();
-  for (const tag of SITUATION_TAGS) {
-    if (fewShotExamples.length >= PERSONA_LIMITS.fewShotExamplesMaxCount) {
-      break;
-    }
-    const candidates = selectRankedDiverseEntries(
-      entriesBySituation[tag].filter(
-        (e) => e.anonymized.length >= 15 && e.anonymized.length <= 220,
-      ),
-      tag,
-      6,
-      usedFewShotUtterances,
-    );
-    const topScore =
-      candidates[0] !== undefined
-        ? scoreSampleForSituation(candidates[0], tag)
-        : 0;
-    const minDiversityScore = Math.max(4, topScore - 4);
-    const chosenEntry =
-      candidates.find(
-        (e) =>
-          !usedFewShotVillages.has(e.villageUrl) &&
-          scoreSampleForSituation(e, tag) >= minDiversityScore,
-      ) ??
-      candidates[0] ??
-      selectRankedDiverseEntries(
-        entriesBySituation[tag],
-        tag,
-        1,
-        usedFewShotUtterances,
-      )[0];
-    if (chosenEntry === undefined) {
-      continue;
-    }
-    usedFewShotUtterances.add(chosenEntry.anonymized);
-    usedFewShotVillages.add(chosenEntry.villageUrl);
-    const utterance = truncateText(
-      chosenEntry.anonymized,
-      Math.min(200, PERSONA_LIMITS.fewShotUtteranceMax),
-    );
-    if (
-      totalFewShotChars + utterance.length >
-      PERSONA_LIMITS.fewShotTotalUtteranceCharsMax
-    ) {
-      continue;
-    }
-    fewShotExamples.push({
-      situation: tag,
-      context: truncateText(
-        `実ログ由来（${tag}）`,
-        PERSONA_LIMITS.fewShotContextMax,
-      ),
-      utterance,
-      note: truncateText(
-        `P25=${minLen}〜P75=${maxLen}字の文体参考`,
-        PERSONA_LIMITS.fewShotNoteMax,
-      ),
-    });
-    totalFewShotChars += utterance.length;
-  }
-
-  const supplemental = selectRankedDiverseEntries(
-    normalizedEntries.filter(
-      (e) =>
-        e.anonymized.length >= 25 &&
-        e.anonymized.length <= 180 &&
-        !usedFewShotUtterances.has(e.anonymized) &&
-        scoreSampleForSituation(e, e.situation) >= 2,
-    ),
-    "midDay",
-    PERSONA_LIMITS.fewShotExamplesMaxCount,
-    usedFewShotUtterances,
-  );
-  for (const entry of supplemental) {
-    if (fewShotExamples.length >= PERSONA_LIMITS.fewShotExamplesMaxCount) {
-      break;
-    }
-    if (
-      totalFewShotChars + entry.anonymized.length >
-      PERSONA_LIMITS.fewShotTotalUtteranceCharsMax
-    ) {
-      break;
-    }
-    usedFewShotUtterances.add(entry.anonymized);
-    fewShotExamples.push({
-      situation: entry.situation,
-      context: truncateText(
-        `追加参考（${entry.situation}）`,
-        PERSONA_LIMITS.fewShotContextMax,
-      ),
-      utterance: entry.anonymized,
-    });
-    totalFewShotChars += entry.anonymized.length;
-  }
+  const fewShotExamples = selectFewShotExamples({
+    normalizedEntries,
+    entriesBySituation,
+    minLen,
+    maxLen,
+    scoreCache,
+  });
 
   const sourceSites = [...new Set(input.logs.map((l) => l.siteHost))];
   const sourceIdentifier = sanitizePersonaText(

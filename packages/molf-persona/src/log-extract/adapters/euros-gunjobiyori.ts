@@ -1,8 +1,5 @@
-import type {
-  ExtractedSpeech,
-  ExtractedVillageLog,
-  SiteLogAdapter,
-} from "../types";
+import type { SiteLogAdapter } from "../types";
+import { extractGunjobiyoriVillage } from "./gunjobiyori-common";
 import {
   extractWolftenVillageTitle,
   parseWolftenDayHtml,
@@ -63,50 +60,16 @@ export const eurosGunjobiyoriAdapter: SiteLogAdapter = {
     if (ref === null) {
       throw new Error(`Unsupported euros village URL: ${input.villageUrl}`);
     }
-    const origin = `https://${EUROS_HOST}`;
-    const dayUrl = (day: number): string =>
-      `${origin}/villages/${ref.villageId}/day${day}`;
-
-    const firstDayHtml = await input.fetchText(dayUrl(1), "utf-8");
-    const villageTitle = extractWolftenVillageTitle(firstDayHtml);
-    const discovered = parseWolftenDayNumbers(firstDayHtml);
-    const dayNumbers = [1, ...discovered.filter((d) => d > 1)];
-    const lastDay = dayNumbers[dayNumbers.length - 1] ?? 1;
-
-    const participantSet = new Set<string>();
-    const allSpeeches: ExtractedSpeech[] = [];
-
-    for (const day of dayNumbers) {
-      const html =
-        day === 1 ? firstDayHtml : await input.fetchText(dayUrl(day), "utf-8");
-      const parsed = parseWolftenDayHtml({
-        html,
-        villageUrl: input.villageUrl,
-        dayNumber: day === 1 ? 0 : day - 1,
-        isPrologue: day === 1,
-        isEpilogue: day === lastDay && day > 1,
-        targetCharacterName: input.targetCharacterName,
-        siteId: "euros-gunjobiyori",
-        roleHint: input.roleHint,
-      });
-      allSpeeches.push(...parsed.speeches);
-      for (const name of parsed.participants) {
-        participantSet.add(name);
-      }
-    }
-
-    const log: ExtractedVillageLog = {
+    return extractGunjobiyoriVillage({
+      input,
       siteId: "euros-gunjobiyori",
       siteHost: EUROS_HOST,
-      villageUrl: input.villageUrl,
-      villageTitle,
-      targetCharacterName: input.targetCharacterName,
-      targetPlayerId: input.targetPlayerId,
-      role: input.roleHint ?? null,
-      otherParticipantNames: [...participantSet],
-      fetchedAt: input.fetchedAt ?? new Date().toISOString(),
-      speeches: allSpeeches,
-    };
-    return log;
+      origin: `https://${EUROS_HOST}`,
+      villageId: ref.villageId,
+      extractTitle: extractWolftenVillageTitle,
+      parseDayNumbers: parseWolftenDayNumbers,
+      parseDayHtml: (dayInput) =>
+        parseWolftenDayHtml({ ...dayInput, siteId: "euros-gunjobiyori" }),
+    });
   },
 };

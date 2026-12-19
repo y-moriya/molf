@@ -1,7 +1,7 @@
 import {
+  createCharacterMatcher,
   decodeHtmlEntities,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeSpeakerLabel,
   resolveRelativeUrl,
 } from "../html-utils";
@@ -128,6 +128,7 @@ export function parseNinjinixDayHtml(options: {
 } {
   const speeches: ExtractedSpeech[] = [];
   const participants = new Set<string>();
+  const isTargetSpeaker = createCharacterMatcher(options.targetCharacterName);
   const markerRe = /<div\s+class=["']message\b[^"']*["']>/gi;
   const matches = [...options.html.matchAll(markerRe)];
 
@@ -154,7 +155,7 @@ export function parseNinjinixDayHtml(options: {
       continue;
     }
 
-    if (!matchCharacterName(speakerName, options.targetCharacterName)) {
+    if (!isTargetSpeaker(speakerName)) {
       participants.add(speakerName);
       continue;
     }

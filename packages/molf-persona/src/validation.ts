@@ -1,4 +1,9 @@
-import { parsePersonaId, ROLE_IDS, type RoleId } from "@molf/engine";
+import {
+  isPlainObject,
+  parsePersonaId,
+  ROLE_IDS,
+  type RoleId,
+} from "@molf/engine";
 import {
   type FewShotExample,
   type LengthRangeChars,
@@ -19,10 +24,6 @@ const ISO_UTC_DATETIME_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 const UNTRUSTED_MESSAGE_TAG_PATTERN = /<\/?untrusted_player_message/i;
 const SYSTEM_TAG_PATTERN = /<\/?system(?:\s[^>]*)?>/i;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function hasControlCharacters(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -185,7 +186,7 @@ function validateFixedKeyRecord<K extends string, V>(
   ) => V | null,
   errors: string[],
 ): Readonly<Record<K, V>> | null {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     errors.push(`${fieldName} must be an object`);
     return null;
   }
@@ -218,7 +219,7 @@ function validateLengthRangeChars(
   fieldPath: string,
   errors: string[],
 ): LengthRangeChars | null {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     errors.push(`${fieldPath} must be an object`);
     return null;
   }
@@ -260,7 +261,7 @@ function validateSpeakingStyle(
   raw: unknown,
   errors: string[],
 ): SpeakingStyle | null {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     errors.push("speakingStyle must be an object");
     return null;
   }
@@ -353,7 +354,7 @@ function validateRoleTendency(
   fieldPath: string,
   errors: string[],
 ): RoleTendency | null {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     errors.push(`${fieldPath} must be an object`);
     return null;
   }
@@ -460,7 +461,7 @@ function validateFewShotExamples(
   for (let i = 0; i < raw.length; i += 1) {
     const item = raw[i];
     const itemPath = `fewShotExamples[${i}]`;
-    if (!isRecord(item)) {
+    if (!isPlainObject(item)) {
       errors.push(`${itemPath} must be an object`);
       valid = false;
       continue;
@@ -542,7 +543,7 @@ function validateProvenance(
   source: PersonaSource | null,
   errors: string[],
 ): PersonaProvenance | null {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     errors.push("provenance must be an object");
     return null;
   }
@@ -590,6 +591,7 @@ function validateProvenance(
       };
     }
     case "log-extract": {
+      let valid = true;
       const sourceIdentifier = validateBoundedText(
         raw.sourceIdentifier,
         "provenance.sourceIdentifier",
@@ -597,9 +599,13 @@ function validateProvenance(
         200,
         errors,
       );
+      if (sourceIdentifier === null) {
+        valid = false;
+      }
       const rawAnonymized = raw.anonymized;
       if (rawAnonymized !== true) {
         errors.push("provenance.anonymized must be true");
+        valid = false;
       }
       const rawCount = raw.extractedMessageCount;
       const validCount =
@@ -608,6 +614,7 @@ function validateProvenance(
         rawCount >= 1;
       if (!validCount) {
         errors.push("provenance.extractedMessageCount must be an integer >= 1");
+        valid = false;
       }
       const targetCharacterName = validateBoundedText(
         raw.targetCharacterName,
@@ -616,6 +623,9 @@ function validateProvenance(
         PERSONA_LIMITS.nameMax,
         errors,
       );
+      if (targetCharacterName === null) {
+        valid = false;
+      }
 
       let fetchedAt: string | undefined;
       if (raw.fetchedAt !== undefined) {
@@ -625,9 +635,10 @@ function validateProvenance(
           errors,
         );
         if (parsedFetchedAt === null) {
-          return null;
+          valid = false;
+        } else {
+          fetchedAt = parsedFetchedAt;
         }
-        fetchedAt = parsedFetchedAt;
       }
 
       let sourceSites: readonly string[] | undefined;
@@ -640,13 +651,14 @@ function validateProvenance(
           100,
           errors,
         );
-        if (parsedSites === null || parsedSites.length === 0) {
-          if (parsedSites !== null && parsedSites.length === 0) {
-            errors.push("provenance.sourceSites must contain at least 1 site");
-          }
-          return null;
+        if (parsedSites === null) {
+          valid = false;
+        } else if (parsedSites.length === 0) {
+          errors.push("provenance.sourceSites must contain at least 1 site");
+          valid = false;
+        } else {
+          sourceSites = parsedSites;
         }
-        sourceSites = parsedSites;
       }
 
       let targetPlayerId: string | undefined;
@@ -659,12 +671,14 @@ function validateProvenance(
           errors,
         );
         if (parsedPlayerId === null) {
-          return null;
+          valid = false;
+        } else {
+          targetPlayerId = parsedPlayerId;
         }
-        targetPlayerId = parsedPlayerId;
       }
 
       if (
+        !valid ||
         sourceIdentifier === null ||
         rawAnonymized !== true ||
         typeof rawCount !== "number" ||
@@ -688,7 +702,7 @@ function validateProvenance(
 }
 
 export function parsePersonaDocument(raw: unknown): PersonaValidationResult {
-  if (!isRecord(raw)) {
+  if (!isPlainObject(raw)) {
     return {
       ok: false,
       errors: ["PersonaDocument must be a non-null plain object"],

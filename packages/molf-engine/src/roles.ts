@@ -12,55 +12,78 @@ import {
 
 export interface RoleMetadata {
   readonly role: RoleId;
+  readonly label: string;
   readonly camp: CampId;
   readonly speciesResult: SpeciesResult;
   readonly headcountGroup: SpeciesResult;
   readonly nightActionKind: NightActionKind | null;
+  readonly minNightActionDay: number | null;
 }
 
 export const ROLE_METADATA: Readonly<Record<RoleId, RoleMetadata>> = {
   villager: {
     role: "villager",
+    label: "村人",
     camp: "villager",
     speciesResult: "human",
     headcountGroup: "human",
     nightActionKind: null,
+    minNightActionDay: null,
   },
   werewolf: {
     role: "werewolf",
+    label: "人狼",
     camp: "werewolf",
     speciesResult: "werewolf",
     headcountGroup: "werewolf",
     nightActionKind: "attack",
+    minNightActionDay: 2,
   },
   madman: {
     role: "madman",
+    label: "狂人",
     camp: "werewolf",
     speciesResult: "human",
     headcountGroup: "human",
     nightActionKind: null,
+    minNightActionDay: null,
   },
   seer: {
     role: "seer",
+    label: "占い師",
     camp: "villager",
     speciesResult: "human",
     headcountGroup: "human",
     nightActionKind: "fortune",
+    minNightActionDay: 1,
   },
   medium: {
     role: "medium",
+    label: "霊能者",
     camp: "villager",
     speciesResult: "human",
     headcountGroup: "human",
     nightActionKind: null,
+    minNightActionDay: null,
   },
   bodyguard: {
     role: "bodyguard",
+    label: "狩人",
     camp: "villager",
     speciesResult: "human",
     headcountGroup: "human",
     nightActionKind: "guard",
+    minNightActionDay: 2,
   },
+};
+
+export const ROLE_LABELS: Readonly<Record<RoleId, string>> = {
+  villager: ROLE_METADATA.villager.label,
+  werewolf: ROLE_METADATA.werewolf.label,
+  madman: ROLE_METADATA.madman.label,
+  seer: ROLE_METADATA.seer.label,
+  medium: ROLE_METADATA.medium.label,
+  bodyguard: ROLE_METADATA.bodyguard.label,
 };
 
 export function getTotalSeats(

@@ -14,6 +14,15 @@ export {
 } from "./engine";
 export {
   buildEventEnvelope,
+  createEventBuffer,
+  type EventBuffer,
+} from "./events";
+export {
+  isPlainObject,
+  isTerminalVillageStatus,
+  TOKEN_PREFIX,
+} from "./helpers";
+export {
   type ResolutionOutput,
   resolveDay,
   resolveNight,
@@ -24,6 +33,7 @@ export {
   assignRoles,
   evaluateWinner,
   getTotalSeats,
+  ROLE_LABELS,
   ROLE_METADATA,
   type RoleAssignmentResult,
   type RoleMetadata,

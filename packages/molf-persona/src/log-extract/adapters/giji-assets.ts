@@ -1,7 +1,7 @@
-import type { RoleId } from "@molf/engine";
+import { isPlainObject, type RoleId } from "@molf/engine";
 import {
+  createCharacterMatcher,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeJapaneseRole,
   normalizeSpeakerLabel,
 } from "../html-utils";
@@ -13,10 +13,6 @@ import type {
 
 export const GIJI_ASSETS_HOST =
   "giji-assets.s3-website-ap-northeast-1.amazonaws.com";
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function extractGonAssignmentJson(html: string, key: string): unknown | null {
   const marker = `gon.${key}=`;
@@ -113,16 +109,17 @@ export function parseGijiAssetsHtml(options: {
   const eventsRaw = extractGonAssignmentJson(options.html, "events");
 
   const villageTitle =
-    isPlainRecord(story) && typeof story.name === "string"
+    isPlainObject(story) && typeof story.name === "string"
       ? story.name
       : "人狼議事アーカイブ";
 
   let detectedRole: RoleId | null = options.roleHint ?? null;
   const otherParticipantNames: string[] = [];
+  const isTargetSpeaker = createCharacterMatcher(options.targetCharacterName);
 
   if (Array.isArray(potofsRaw)) {
     for (const potof of potofsRaw) {
-      if (!isPlainRecord(potof)) {
+      if (!isPlainObject(potof)) {
         continue;
       }
       const name =
@@ -131,8 +128,7 @@ export function parseGijiAssetsHtml(options: {
         typeof potof.sow_auth_id === "string" ? potof.sow_auth_id : "";
       const isTarget =
         (authId.length > 0 && authId === options.targetPlayerId) ||
-        (name.length > 0 &&
-          matchCharacterName(name, options.targetCharacterName));
+        (name.length > 0 && isTargetSpeaker(name));
       if (isTarget) {
         if (detectedRole === null) {
           detectedRole = mapGijiRole(potof.role);
@@ -145,7 +141,7 @@ export function parseGijiAssetsHtml(options: {
 
   const speeches: ExtractedSpeech[] = [];
   if (Array.isArray(eventsRaw)) {
-    const events = eventsRaw.filter(isPlainRecord);
+    const events = eventsRaw.filter(isPlainObject);
     const maxTurn = events.reduce(
       (max, ev) =>
         typeof ev.turn === "number" && ev.turn > max ? ev.turn : max,
@@ -164,7 +160,7 @@ export function parseGijiAssetsHtml(options: {
       }
 
       for (const msg of ev.messages) {
-        if (!isPlainRecord(msg)) {
+        if (!isPlainObject(msg)) {
           continue;
         }
         const mestype = typeof msg.mestype === "string" ? msg.mestype : "";
@@ -183,8 +179,7 @@ export function parseGijiAssetsHtml(options: {
           typeof msg.sow_auth_id === "string" ? msg.sow_auth_id : "";
         const isTarget =
           (authId.length > 0 && authId === options.targetPlayerId) ||
-          (speakerName.length > 0 &&
-            matchCharacterName(speakerName, options.targetCharacterName));
+          (speakerName.length > 0 && isTargetSpeaker(speakerName));
         if (!isTarget) {
           continue;
         }

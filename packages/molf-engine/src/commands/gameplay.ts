@@ -1,10 +1,10 @@
+import { buildEventEnvelope, upsertGuardAbilityRecord } from "../events";
 import {
   assertPlayingPhase,
   errorResult,
   findPlayerById,
   findPlayerByUserId,
 } from "../helpers";
-import { buildEventEnvelope, upsertGuardAbilityRecord } from "../resolution";
 import { ROLE_METADATA } from "../roles";
 import type {
   AbilityHistoryRecord,

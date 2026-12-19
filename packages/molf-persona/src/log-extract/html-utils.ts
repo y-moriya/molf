@@ -46,11 +46,18 @@ export function htmlFragmentToText(rawHtml: string): string {
     .trim();
 }
 
+const TEXT_DECODER_CACHE = new Map<string, TextDecoder>();
+
 export function decodeBufferWithCharset(
   buffer: Uint8Array,
   charset: "utf-8" | "shift_jis" | "euc-jp",
 ): string {
-  return new TextDecoder(charset).decode(buffer);
+  let decoder = TEXT_DECODER_CACHE.get(charset);
+  if (decoder === undefined) {
+    decoder = new TextDecoder(charset);
+    TEXT_DECODER_CACHE.set(charset, decoder);
+  }
+  return decoder.decode(buffer);
 }
 
 export function normalizeSpeakerLabel(raw: string): string {
@@ -74,25 +81,36 @@ export function extractShortCharacterName(fullName: string): string {
   return normalized;
 }
 
+export function createCharacterMatcher(
+  targetCharacterName: string,
+): (speakerName: string) => boolean {
+  const normTarget = normalizeSpeakerLabel(targetCharacterName);
+  if (normTarget.length === 0) {
+    return () => false;
+  }
+  const shortTarget = extractShortCharacterName(normTarget);
+  const canMatchShort = shortTarget.length >= 2;
+  return (speakerName: string): boolean => {
+    const normSpeaker = normalizeSpeakerLabel(speakerName);
+    if (normSpeaker.length === 0) {
+      return false;
+    }
+    if (normSpeaker === normTarget) {
+      return true;
+    }
+    if (!canMatchShort) {
+      return false;
+    }
+    const shortSpeaker = extractShortCharacterName(normSpeaker);
+    return shortSpeaker.length >= 2 && shortSpeaker === shortTarget;
+  };
+}
+
 export function matchCharacterName(
   speakerName: string,
   targetCharacterName: string,
 ): boolean {
-  const normSpeaker = normalizeSpeakerLabel(speakerName);
-  const normTarget = normalizeSpeakerLabel(targetCharacterName);
-  if (normSpeaker.length === 0 || normTarget.length === 0) {
-    return false;
-  }
-  if (normSpeaker === normTarget) {
-    return true;
-  }
-  const shortSpeaker = extractShortCharacterName(normSpeaker);
-  const shortTarget = extractShortCharacterName(normTarget);
-  return (
-    shortSpeaker.length >= 2 &&
-    shortTarget.length >= 2 &&
-    shortSpeaker === shortTarget
-  );
+  return createCharacterMatcher(targetCharacterName)(speakerName);
 }
 
 export function normalizeJapaneseRole(rawRole: string): RoleId | null {

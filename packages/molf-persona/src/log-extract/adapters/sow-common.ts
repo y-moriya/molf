@@ -1,7 +1,7 @@
 import {
+  createCharacterMatcher,
   decodeHtmlEntities,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeSpeakerLabel,
   resolveRelativeUrl,
 } from "../html-utils";
@@ -56,15 +56,16 @@ const TURN_LINK_HREF_PATTERNS: Readonly<Record<SowTurnLinkMode, RegExp>> = {
     /<a\s+[^>]*href=["']([^"']*\/villages\/\d+\/day\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi,
 };
 
+const TITLE_HEADING_PATTERNS: Readonly<Record<SowTitleTag, RegExp>> = {
+  h2: /<h2[^>]*>([\s\S]*?)<\/h2>/i,
+  h5: /<h5[^>]*>([\s\S]*?)<\/h5>/i,
+};
+
 export function extractSowVillageTitle(
   html: string,
   titleTag: SowTitleTag = "h2",
 ): string {
-  const headingRe = new RegExp(
-    `<${titleTag}[^>]*>([\\s\\S]*?)<\\/${titleTag}>`,
-    "i",
-  );
-  const heading = html.match(headingRe);
+  const heading = html.match(TITLE_HEADING_PATTERNS[titleTag]);
   if (heading !== null && heading[1] !== undefined) {
     return htmlFragmentToText(heading[1]).replace(/\s+/g, " ").trim();
   }
@@ -122,11 +123,7 @@ export function parseSowTurnLinks(
   mode: SowTurnLinkMode = "sow-cgi",
 ): readonly SowTurnLink[] {
   const seen = new Map<number, SowTurnLink>();
-  const linkPattern = new RegExp(
-    TURN_LINK_HREF_PATTERNS[mode].source,
-    TURN_LINK_HREF_PATTERNS[mode].flags,
-  );
-  for (const match of html.matchAll(linkPattern)) {
+  for (const match of html.matchAll(TURN_LINK_HREF_PATTERNS[mode])) {
     const rawHref = match[1];
     const label = htmlFragmentToText(match[2] ?? "").trim();
     if (rawHref === undefined) {
@@ -181,6 +178,7 @@ export function parseSowDayHtml(options: ParseSowDayHtmlOptions): {
   const textRe = options.allowLoudText
     ? /<p[^>]*class=["']mes_text(?:_loud)?["'][^>]*>([\s\S]*?)<\/p>/i
     : /<p[^>]*class=["']mes_text["'][^>]*>([\s\S]*?)<\/p>/i;
+  const isTargetSpeaker = createCharacterMatcher(options.targetCharacterName);
 
   for (let i = 0; i < matches.length; i += 1) {
     const match = matches[i];
@@ -214,7 +212,7 @@ export function parseSowDayHtml(options: ParseSowDayHtmlOptions): {
       continue;
     }
 
-    if (!matchCharacterName(speakerName, options.targetCharacterName)) {
+    if (!isTargetSpeaker(speakerName)) {
       participants.add(speakerName);
       continue;
     }

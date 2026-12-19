@@ -318,12 +318,12 @@ export function applyCommand(
   }
 
   const cacheKey = getActionCacheKey(command);
-  const fingerprint =
-    cacheKey !== null ? computeCommandFingerprint(command) : null;
+  let fingerprint: string | null = null;
 
-  if (cacheKey !== null && fingerprint !== null) {
+  if (cacheKey !== null) {
     const cached = state.processedActions[cacheKey];
     if (cached !== undefined) {
+      fingerprint = computeCommandFingerprint(command);
       if (cached.fingerprint === fingerprint) {
         return {
           ok: true,
@@ -345,7 +345,8 @@ export function applyCommand(
     return result;
   }
 
-  if (cacheKey !== null && fingerprint !== null) {
+  if (cacheKey !== null) {
+    fingerprint ??= computeCommandFingerprint(command);
     const nextState: VillageState = {
       ...result.state,
       processedActions: {

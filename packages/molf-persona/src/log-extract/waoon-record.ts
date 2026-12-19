@@ -3,226 +3,23 @@ import {
   htmlFragmentToText,
   normalizeJapaneseRole,
 } from "./html-utils";
+import { SITE_COMPLIANCE_TABLE } from "./site-compliance";
 import type {
   SiteComplianceInfo,
   SupportedSiteId,
   WaoonVillageRecord,
 } from "./types";
 
-export const SITE_COMPLIANCE_TABLE: readonly SiteComplianceInfo[] = [
-  {
-    host: "melon-cirrus.sakura.ne.jp",
-    siteId: "melon-cirrus",
-    label: "人狼物語（瓜科国）",
-    villageCountInRecord: 28,
-    status: "supported",
-    robotsSummary:
-      "robots.txt HTTP 200（特定の検索/SEOボット個別Disallowのみ、一般UA・研究取得制限なし）",
-    termsSummary: "村内プレイ規則のみで機械取得禁止条項なし",
-  },
-  {
-    host: "asbntby.sakura.ne.jp/junalog",
-    siteId: "asbntby-junalog",
-    label: "人狼審問（過去ログ）",
-    villageCountInRecord: 20,
-    status: "supported",
-    robotsSummary:
-      "robots.txt HTTP 200（User-agent: * / Disallow: 空で全許可）",
-    termsSummary: "アーカイブ公開ページに機械取得禁止条項なし",
-  },
-  {
-    host: "ninjinix.x0.com",
-    siteId: "ninjinix-bbs",
-    label: "人狼BBS（G / F / D / Z / 0 / 旧）",
-    villageCountInRecord: 19,
-    status: "supported",
-    robotsSummary:
-      "robots.txt HTTP 404（HTML meta robots=index,follow で公開許可）",
-    termsSummary: "ゲーム内プレイ禁止事項のみでログ取得禁止条項なし",
-  },
-  {
-    host: "giji-assets.s3-website-ap-northeast-1.amazonaws.com",
-    siteId: "giji-assets",
-    label: "人狼議事（静的S3アーカイブ）",
-    villageCountInRecord: 5,
-    status: "supported",
-    robotsSummary: "robots.txt HTTP 403（S3静的公開アーカイブ、禁止設定なし）",
-    termsSummary: "キャラチップの外部流用禁止のみ（テキストログ取得禁止なし）",
-  },
-  {
-    host: "marchocias.xsrv.jp",
-    siteId: "marchocias-sow",
-    label: "月狼国（side:H / M / E）",
-    villageCountInRecord: 4,
-    status: "supported",
-    robotsSummary: "robots.txt HTTP 404（HTML meta noindex,nofollow のみ）",
-    termsSummary: "村内進行ルールのみで取得禁止条項なし",
-  },
-  {
-    host: "star-hunter.sakura.ne.jp",
-    siteId: "star-hunter-sow",
-    label: "星狩りの国",
-    villageCountInRecord: 1,
-    status: "supported",
-    robotsSummary: "robots.txt HTTP 404（HTML meta noindex,nofollow のみ）",
-    termsSummary: "村内進行ルールのみで取得禁止条項なし",
-  },
-  {
-    host: "asbntby.sakura.ne.jp/sow",
-    siteId: "asbntby-sow",
-    label: "人狼物語（asbntby SOW）",
-    villageCountInRecord: 1,
-    status: "supported",
-    robotsSummary:
-      "robots.txt HTTP 200（User-agent: * / Disallow: 空で全許可）",
-    termsSummary: "村内進行ルールのみで取得禁止条項なし",
-  },
-  {
-    host: "real.gunjobiyori.com",
-    siteId: "real-sow",
-    label: "人狼物語（リア充国）",
-    villageCountInRecord: 4,
-    status: "supported",
-    robotsSummary:
-      "robots.txt HTTP 200（Content-Signal: ai-train=no を含むが、サイト管理者本人の指示により取得許可）",
-    termsSummary:
-      "管理者本人の明示指示（2026-12-10）により AI 取得禁止より優先して取得対象に含める",
-  },
-  {
-    host: "www.moonpupa.jp",
-    siteId: null,
-    label: "人狼物語 三日月国",
-    villageCountInRecord: 1,
-    status: "disallowed_by_robots",
-    robotsSummary: "robots.txt HTTP 200（User-agent: * / Disallow: /）",
-    termsSummary: "全面 Disallow に従い取得対象外",
-  },
-  {
-    host: "wolfort.net",
-    siteId: null,
-    label: "WOLF MANSION（人狼館）",
-    villageCountInRecord: 1,
-    status: "disallowed_by_robots",
-    robotsSummary:
-      "robots.txt HTTP 200（Content-Signal 規約で AI 利用条件明示）",
-    termsSummary: "Content-Signal 規約かつ SPA 構成のため取得対象外",
-  },
-  {
-    host: "firewolf.netlify.app",
-    siteId: null,
-    label: "FIREWOLF",
-    villageCountInRecord: 1,
-    status: "spa_or_unsupported",
-    robotsSummary: "robots.txt HTTP 200（Allow: /）",
-    termsSummary:
-      "Nuxt SPA（SSRログ非出力）かつ稼動確認テスト村1件のみのため対象外",
-  },
-  {
-    host: "euros.sakura.ne.jp",
-    siteId: "wolften-gunjobiyori",
-    label: "ゆーろ天国（旧）",
-    villageCountInRecord: 9,
-    status: "supported",
-    robotsSummary:
-      "旧ホストは DNS ENOTFOUND。wolften 系は wolften.gunjobiyori.com / wolften2.gunjobiyori.com へ、/sow/ 系は euros.gunjobiyori.com へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）",
-    termsSummary:
-      "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
-  },
-  {
-    host: "euros.gunjobiyori.com",
-    siteId: "euros-gunjobiyori",
-    label: "人狼欧州（euros）",
-    villageCountInRecord: 0,
-    status: "supported",
-    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
-    termsSummary: "管理者指示により取得対象に含める",
-  },
-  {
-    host: "euros.sakura.ne.jp/sow",
-    siteId: "euros-gunjobiyori",
-    label: "人狼欧州（sow.cgi 旧）",
-    villageCountInRecord: 0,
-    status: "supported",
-    robotsSummary:
-      "旧ホストは DNS ENOTFOUND。実体は euros.gunjobiyori.com へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）。移行されていない村は 404 のためスキップされる",
-    termsSummary:
-      "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
-  },
-  {
-    host: "wolften.gunjobiyori.com",
-    siteId: "wolften-gunjobiyori",
-    label: "人狼天国（wolften）",
-    villageCountInRecord: 0,
-    status: "supported",
-    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
-    termsSummary: "管理者指示により取得対象に含める",
-  },
-  {
-    host: "wolften2.gunjobiyori.com",
-    siteId: "wolften-gunjobiyori",
-    label: "人狼天国（wolften2）",
-    villageCountInRecord: 0,
-    status: "supported",
-    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
-    termsSummary: "管理者指示により取得対象に含める",
-  },
-  {
-    host: "sg-new.gunjobiyori.com",
-    siteId: "sgnew-gunjobiyori",
-    label: "牛村（sg-new）",
-    villageCountInRecord: 0,
-    status: "supported",
-    robotsSummary: "サイト管理者本人から取得許可済み（2026-12-10 指示）",
-    termsSummary: "管理者指示により取得対象に含める",
-  },
-  {
-    host: "www3.marimo.or.jp",
-    siteId: null,
-    label: "ぐったり人狼",
-    villageCountInRecord: 6,
-    status: "unreachable",
-    robotsSummary: "TLS証明書不一致・Cloudflare Error 1001",
-    termsSummary: "到達不可のため取得不可",
-  },
-  {
-    host: "euro.nacht.jp",
-    siteId: "euros-gunjobiyori",
-    label: "nacht 長期人狼（人狼欧州）",
-    villageCountInRecord: 5,
-    status: "supported",
-    robotsSummary:
-      "旧ホストは HTTP 404。実体は euros.gunjobiyori.com/villages/{N} へ移行済みで村番号が対応する（サイト管理者本人から取得許可済み）",
-    termsSummary:
-      "管理者指示により取得許可。旧 URL は村番号を保ったまま新ホストへリライトして取得する",
-  },
-  {
-    host: "wolften.sakura.ne.jp",
-    siteId: null,
-    label: "wolften",
-    villageCountInRecord: 2,
-    status: "unreachable",
-    robotsSummary: "DNS ENOTFOUND",
-    termsSummary: "閉鎖済みのため取得不可",
-  },
-  {
-    host: "lup.lunare.org",
-    siteId: null,
-    label: "薔薇の下",
-    villageCountInRecord: 1,
-    status: "unreachable",
-    robotsSummary: "接続タイムアウト",
-    termsSummary: "到達不可のため取得不可",
-  },
-  {
-    host: "mirage.sakuratan.com",
-    siteId: null,
-    label: "蜃気楼の国",
-    villageCountInRecord: 1,
-    status: "unreachable",
-    robotsSummary: "DNS ENOTFOUND",
-    termsSummary: "閉鎖済みのため取得不可",
-  },
-];
+export { SITE_COMPLIANCE_TABLE };
+
+const GUNJOBIYORI_CELL_PATTERNS = {
+  vname: /<td\s+name="vname"[^>]*>([\s\S]*?)<\/td>/i,
+  set: /<td\s+name="set"[^>]*>([\s\S]*?)<\/td>/i,
+  cname: /<td\s+name="cname"[^>]*>([\s\S]*?)<\/td>/i,
+  skill: /<td\s+name="skill"[^>]*>([\s\S]*?)<\/td>/i,
+  survive: /<td\s+name="survive"[^>]*>([\s\S]*?)<\/td>/i,
+  win: /<td\s+name="win"[^>]*>([\s\S]*?)<\/td>/i,
+} as const;
 
 export function classifySupportedSiteId(
   rawUrl: string,
@@ -254,7 +51,7 @@ export function classifySupportedSiteId(
     case "star-hunter.sakura.ne.jp":
       return "star-hunter-sow";
     case "real.gunjobiyori.com":
-      return "real-sow";
+      return parsed.pathname.includes("sow.cgi") ? "real-sow" : null;
     case "wolften.gunjobiyori.com":
     case "wolften2.gunjobiyori.com":
       return "wolften-gunjobiyori";
@@ -339,12 +136,8 @@ export function parseGunjobiyoriRecordHtml(
     /<tr\s+name="vil"[^>]*>([\s\S]*?)<\/tr>/gi,
   )) {
     const trBody = trMatch[1] ?? "";
-    const cell = (name: string): string => {
-      const m = trBody.match(
-        new RegExp(`<td\\s+name="${name}"[^>]*>([\\s\\S]*?)<\\/td>`, "i"),
-      );
-      return m?.[1] ?? "";
-    };
+    const cell = (name: keyof typeof GUNJOBIYORI_CELL_PATTERNS): string =>
+      trBody.match(GUNJOBIYORI_CELL_PATTERNS[name])?.[1] ?? "";
     const vnameCell = cell("vname");
     const hrefMatch = vnameCell.match(/href=["'](https?:\/\/[^"']+)["']/i);
     if (hrefMatch === null || hrefMatch[1] === undefined) {

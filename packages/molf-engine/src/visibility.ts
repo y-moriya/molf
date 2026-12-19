@@ -1,4 +1,5 @@
 import { findPlayerByUserId } from "./helpers";
+import { ROLE_METADATA } from "./roles";
 import type {
   EventSeq,
   GameEvent,
@@ -57,16 +58,17 @@ function maskPayloadForPlaying(
   return payload;
 }
 
-export function projectEventForViewer(
+function projectEventForViewerWithPlayer(
   envelope: GameEventEnvelope,
-  viewer: Viewer,
+  viewerPlayer: PlayerState | null,
   state: VillageState,
+  fullReveal: boolean,
 ): VisibleEvent | null {
   if (envelope.payload.kind === "speech_wolf_howl") {
     return null;
   }
 
-  if (isEpilogueOrArchived(state)) {
+  if (fullReveal) {
     return {
       seq: envelope.seq,
       villageId: envelope.villageId,
@@ -77,7 +79,6 @@ export function projectEventForViewer(
     };
   }
 
-  const viewerPlayer = findViewerPlayer(state, viewer);
   const visibility = envelope.visibility;
 
   switch (visibility.kind) {
@@ -164,14 +165,36 @@ export function projectEventForViewer(
   }
 }
 
+export function projectEventForViewer(
+  envelope: GameEventEnvelope,
+  viewer: Viewer,
+  state: VillageState,
+): VisibleEvent | null {
+  const fullReveal = isEpilogueOrArchived(state);
+  const viewerPlayer = fullReveal ? null : findViewerPlayer(state, viewer);
+  return projectEventForViewerWithPlayer(
+    envelope,
+    viewerPlayer,
+    state,
+    fullReveal,
+  );
+}
+
 export function projectEventsForViewer(
   envelopes: readonly GameEventEnvelope[],
   viewer: Viewer,
   state: VillageState,
 ): readonly VisibleEvent[] {
+  const fullReveal = isEpilogueOrArchived(state);
+  const viewerPlayer = fullReveal ? null : findViewerPlayer(state, viewer);
   const result: VisibleEvent[] = [];
   for (const envelope of envelopes) {
-    const projected = projectEventForViewer(envelope, viewer, state);
+    const projected = projectEventForViewerWithPlayer(
+      envelope,
+      viewerPlayer,
+      state,
+      fullReveal,
+    );
     if (projected !== null) {
       result.push(projected);
     }
@@ -211,19 +234,43 @@ export function canReferenceEnvelope(
   }
 }
 
+function findEventBySeq(
+  events: readonly GameEventEnvelope[],
+  seq: EventSeq,
+): GameEventEnvelope | null {
+  let lo = 0;
+  let hi = events.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const candidate = events[mid];
+    if (candidate === undefined) {
+      break;
+    }
+    if (candidate.seq === seq) {
+      return candidate;
+    }
+    if (candidate.seq < seq) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const candidate = events[i];
+    if (candidate !== undefined && candidate.seq === seq) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export function canReferenceSeq(
   replyToSeq: EventSeq,
   channel: SpeechChannel,
   viewer: Viewer,
   state: VillageState,
 ): boolean {
-  let targetEnvelope: GameEventEnvelope | null = null;
-  for (const envelope of state.events) {
-    if (envelope.seq === replyToSeq) {
-      targetEnvelope = envelope;
-      break;
-    }
-  }
+  const targetEnvelope = findEventBySeq(state.events, replyToSeq);
   if (targetEnvelope === null) {
     return false;
   }
@@ -237,21 +284,8 @@ function canViewerActAtNight(
   if (!player.alive || player.role === null) {
     return false;
   }
-  switch (player.role) {
-    case "seer":
-      return true;
-    case "werewolf":
-    case "bodyguard":
-      return state.dayNumber >= 2;
-    case "villager":
-    case "madman":
-    case "medium":
-      return false;
-    default: {
-      const _exhaustive: never = player.role;
-      return _exhaustive;
-    }
-  }
+  const minDay = ROLE_METADATA[player.role].minNightActionDay;
+  return minDay !== null && state.dayNumber >= minDay;
 }
 
 export function projectStateForViewer(
@@ -332,7 +366,12 @@ export function projectStateForViewer(
   } else {
     const guardIndexByKey = new Map<string, number>();
     for (const envelope of state.events) {
-      const visible = projectEventForViewer(envelope, viewer, state);
+      const visible = projectEventForViewerWithPlayer(
+        envelope,
+        viewerPlayer,
+        state,
+        fullReveal,
+      );
       if (visible === null) {
         continue;
       }

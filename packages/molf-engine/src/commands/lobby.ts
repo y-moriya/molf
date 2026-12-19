@@ -1,3 +1,4 @@
+import { buildEventEnvelope, createEventBuffer } from "../events";
 import {
   assertRecruiting,
   errorResult,
@@ -5,13 +6,11 @@ import {
   isNonNegativeSafeInt,
   isPositiveSafeInt,
 } from "../helpers";
-import { buildEventEnvelope } from "../resolution";
 import { initRng } from "../rng";
 import { assignRoles, getTotalSeats, validateRoleComposition } from "../roles";
 import {
   DEFAULT_VILLAGE_CONFIG_VALUES,
   type EngineResult,
-  type GameEventEnvelope,
   makePlayerId,
   type PlayerState,
   type RoleId,
@@ -458,74 +457,48 @@ export function handleStartGame(
     };
   });
 
-  const occurredAt = new Date(nowMs).toISOString();
   const phaseEndsAtMs = nowMs + state.config.nightDurationMs;
   const phaseEndsAt = new Date(phaseEndsAtMs).toISOString();
-  let nextSeq = state.nextSeq;
-  const emitted: GameEventEnvelope[] = [];
+  const buffer = createEventBuffer(state, nowMs, "night", 1);
 
   for (const player of assignedPlayers) {
     if (player.role === null) {
       continue;
     }
-    emitted.push(
-      buildEventEnvelope({
-        seq: nextSeq,
-        villageId: state.villageId,
-        occurredAt,
-        phase: "night",
-        dayNumber: 1,
-        visibility: { kind: "player", playerId: player.playerId },
-        payload: {
-          kind: "role_assigned",
-          playerId: player.playerId,
-          role: player.role,
-        },
-      }),
+    buffer.push(
+      { kind: "player", playerId: player.playerId },
+      {
+        kind: "role_assigned",
+        playerId: player.playerId,
+        role: player.role,
+      },
     );
-    nextSeq += 1;
   }
 
   const wolfPlayerIds = assignedPlayers
     .filter((p) => p.role === "werewolf")
     .map((p) => p.playerId);
 
-  emitted.push(
-    buildEventEnvelope({
-      seq: nextSeq,
-      villageId: state.villageId,
-      occurredAt,
-      phase: "night",
-      dayNumber: 1,
-      visibility: { kind: "wolves" },
-      payload: {
-        kind: "wolf_roster_revealed",
-        wolfPlayerIds,
-      },
-    }),
+  buffer.push(
+    { kind: "wolves" },
+    {
+      kind: "wolf_roster_revealed",
+      wolfPlayerIds,
+    },
   );
-  nextSeq += 1;
 
-  emitted.push(
-    buildEventEnvelope({
-      seq: nextSeq,
-      villageId: state.villageId,
-      occurredAt,
-      phase: "night",
-      dayNumber: 1,
-      visibility: { kind: "public" },
-      payload: {
-        kind: "game_started",
-        participants: assignedPlayers.map((p) => ({
-          playerId: p.playerId,
-          displayName: p.displayName,
-        })),
-        initialPhase: "night",
-        phaseEndsAt,
-      },
-    }),
+  buffer.push(
+    { kind: "public" },
+    {
+      kind: "game_started",
+      participants: assignedPlayers.map((p) => ({
+        playerId: p.playerId,
+        displayName: p.displayName,
+      })),
+      initialPhase: "night",
+      phaseEndsAt,
+    },
   );
-  nextSeq += 1;
 
   const nextState: VillageState = {
     ...state,
@@ -534,17 +507,17 @@ export function handleStartGame(
     dayNumber: 1,
     phaseEndsAtMs,
     rngState,
-    nextSeq,
+    nextSeq: buffer.nextSeq,
     players: assignedPlayers,
     votes: {},
     nightActions: {},
-    events: [...state.events, ...emitted],
+    events: [...state.events, ...buffer.emitted],
   };
 
   return {
     ok: true,
     state: nextState,
-    emittedEvents: emitted,
+    emittedEvents: buffer.emitted,
     deduplicated: false,
   };
 }

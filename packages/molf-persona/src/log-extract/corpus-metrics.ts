@@ -60,6 +60,8 @@ export interface TextCorpusMetrics {
   readonly catchphraseCounts: ReadonlyMap<string, number>;
 }
 
+export const ANCHOR_PATTERN = />>(?:N|\d+)/;
+
 const FIRST_PERSON_CANDIDATES = [
   "私",
   "わたし",
@@ -281,7 +283,7 @@ export function summarizeTextCorpus(
     if (/[■●・◆▼]/.test(text)) {
       bulletCount += 1;
     }
-    if (/>>\d+/.test(text)) {
+    if (ANCHOR_PATTERN.test(text)) {
       anchorCount += 1;
     }
     for (const phrase of CATCHPHRASE_CANDIDATES) {

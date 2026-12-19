@@ -1,16 +1,16 @@
 import {
+  createCharacterMatcher,
   decodeHtmlEntities,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeSpeakerLabel,
   resolveRelativeUrl,
 } from "../html-utils";
 import type {
-  ExtractedChannel,
   ExtractedSpeech,
   ExtractedVillageLog,
   SiteLogAdapter,
 } from "../types";
+import { extractSowVillageTitle, parseSowDayHtml } from "./sow-common";
 
 export const MELON_CIRRUS_HOST = "melon-cirrus.sakura.ne.jp";
 
@@ -22,14 +22,7 @@ interface MelonTurnLink {
 }
 
 export function extractMelonCirrusVillageTitle(html: string): string {
-  const h2 = html.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
-  if (h2 !== null && h2[1] !== undefined) {
-    return htmlFragmentToText(h2[1]).replace(/\s+/g, " ").trim();
-  }
-  const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  return title !== null && title[1] !== undefined
-    ? htmlFragmentToText(title[1]).replace(/\s+/g, " ").trim()
-    : "";
+  return extractSowVillageTitle(html, "h2");
 }
 
 export function parseMelonCirrusTurnLinks(
@@ -92,6 +85,7 @@ export function findMelonCirrusPnoAndParticipants(
 
   let matchedPno: string | null = null;
   const others: string[] = [];
+  const isTargetSpeaker = createCharacterMatcher(targetCharacterName);
 
   for (const opt of selectMatch[1].matchAll(
     /<option[^>]*value=["'](-?\d+)["'][^>]*>([\s\S]*?)<\/option>/gi,
@@ -101,7 +95,7 @@ export function findMelonCirrusPnoAndParticipants(
     if (value === undefined || value === "-1" || label.length === 0) {
       continue;
     }
-    if (matchCharacterName(label, targetCharacterName)) {
+    if (isTargetSpeaker(label)) {
       matchedPno = value;
     } else {
       others.push(label);
@@ -109,21 +103,6 @@ export function findMelonCirrusPnoAndParticipants(
   }
 
   return { pno: matchedPno, otherParticipants: others };
-}
-
-function mapMelonMessageClass(className: string): ExtractedChannel | null {
-  switch (className.toLowerCase()) {
-    case "mes_nom":
-      return "public";
-    case "mes_wolf":
-      return "wolf";
-    case "mes_think":
-      return "monologue";
-    case "mes_grave":
-      return "grave";
-    default:
-      return null;
-  }
 }
 
 export function parseMelonCirrusDayHtml(options: {
@@ -138,87 +117,7 @@ export function parseMelonCirrusDayHtml(options: {
   readonly speeches: readonly ExtractedSpeech[];
   readonly participants: readonly string[];
 } {
-  const speeches: ExtractedSpeech[] = [];
-  const participants = new Set<string>();
-  const markerRe =
-    /<div\s+class=["'](mes_nom|mes_wolf|mes_think|mes_grave)["']>/gi;
-  const matches = [...options.html.matchAll(markerRe)];
-
-  for (let i = 0; i < matches.length; i += 1) {
-    const match = matches[i];
-    if (match === undefined || match.index === undefined) {
-      continue;
-    }
-    const className = match[1] ?? "";
-    const channel = mapMelonMessageClass(className);
-    if (channel === null) {
-      continue;
-    }
-    const start = match.index;
-    const nextStart = matches[i + 1]?.index ?? options.html.length;
-    const block = options.html.slice(
-      start,
-      Math.min(nextStart, start + 12_000),
-    );
-
-    const nameMatch = block.match(
-      /<h3[^>]*class=["']mesname["'][^>]*>([\s\S]*?)<\/h3>/i,
-    );
-    if (nameMatch === null || nameMatch[1] === undefined) {
-      continue;
-    }
-    const anchorMatch = nameMatch[1].match(/<a[^>]*>([\s\S]*?)<\/a>/i);
-    const rawSpeaker =
-      anchorMatch !== null && anchorMatch[1] !== undefined
-        ? anchorMatch[1]
-        : nameMatch[1];
-    const speakerName = normalizeSpeakerLabel(rawSpeaker);
-    if (speakerName.length === 0) {
-      continue;
-    }
-
-    if (!matchCharacterName(speakerName, options.targetCharacterName)) {
-      participants.add(speakerName);
-      continue;
-    }
-
-    const textMatch = block.match(
-      /<p[^>]*class=["']mes_text["'][^>]*>([\s\S]*?)<\/p>/i,
-    );
-    if (textMatch === null || textMatch[1] === undefined) {
-      continue;
-    }
-    const content = htmlFragmentToText(textMatch[1]);
-    if (content.length === 0) {
-      continue;
-    }
-
-    const dateMatch = block.match(
-      /<div[^>]*class=["']mes_date["'][^>]*>([\s\S]*?)<\/div>/i,
-    );
-    const timestamp =
-      dateMatch !== null && dateMatch[1] !== undefined
-        ? htmlFragmentToText(dateMatch[1]).replace(/\s+/g, " ").trim()
-        : undefined;
-
-    speeches.push({
-      villageUrl: options.villageUrl,
-      siteId: "melon-cirrus",
-      dayNumber: options.dayNumber,
-      isPrologue: options.isPrologue,
-      isEpilogue: options.isEpilogue,
-      channel,
-      speakerName,
-      content,
-      ...(timestamp !== undefined && timestamp.length > 0 ? { timestamp } : {}),
-      ...(options.roleHint !== undefined ? { roleHint: options.roleHint } : {}),
-    });
-  }
-
-  return {
-    speeches,
-    participants: [...participants],
-  };
+  return parseSowDayHtml({ ...options, siteId: "melon-cirrus" });
 }
 
 export const melonCirrusAdapter: SiteLogAdapter = {

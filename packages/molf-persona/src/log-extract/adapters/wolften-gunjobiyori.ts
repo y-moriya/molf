@@ -1,6 +1,6 @@
 import {
+  createCharacterMatcher,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeSpeakerLabel,
 } from "../html-utils";
 import type {
@@ -9,6 +9,7 @@ import type {
   ExtractedVillageLog,
   SiteLogAdapter,
 } from "../types";
+import { extractGunjobiyoriVillage } from "./gunjobiyori-common";
 
 export const WOLFTEN_HOST = "wolften.gunjobiyori.com";
 export const WOLFTEN2_HOST = "wolften2.gunjobiyori.com";
@@ -114,6 +115,7 @@ export function parseWolftenDayHtml(options: {
   const speeches: ExtractedSpeech[] = [];
   const participants = new Set<string>();
   const siteId = options.siteId ?? "wolften-gunjobiyori";
+  const isTargetSpeaker = createCharacterMatcher(options.targetCharacterName);
 
   // wolften は <table class="message">、euros は <div class="message"> 内の
   // message_box テーブル。共通して発言アンカー <a name="sayN"> で区切れる。
@@ -131,13 +133,18 @@ export function parseWolftenDayHtml(options: {
     const bodyClassMatch = block.match(
       /class=["']mes_(say|think|whisper|groan)_body1["']/i,
     );
-    const channel =
-      bodyClassMatch !== null && bodyClassMatch[1] !== undefined
-        ? CHANNEL_BY_BODY_CLASS[bodyClassMatch[1].toLowerCase()]
-        : undefined;
+    if (
+      bodyClassMatch === null ||
+      bodyClassMatch[1] === undefined ||
+      bodyClassMatch.index === undefined
+    ) {
+      continue;
+    }
+    const channel = CHANNEL_BY_BODY_CLASS[bodyClassMatch[1].toLowerCase()];
     if (channel === undefined) {
       continue;
     }
+    const bodyStart = bodyClassMatch.index;
 
     const timeMatch = block.match(
       /<span\s+class=["']time["']>([\s\S]*?)<\/span>/i,
@@ -160,15 +167,8 @@ export function parseWolftenDayHtml(options: {
       continue;
     }
 
-    if (!matchCharacterName(speakerName, options.targetCharacterName)) {
+    if (!isTargetSpeaker(speakerName)) {
       participants.add(speakerName);
-      continue;
-    }
-
-    const bodyStart = block.search(
-      /class=["']mes_(?:say|think|whisper|groan)_body1["']/i,
-    );
-    if (bodyStart < 0) {
       continue;
     }
     const afterTag = block.indexOf(">", bodyStart);
@@ -222,47 +222,15 @@ export const wolftenGunjobiyoriAdapter: SiteLogAdapter = {
       throw new Error(`Unsupported wolften village URL: ${input.villageUrl}`);
     }
     const origin = ref.origins[0] ?? `https://${WOLFTEN_HOST}`;
-    const dayUrl = (day: number): string =>
-      `${origin}/villages/${ref.villageId}/day${day}`;
-
-    const firstDayHtml = await input.fetchText(dayUrl(1), "utf-8");
-    const villageTitle = extractWolftenVillageTitle(firstDayHtml);
-    const discovered = parseWolftenDayNumbers(firstDayHtml);
-    const dayNumbers = [1, ...discovered.filter((d) => d > 1)];
-    const lastDay = dayNumbers[dayNumbers.length - 1] ?? 1;
-
-    const participantSet = new Set<string>();
-    const allSpeeches: ExtractedSpeech[] = [];
-
-    for (const day of dayNumbers) {
-      const html =
-        day === 1 ? firstDayHtml : await input.fetchText(dayUrl(day), "utf-8");
-      const parsed = parseWolftenDayHtml({
-        html,
-        villageUrl: input.villageUrl,
-        dayNumber: day === 1 ? 0 : day - 1,
-        isPrologue: day === 1,
-        isEpilogue: day === lastDay && day > 1,
-        targetCharacterName: input.targetCharacterName,
-        roleHint: input.roleHint,
-      });
-      allSpeeches.push(...parsed.speeches);
-      for (const name of parsed.participants) {
-        participantSet.add(name);
-      }
-    }
-
-    return {
+    return extractGunjobiyoriVillage({
+      input,
       siteId: "wolften-gunjobiyori",
       siteHost: WOLFTEN_HOST,
-      villageUrl: input.villageUrl,
-      villageTitle,
-      targetCharacterName: input.targetCharacterName,
-      targetPlayerId: input.targetPlayerId,
-      role: input.roleHint ?? null,
-      otherParticipantNames: [...participantSet],
-      fetchedAt: input.fetchedAt ?? new Date().toISOString(),
-      speeches: allSpeeches,
-    };
+      origin,
+      villageId: ref.villageId,
+      extractTitle: extractWolftenVillageTitle,
+      parseDayNumbers: parseWolftenDayNumbers,
+      parseDayHtml: (dayInput) => parseWolftenDayHtml(dayInput),
+    });
   },
 };

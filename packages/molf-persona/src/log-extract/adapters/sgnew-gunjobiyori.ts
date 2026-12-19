@@ -1,6 +1,6 @@
 import {
+  createCharacterMatcher,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeJapaneseRole,
   normalizeSpeakerLabel,
 } from "../html-utils";
@@ -10,6 +10,7 @@ import type {
   ExtractedVillageLog,
   SiteLogAdapter,
 } from "../types";
+import { extractGunjobiyoriVillage } from "./gunjobiyori-common";
 import { parseWolftenDayNumbers } from "./wolften-gunjobiyori";
 
 export const SGNEW_HOST = "sg-new.gunjobiyori.com";
@@ -19,6 +20,13 @@ const CHANNEL_BY_MSG_CODE: Readonly<Record<string, ExtractedChannel>> = {
   WLF: "wolf",
   PRI: "monologue",
   RIP: "grave",
+};
+
+const MSG_BODY_PATTERNS: Readonly<Record<string, RegExp>> = {
+  SAY: /class="MSG_SAY2"[^>]*>([\s\S]*?)<\/div><\/div>/i,
+  WLF: /class="MSG_WLF2"[^>]*>([\s\S]*?)<\/div><\/div>/i,
+  PRI: /class="MSG_PRI2"[^>]*>([\s\S]*?)<\/div><\/div>/i,
+  RIP: /class="MSG_RIP2"[^>]*>([\s\S]*?)<\/div><\/div>/i,
 };
 
 export function extractSgNewVillageTitle(html: string): string {
@@ -67,6 +75,7 @@ export function parseSgNewDayHtml(options: {
 } {
   const speeches: ExtractedSpeech[] = [];
   const participants = new Set<string>();
+  const isTargetSpeaker = createCharacterMatcher(options.targetCharacterName);
 
   const anchorRe = /<div\s+class="DEF">/gi;
   const anchors = [...options.html.matchAll(anchorRe)];
@@ -83,8 +92,10 @@ export function parseSgNewDayHtml(options: {
     if (codeMatch === null || codeMatch[1] === undefined) {
       continue;
     }
-    const channel = CHANNEL_BY_MSG_CODE[codeMatch[1].toUpperCase()];
-    if (channel === undefined) {
+    const msgCode = codeMatch[1].toUpperCase();
+    const channel = CHANNEL_BY_MSG_CODE[msgCode];
+    const bodyPattern = MSG_BODY_PATTERNS[msgCode];
+    if (channel === undefined || bodyPattern === undefined) {
       continue;
     }
 
@@ -109,7 +120,7 @@ export function parseSgNewDayHtml(options: {
     // sg-new ではキャラクター表示名が記録ページと一致しないことがあるため、
     // 見出しのユーザーIDでも対象プレイヤーに一致させる
     const isTarget =
-      matchCharacterName(speakerName, options.targetCharacterName) ||
+      isTargetSpeaker(speakerName) ||
       (speakerUserId.length > 0 &&
         speakerUserId === options.targetCharacterName);
     if (!isTarget) {
@@ -117,12 +128,7 @@ export function parseSgNewDayHtml(options: {
       continue;
     }
 
-    const bodyMatch = segment.match(
-      new RegExp(
-        `class="MSG_${codeMatch[1].toUpperCase()}2"[^>]*>([\\s\\S]*?)<\\/div><\\/div>`,
-        "i",
-      ),
-    );
+    const bodyMatch = segment.match(bodyPattern);
     if (bodyMatch === null || bodyMatch[1] === undefined) {
       continue;
     }
@@ -184,51 +190,17 @@ export const sgnewGunjobiyoriAdapter: SiteLogAdapter = {
     if (ref === null) {
       throw new Error(`Unsupported sg-new village URL: ${input.villageUrl}`);
     }
-    const origin = `https://${SGNEW_HOST}`;
-    const dayUrl = (day: number): string =>
-      `${origin}/villages/${ref.villageId}/day${day}`;
-
-    const firstDayHtml = await input.fetchText(dayUrl(1), "utf-8");
-    const villageTitle = extractSgNewVillageTitle(firstDayHtml);
-    const roleHint =
-      extractSgNewRoleForTarget(firstDayHtml, input.targetCharacterName) ??
-      input.roleHint;
-    const discovered = parseWolftenDayNumbers(firstDayHtml);
-    const dayNumbers = [1, ...discovered.filter((d) => d > 1)];
-    const lastDay = dayNumbers[dayNumbers.length - 1] ?? 1;
-
-    const participantSet = new Set<string>();
-    const allSpeeches: ExtractedSpeech[] = [];
-
-    for (const day of dayNumbers) {
-      const html =
-        day === 1 ? firstDayHtml : await input.fetchText(dayUrl(day), "utf-8");
-      const parsed = parseSgNewDayHtml({
-        html,
-        villageUrl: input.villageUrl,
-        dayNumber: day === 1 ? 0 : day - 1,
-        isPrologue: day === 1,
-        isEpilogue: day === lastDay && day > 1,
-        targetCharacterName: input.targetCharacterName,
-        roleHint,
-      });
-      allSpeeches.push(...parsed.speeches);
-      for (const name of parsed.participants) {
-        participantSet.add(name);
-      }
-    }
-
-    return {
+    return extractGunjobiyoriVillage({
+      input,
       siteId: "sgnew-gunjobiyori",
       siteHost: SGNEW_HOST,
-      villageUrl: input.villageUrl,
-      villageTitle,
-      targetCharacterName: input.targetCharacterName,
-      targetPlayerId: input.targetPlayerId,
-      role: roleHint ?? null,
-      otherParticipantNames: [...participantSet],
-      fetchedAt: input.fetchedAt ?? new Date().toISOString(),
-      speeches: allSpeeches,
-    };
+      origin: `https://${SGNEW_HOST}`,
+      villageId: ref.villageId,
+      extractTitle: extractSgNewVillageTitle,
+      parseDayNumbers: parseWolftenDayNumbers,
+      parseDayHtml: (dayInput) => parseSgNewDayHtml(dayInput),
+      resolveRoleHint: (firstDayHtml) =>
+        extractSgNewRoleForTarget(firstDayHtml, input.targetCharacterName),
+    });
   },
 };

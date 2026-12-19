@@ -199,6 +199,13 @@ const ROLE_TENDENCY_SPECS: Readonly<Record<RoleId, RoleTendencySpec>> = {
   },
 };
 
+const EARLY_CO_RE = /(CO|カミングアウト|占い師|霊能者|霊媒師|●|○)/;
+const RESULT_REPORT_RE = /(占い結果|霊能結果|●|○)/;
+const CONDITIONAL_CO_RE =
+  /(対抗待ち|様子見|状況次第|条件|出遅|指定時|必要なら|黒出し時|吊られそうなら|防衛CO|ギロ|投票前)/;
+const STEALTH_CO_RE = /(潜伏|ステルス|素村|非CO|出ない|隠)/;
+const DECEPTION_CO_RE = /(騙|偽|占いCO|霊能CO|黒打ち|囲い)/;
+
 function inferCoTimingStyle(
   role: RoleId,
   entries: readonly NormalizedLogEntry[],
@@ -206,23 +213,35 @@ function inferCoTimingStyle(
   if (entries.length === 0) {
     return "undetermined";
   }
-  const hasEarlyPublicCo = entries.some(
-    (e) =>
+  let hasEarlyPublicCo = false;
+  let hasResultReport = false;
+  let conditionalHits = 0;
+  let stealthHits = 0;
+  let deceptionHits = 0;
+
+  for (const e of entries) {
+    const text = e.anonymized;
+    if (
+      !hasEarlyPublicCo &&
       e.speech.dayNumber <= 2 &&
       e.speech.channel === "public" &&
-      /(CO|カミングアウト|占い師|霊能者|霊媒師|●|○)/.test(e.anonymized),
-  );
-  const conditionalHits = entries.filter((e) =>
-    /(対抗待ち|様子見|状況次第|条件|出遅|指定時|必要なら|黒出し時|吊られそうなら|防衛CO|ギロ|投票前)/.test(
-      e.anonymized,
-    ),
-  ).length;
-  const stealthHits = entries.filter((e) =>
-    /(潜伏|ステルス|素村|非CO|出ない|隠)/.test(e.anonymized),
-  ).length;
-  const deceptionHits = entries.filter((e) =>
-    /(騙|偽|占いCO|霊能CO|黒打ち|囲い)/.test(e.anonymized),
-  ).length;
+      EARLY_CO_RE.test(text)
+    ) {
+      hasEarlyPublicCo = true;
+    }
+    if (!hasResultReport && RESULT_REPORT_RE.test(text)) {
+      hasResultReport = true;
+    }
+    if (CONDITIONAL_CO_RE.test(text)) {
+      conditionalHits += 1;
+    }
+    if (STEALTH_CO_RE.test(text)) {
+      stealthHits += 1;
+    }
+    if (DECEPTION_CO_RE.test(text)) {
+      deceptionHits += 1;
+    }
+  }
 
   if (role === "villager" || role === "bodyguard") {
     return role === "bodyguard" && conditionalHits >= 2
@@ -233,10 +252,7 @@ function inferCoTimingStyle(
     if (conditionalHits >= Math.max(2, Math.ceil(entries.length * 0.08))) {
       return "conditional";
     }
-    if (
-      hasEarlyPublicCo ||
-      entries.some((e) => /(占い結果|霊能結果|●|○)/.test(e.anonymized))
-    ) {
+    if (hasEarlyPublicCo || hasResultReport) {
       return "immediate";
     }
     return conditionalHits > 0 ? "conditional" : "immediate";

@@ -1,7 +1,7 @@
 import {
+  createCharacterMatcher,
   decodeHtmlEntities,
   htmlFragmentToText,
-  matchCharacterName,
   normalizeSpeakerLabel,
   resolveRelativeUrl,
 } from "../html-utils";
@@ -44,6 +44,7 @@ export function parseJunalogParticipantsFromIndex(
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
   const others: string[] = [];
+  const isTargetSpeaker = createCharacterMatcher(targetCharacterName);
   for (const line of lines) {
     if (
       line.startsWith("(") ||
@@ -53,7 +54,7 @@ export function parseJunalogParticipantsFromIndex(
       continue;
     }
     const name = normalizeSpeakerLabel(line);
-    if (name.length > 0 && !matchCharacterName(name, targetCharacterName)) {
+    if (name.length > 0 && !isTargetSpeaker(name)) {
       others.push(name);
     }
   }
@@ -168,6 +169,7 @@ export function parseJunalogDayHtml(options: {
 } {
   const speeches: ExtractedSpeech[] = [];
   const participants = new Set<string>();
+  const isTargetSpeaker = createCharacterMatcher(options.targetCharacterName);
   const markerRe =
     /<div\s+class=["'](mes_normal|mes_blood|mes_gray|mes_stone)["']>/gi;
   const matches = [...options.html.matchAll(markerRe)];
@@ -208,7 +210,7 @@ export function parseJunalogDayHtml(options: {
       continue;
     }
 
-    if (!matchCharacterName(speakerName, options.targetCharacterName)) {
+    if (!isTargetSpeaker(speakerName)) {
       participants.add(speakerName);
       continue;
     }
