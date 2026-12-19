@@ -1,3 +1,4 @@
+import { ROLE_IDS, ROLE_LABELS } from "@molf/engine";
 import type {
   CampId,
   NightActionKind,
@@ -10,14 +11,7 @@ import type {
   VisibleEvent,
 } from "./types";
 
-export const ROLE_LABELS: Readonly<Record<RoleId, string>> = {
-  villager: "村人",
-  werewolf: "人狼",
-  madman: "狂人",
-  seer: "占い師",
-  medium: "霊能者",
-  bodyguard: "狩人",
-};
+export { ROLE_LABELS };
 
 export const STATUS_LABELS: Readonly<Record<VillageStatus, string>> = {
   recruiting: "募集中",
@@ -140,7 +134,7 @@ export function formatPersonaName(
 export function formatVillageSettings(
   state: TrustedSystemState,
 ): VillageSettingsView {
-  const composition = (Object.keys(ROLE_LABELS) as RoleId[]).map((role) => ({
+  const composition = ROLE_IDS.map((role) => ({
     role,
     label: ROLE_LABELS[role],
     count: state.config.roleComposition[role] ?? 0,
@@ -531,6 +525,7 @@ export interface VoteTalliedTableData {
 export interface RenderedEventItem {
   readonly seq: number;
   readonly occurredAt: string;
+  readonly formattedTime: string;
   readonly dayNumber: number;
   readonly category: "speech" | "system" | "secret";
   readonly channel?: SpeechChannel | undefined;
@@ -541,6 +536,14 @@ export interface RenderedEventItem {
   readonly voteTable?: VoteTalliedTableData | undefined;
   readonly systemMessage?: boolean | undefined;
 }
+
+const formattedEventCache = new WeakMap<
+  VisibleEvent,
+  {
+    readonly mapRef: ReadonlyMap<PlayerId, string>;
+    readonly item: RenderedEventItem;
+  }
+>();
 
 export function buildPlayerNameMap(
   players: TrustedSystemState["players"] | null | undefined,
@@ -581,10 +584,30 @@ export function formatVisibleEvent(
   state: TrustedSystemState | null,
   playerNameMap?: ReadonlyMap<PlayerId, string>,
 ): RenderedEventItem {
+  if (state === null && playerNameMap !== undefined) {
+    const cached = formattedEventCache.get(event);
+    if (cached !== undefined && cached.mapRef === playerNameMap) {
+      return cached.item;
+    }
+  }
+
+  const item = computeFormattedEvent(event, state, playerNameMap);
+  if (state === null && playerNameMap !== undefined) {
+    formattedEventCache.set(event, { mapRef: playerNameMap, item });
+  }
+  return item;
+}
+
+function computeFormattedEvent(
+  event: VisibleEvent,
+  state: TrustedSystemState | null,
+  playerNameMap?: ReadonlyMap<PlayerId, string>,
+): RenderedEventItem {
   const p = event.payload;
   const base = {
     seq: event.seq,
     occurredAt: event.occurredAt,
+    formattedTime: formatEventTime(event.occurredAt),
     dayNumber: event.dayNumber,
   };
 

@@ -8,10 +8,6 @@ describe("@molf/ui", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is ready for phase 4", () => {
-    expect(true).toBe(true);
-  });
-
   it("preserves manual redirect mode on Pages /api/* proxy for OAuth redirects", async () => {
     const authRedirectHeaders = new Headers({
       Location: "https://discord.com/oauth2/authorize?client_id=test&state=abc",

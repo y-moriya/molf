@@ -302,7 +302,7 @@ export function MobileVillage(props: MobileVillageProps) {
             speechText={controller.speechContent}
             onChangeSpeechText={controller.setSpeechContent}
             sendingSpeech={controller.sendingSpeech}
-            onSendSpeech={() => void controller.submitSpeech()}
+            onSendSpeech={controller.submitSpeech}
             onJoin={(name) => void controller.join(name)}
             onStart={() => void controller.start()}
             onLeave={() => void controller.leave()}

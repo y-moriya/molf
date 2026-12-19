@@ -1,7 +1,8 @@
+import { parseVillageId } from "@molf/engine";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { fetchMe, logout } from "./api";
 import { type AppRoute, Header } from "./components/Header";
-import type { AuthUser, VillageId } from "./types";
+import type { AuthUser } from "./types";
 
 const AdminPage = lazy(() =>
   import("./components/AdminPage").then((m) => ({ default: m.AdminPage })),
@@ -70,10 +71,13 @@ function parseRouteFromLocation(): AppRoute {
   }
   const match = pathname.match(/^\/villages\/([^/]+)$/);
   if (match !== null && match[1] !== undefined) {
-    return {
-      kind: "village",
-      villageId: decodeURIComponent(match[1]),
-    };
+    const rawId = decodeURIComponent(match[1]);
+    if (parseVillageId(rawId) !== null) {
+      return {
+        kind: "village",
+        villageId: rawId,
+      };
+    }
   }
   return { kind: "list" };
 }
@@ -166,6 +170,8 @@ export function App() {
   };
 
   const suspenseFallback = <p className="muted-text">読み込み中...</p>;
+  const parsedVillageId =
+    route.kind === "village" ? parseVillageId(route.villageId) : null;
 
   if (isNarrow && route.kind === "list") {
     return (
@@ -180,12 +186,12 @@ export function App() {
     );
   }
 
-  if (isNarrow && route.kind === "village") {
+  if (isNarrow && parsedVillageId !== null) {
     return (
       <Suspense fallback={suspenseFallback}>
         <MobileVillage
-          key={route.villageId}
-          villageId={route.villageId as VillageId}
+          key={parsedVillageId}
+          villageId={parsedVillageId}
           user={user}
           onOpenTokens={() => navigate({ kind: "tokens" })}
           onOpenMuse={() => navigate({ kind: "muse" })}
@@ -198,7 +204,7 @@ export function App() {
   return (
     <div
       className={
-        route.kind === "village" ? "app-shell app-shell--room" : "app-shell"
+        parsedVillageId !== null ? "app-shell app-shell--room" : "app-shell"
       }
     >
       <Header
@@ -222,12 +228,22 @@ export function App() {
           />
         )}
 
-        {route.kind === "village" && (
+        {parsedVillageId !== null && (
           <VillageRoomPage
-            key={route.villageId}
-            villageId={route.villageId as VillageId}
+            key={parsedVillageId}
+            villageId={parsedVillageId}
             user={user}
             onBackToList={() => navigate({ kind: "list" })}
+          />
+        )}
+
+        {route.kind === "village" && parsedVillageId === null && (
+          <VillageListPage
+            user={user}
+            onOpenVillage={(vid) =>
+              navigate({ kind: "village", villageId: vid })
+            }
+            onOpenMuseSetup={() => navigate({ kind: "muse" })}
           />
         )}
 

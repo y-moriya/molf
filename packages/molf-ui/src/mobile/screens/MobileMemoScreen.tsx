@@ -66,29 +66,33 @@ export function MobileMemoScreen(props: MobileMemoScreenProps) {
     return [...fromCo, ...flag];
   }, [participants]);
 
-  const abilityMemos: readonly Memo[] =
-    state !== null
-      ? state.privateAbilityHistory.map((h, i) => ({
-          id: `ability-${i}`,
-          title: `${h.kind === "medium" ? "霊能結果" : NIGHT_ACTION_LABELS[h.kind]}：${participants.find((p) => p.id === h.targetPlayerId)?.name ?? h.targetPlayerId}`,
-          sub:
-            h.result !== undefined
-              ? `${h.dayNumber}日目：${h.result === "werewolf" ? "●（黒）" : "○（白）"}`
-              : `${h.dayNumber}日目`,
-          icon: h.kind === "guard" ? "shield" : "auto_awesome",
-          pinned: true,
-        }))
-      : [];
+  const abilityMemos: readonly Memo[] = useMemo(
+    () =>
+      state !== null
+        ? state.privateAbilityHistory.map((h, i) => ({
+            id: `ability-${i}`,
+            title: `${h.kind === "medium" ? "霊能結果" : NIGHT_ACTION_LABELS[h.kind]}：${participants.find((p) => p.id === h.targetPlayerId)?.name ?? h.targetPlayerId}`,
+            sub:
+              h.result !== undefined
+                ? `${h.dayNumber}日目：${h.result === "werewolf" ? "●（黒）" : "○（白）"}`
+                : `${h.dayNumber}日目`,
+            icon: h.kind === "guard" ? "shield" : "auto_awesome",
+            pinned: true,
+          }))
+        : [],
+    [state, participants],
+  );
 
-  const visibleMemos: readonly Memo[] =
-    memoTab === "free"
-      ? [...userMemos, ...pinnedMemos]
-      : [
-          ...pinnedMemos,
-          ...abilityMemos.filter(
-            (a) => !pinnedMemos.some((p) => p.id === a.id),
-          ),
-        ];
+  const visibleMemos: readonly Memo[] = useMemo(() => {
+    if (memoTab === "free") {
+      return [...userMemos, ...pinnedMemos];
+    }
+    const pinnedIds = new Set(pinnedMemos.map((p) => p.id));
+    return [
+      ...pinnedMemos,
+      ...abilityMemos.filter((a) => !pinnedIds.has(a.id)),
+    ];
+  }, [memoTab, userMemos, pinnedMemos, abilityMemos]);
 
   const addMemo = () => {
     const text = memoText.trim();

@@ -1,6 +1,5 @@
 import { getTotalSeats } from "@molf/engine";
 import {
-  formatEventTime,
   formatPersonaName,
   formatPhaseBannerTitle,
   formatVisibleEvent,
@@ -118,7 +117,7 @@ export function buildMobileMessages(params: {
   return events.flatMap((ev): readonly MvMessage[] => {
     const item = formatVisibleEvent(ev, null, playerNameMap);
     if (item.category === "secret") return [];
-    const time = formatEventTime(ev.occurredAt);
+    const time = item.formattedTime;
     if (item.category === "speech") {
       const name = cleanSpeakerName(item.speakerName ?? "");
       const suffix =
@@ -189,11 +188,13 @@ export function buildMobileParticipants(params: {
       p.kind === "speech_grave"
     ) {
       counts.set(p.speakerId, (counts.get(p.speakerId) ?? 0) + 1);
-      const m = p.content.match(
-        /(占い師|霊能者|狩人|人狼|狂人|村人)\s*CO|COします|占い師CO|霊能者CO/,
-      );
-      if (m !== null && !coById.has(p.speakerId)) {
-        coById.set(p.speakerId, `${m[1] ?? "役職"}CO`);
+      if (p.kind === "speech_public") {
+        const m = p.content.match(
+          /(占い師|霊能者|狩人|人狼|狂人|村人)\s*CO|COします|占い師CO|霊能者CO/,
+        );
+        if (m !== null && !coById.has(p.speakerId)) {
+          coById.set(p.speakerId, `${m[1] ?? "役職"}CO`);
+        }
       }
     }
   }

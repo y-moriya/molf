@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { UpdateVillageSettingsPayload } from "../../api";
 import { MobileLogPhaseTimer } from "../../components/PhaseTimer";
 import { RunnerNotice } from "../../components/RunnerNotice";
@@ -52,9 +60,9 @@ export interface MobileLogScreenProps {
   readonly speechChannel: SpeechChannel;
   readonly onChangeSpeechChannel: (channel: SpeechChannel) => void;
   readonly speechText: string;
-  readonly onChangeSpeechText: (text: string) => void;
+  readonly onChangeSpeechText?: ((text: string) => void) | undefined;
   readonly sendingSpeech: boolean;
-  readonly onSendSpeech: () => void;
+  readonly onSendSpeech: (content: string) => Promise<boolean>;
   readonly onJoin: (displayName: string) => void;
   readonly onStart: () => void;
   readonly onLeave: () => void;
@@ -67,6 +75,143 @@ export interface MobileLogScreenProps {
   readonly onOpenParticipants: () => void;
   readonly onNavigate: (screen: MobileScreen) => void;
 }
+
+const MobileLogList = memo(function MobileLogList(props: {
+  readonly messages: readonly MvMessage[];
+}) {
+  return (
+    <ul className="mv-list">
+      {props.messages.map((msg) => (
+        <li key={msg.id}>
+          <ListRow
+            icon={msg.icon}
+            tone={msg.kind}
+            leading={playerLeading({
+              displayName: msg.speakerName ?? "",
+              avatarUrl: msg.avatarUrl,
+              participantKind: msg.participantKind,
+            })}
+            iconTertiary={msg.kind === "system"}
+            iconMuted={msg.kind === "grave"}
+            title={msg.title}
+            sub={msg.body}
+            fullText
+          />
+        </li>
+      ))}
+    </ul>
+  );
+});
+
+const MobileSpeechComposer = memo(function MobileSpeechComposer(props: {
+  readonly allowedChannels: readonly SpeechChannel[];
+  readonly speechChannel: SpeechChannel;
+  readonly onChangeSpeechChannel: (channel: SpeechChannel) => void;
+  readonly speechText: string;
+  readonly onChangeSpeechText?: ((text: string) => void) | undefined;
+  readonly sendingSpeech: boolean;
+  readonly onSendSpeech: (content: string) => Promise<boolean>;
+  readonly onFocusInput: () => void;
+}) {
+  const {
+    allowedChannels,
+    speechChannel,
+    onChangeSpeechChannel,
+    speechText,
+    onChangeSpeechText,
+    sendingSpeech,
+    onSendSpeech,
+    onFocusInput,
+  } = props;
+
+  const speechInputId = useId();
+  const [draft, setDraft] = useState(speechText);
+  const lastQuotedRef = useRef(speechText);
+
+  useEffect(() => {
+    if (speechText !== lastQuotedRef.current) {
+      lastQuotedRef.current = speechText;
+      setDraft(speechText);
+    }
+  }, [speechText]);
+
+  const speechKindOptions = useMemo(
+    () =>
+      allowedChannels.map((ch) => ({
+        value: ch,
+        label: MOBILE_CHANNEL_LABELS[ch],
+      })),
+    [allowedChannels],
+  );
+
+  const handleSend = async () => {
+    const result = await onSendSpeech(draft);
+    if (result !== false) {
+      setDraft("");
+      if (speechText.length > 0) {
+        onChangeSpeechText?.("");
+      }
+    }
+  };
+
+  return (
+    <>
+      <div className="mv-composer__kind">
+        <ChipGroup
+          label="発言種別"
+          value={speechChannel}
+          onChange={onChangeSpeechChannel}
+          options={speechKindOptions}
+        />
+        <span className="mv-composer__count">{draft.length}/300</span>
+      </div>
+      <div className="mv-composer">
+        <div
+          className={`mv-field${draft.length > 0 ? " mv-field--active" : ""}`}
+        >
+          <span className="mv-field__icon">
+            <Icon name="edit" />
+          </span>
+          <label className="mv-field__label" htmlFor={speechInputId}>
+            発言を入力…
+          </label>
+          <input
+            id={speechInputId}
+            className="mv-field__input"
+            type="text"
+            value={draft}
+            maxLength={300}
+            autoComplete="off"
+            onChange={(e) => setDraft(e.target.value)}
+            onFocus={onFocusInput}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                e.keyCode !== 229
+              ) {
+                e.preventDefault();
+                void handleSend();
+              }
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          className="mv-iconbtn mv-iconbtn--filled"
+          aria-label="発言を送信"
+          disabled={sendingSpeech}
+          onClick={() => {
+            void handleSend();
+          }}
+        >
+          <Icon name="send" filled />
+        </button>
+      </div>
+    </>
+  );
+});
 
 export function MobileLogScreen(props: MobileLogScreenProps) {
   const {
@@ -117,13 +262,16 @@ export function MobileLogScreen(props: MobileLogScreenProps) {
 
   const [joinName, setJoinName] = useState(() => user?.displayName ?? "");
   const joinInputId = useId();
-  const speechInputId = useId();
+  const joinNameInitializedRef = useRef(user !== null);
 
   useEffect(() => {
-    if (user !== null && joinName.trim().length === 0) {
-      setJoinName(user.displayName);
+    if (user !== null && !joinNameInitializedRef.current) {
+      joinNameInitializedRef.current = true;
+      setJoinName((prev) =>
+        prev.trim().length === 0 ? user.displayName : prev,
+      );
     }
-  }, [user, joinName]);
+  }, [user]);
 
   const listRef = useRef<HTMLDivElement>(null);
   const logChromeAnchorRef = useRef(0);
@@ -208,10 +356,11 @@ export function MobileLogScreen(props: MobileLogScreenProps) {
   }, [messagesCount]);
 
   const showSpeechComposer = guide.allowedChannels.length > 0;
-  const speechKindOptions = guide.allowedChannels.map((ch) => ({
-    value: ch,
-    label: MOBILE_CHANNEL_LABELS[ch],
-  }));
+  const config = state?.config ?? null;
+  const configKey = useMemo(
+    () => (config !== null ? JSON.stringify(config) : ""),
+    [config],
+  );
 
   return (
     <>
@@ -332,26 +481,7 @@ export function MobileLogScreen(props: MobileLogScreenProps) {
             </span>
           </div>
         ) : (
-          <ul className="mv-list">
-            {filteredMessages.map((msg) => (
-              <li key={msg.id}>
-                <ListRow
-                  icon={msg.icon}
-                  tone={msg.kind}
-                  leading={playerLeading({
-                    displayName: msg.speakerName ?? "",
-                    avatarUrl: msg.avatarUrl,
-                    participantKind: msg.participantKind,
-                  })}
-                  iconTertiary={msg.kind === "system"}
-                  iconMuted={msg.kind === "grave"}
-                  title={msg.title}
-                  sub={msg.body}
-                  fullText
-                />
-              </li>
-            ))}
-          </ul>
+          <MobileLogList messages={filteredMessages} />
         )}
       </div>
       {mode === "recruiting" && (
@@ -431,7 +561,7 @@ export function MobileLogScreen(props: MobileLogScreenProps) {
         <div className="mv-card mv-card--secondary">
           <div className="mv-card__head">村の設定を変更</div>
           <MobileVillageSettingsEditor
-            key={JSON.stringify(state.config)}
+            key={configKey}
             initialConfig={state.config}
             participantCount={state.players.length}
             busy={busyAction}
@@ -440,59 +570,16 @@ export function MobileLogScreen(props: MobileLogScreenProps) {
         </div>
       )}
       {showSpeechComposer && (
-        <>
-          <div className="mv-composer__kind">
-            <ChipGroup
-              label="発言種別"
-              value={speechChannel}
-              onChange={onChangeSpeechChannel}
-              options={speechKindOptions}
-            />
-            <span className="mv-composer__count">{speechText.length}/300</span>
-          </div>
-          <div className="mv-composer">
-            <div
-              className={`mv-field${speechText.length > 0 ? " mv-field--active" : ""}`}
-            >
-              <span className="mv-field__icon">
-                <Icon name="edit" />
-              </span>
-              <label className="mv-field__label" htmlFor={speechInputId}>
-                発言を入力…
-              </label>
-              <input
-                id={speechInputId}
-                className="mv-field__input"
-                type="text"
-                value={speechText}
-                maxLength={300}
-                autoComplete="off"
-                onChange={(e) => onChangeSpeechText(e.target.value)}
-                onFocus={revealLogChrome}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
-                    e.preventDefault();
-                    onSendSpeech();
-                  }
-                }}
-              />
-            </div>
-            <button
-              type="button"
-              className="mv-iconbtn mv-iconbtn--filled"
-              aria-label="発言を送信"
-              disabled={sendingSpeech}
-              onClick={onSendSpeech}
-            >
-              <Icon name="send" filled />
-            </button>
-          </div>
-        </>
+        <MobileSpeechComposer
+          allowedChannels={guide.allowedChannels}
+          speechChannel={speechChannel}
+          onChangeSpeechChannel={onChangeSpeechChannel}
+          speechText={speechText}
+          onChangeSpeechText={onChangeSpeechText}
+          sendingSpeech={sendingSpeech}
+          onSendSpeech={onSendSpeech}
+          onFocusInput={revealLogChrome}
+        />
       )}
       {isArchiveAdmin &&
         state !== null &&

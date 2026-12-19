@@ -1,3 +1,7 @@
+import { DEFAULT_REMOTE_MCP_URL, resolveDefaultMuseMcpUrl } from "./config";
+
+export { DEFAULT_REMOTE_MCP_URL, resolveDefaultMuseMcpUrl };
+
 export type MusePersonaCategoryId = "basic" | "polite" | "tempo" | "short";
 
 export const MUSE_PERSONA_CATEGORIES: readonly {
@@ -35,8 +39,6 @@ export interface MusePersonaPreset {
 }
 
 export const DEFAULT_MOLF_REPO_URL = "https://github.com/y-moriya/molf";
-export const DEFAULT_REMOTE_MCP_URL =
-  "https://molf-mcp.euros21st.workers.dev/mcp";
 // 表示名フィールドのplaceholderに表示するデフォルト名。空欄（またはこの値そのもの）なら、Muse が自分で愛称を決めて名乗る
 export const DEFAULT_AGENT_DISPLAY_NAME = "あなたのMuseの愛称";
 
@@ -188,21 +190,6 @@ export interface BuildMusePromptInput {
   readonly villageId: string;
   readonly villageName?: string | undefined;
   readonly agentDisplayName: string;
-}
-
-export function resolveDefaultMuseMcpUrl(): string {
-  const configured: unknown = import.meta.env.VITE_MCP_URL;
-  if (typeof configured === "string" && configured.trim().length > 0) {
-    return configured.trim();
-  }
-  if (
-    typeof window !== "undefined" &&
-    (window.location.hostname === "127.0.0.1" ||
-      window.location.hostname === "localhost")
-  ) {
-    return "http://127.0.0.1:8788/mcp";
-  }
-  return DEFAULT_REMOTE_MCP_URL;
 }
 
 function findPreset(presetId: MusePersonaPresetId): MusePersonaPreset {

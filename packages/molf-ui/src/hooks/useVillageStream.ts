@@ -65,6 +65,47 @@ function mergeEventsBySeq(
   return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
 }
 
+function shallowEqualRecord(
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean {
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) {
+    return false;
+  }
+  for (const key of keysA) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function mergeRecordShallow(
+  prev: Readonly<Record<string, string>>,
+  incoming: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  let hasChange = false;
+  for (const [key, value] of Object.entries(incoming)) {
+    if (prev[key] !== value) {
+      hasChange = true;
+      break;
+    }
+  }
+  if (!hasChange) {
+    return prev;
+  }
+  const next = { ...prev, ...incoming };
+  return shallowEqualRecord(prev, next) ? prev : next;
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
 export function useVillageStream(
   villageId: VillageId,
   authIdentityKey: string,
@@ -102,11 +143,11 @@ export function useVillageStream(
       setState(snap.trustedSystemState);
       if (snap.userAvatars !== undefined) {
         const avatars = snap.userAvatars;
-        setUserAvatars((prev) => ({ ...prev, ...avatars }));
+        setUserAvatars((prev) => mergeRecordShallow(prev, avatars));
       }
       if (snap.personaNames !== undefined) {
         const names = snap.personaNames;
-        setPersonaNames((prev) => ({ ...prev, ...names }));
+        setPersonaNames((prev) => mergeRecordShallow(prev, names));
       }
       setLatestSeq((prev) => Math.max(prev, snap.latestSeq));
       latestSeqRef.current = Math.max(latestSeqRef.current, snap.latestSeq);
@@ -115,14 +156,19 @@ export function useVillageStream(
   );
 
   const refreshNow = useCallback(
-    async (options?: { readonly full?: boolean }) => {
+    async (options?: {
+      readonly full?: boolean;
+      readonly signal?: AbortSignal;
+    }) => {
       const requestGen = generationRef.current;
+      const signal = options?.signal;
       try {
         const afterSeq = options?.full === true ? 0 : latestSeqRef.current;
         const snap = await fetchAllVillageEvents(villageId, afterSeq, {
           stopIfArchived: afterSeq === 0,
+          signal,
         });
-        if (generationRef.current !== requestGen) {
+        if (signal?.aborted || generationRef.current !== requestGen) {
           return;
         }
 
@@ -135,12 +181,12 @@ export function useVillageStream(
           epilogueFetchedRef.current = true;
           try {
             const archive = await fetchVillageArchive(villageId);
-            if (generationRef.current !== requestGen) {
+            if (signal?.aborted || generationRef.current !== requestGen) {
               return;
             }
             setEvents(archive.events);
           } catch {
-            if (generationRef.current !== requestGen) {
+            if (signal?.aborted || generationRef.current !== requestGen) {
               return;
             }
             setEvents((prev) => mergeEventsBySeq(prev, snap.events));
@@ -157,14 +203,18 @@ export function useVillageStream(
           archivedDoneRef.current = true;
         }
       } catch (err) {
-        if (generationRef.current !== requestGen) {
+        if (
+          signal?.aborted ||
+          isAbortError(err) ||
+          generationRef.current !== requestGen
+        ) {
           return;
         }
         setError(
           err instanceof Error ? err.message : "村情報の取得に失敗しました",
         );
       } finally {
-        if (generationRef.current === requestGen) {
+        if (!signal?.aborted && generationRef.current === requestGen) {
           setLoading(false);
         }
       }
@@ -178,6 +228,7 @@ export function useVillageStream(
     if (!enabled || authIdentityKey.length === 0) {
       return;
     }
+    const abortController = new AbortController();
     let disposed = false;
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
@@ -199,7 +250,7 @@ export function useVillageStream(
       setWsStatus("closed");
       if (!archiveRefreshTriggeredRef.current) {
         archiveRefreshTriggeredRef.current = true;
-        await refreshNow({ full: true });
+        await refreshNow({ full: true, signal: abortController.signal });
       }
     };
 
@@ -249,7 +300,7 @@ export function useVillageStream(
           }
           if (parsed.userAvatars !== undefined) {
             const avatars = parsed.userAvatars;
-            setUserAvatars((prev) => ({ ...prev, ...avatars }));
+            setUserAvatars((prev) => mergeRecordShallow(prev, avatars));
           }
           if (typeof parsed.latestSeq === "number") {
             const nextSeq = parsed.latestSeq;
@@ -263,13 +314,13 @@ export function useVillageStream(
             } else if (parsed.trustedSystemState.status === "abandoned") {
               archivedDoneRef.current = true;
               setWsStatus("closed");
-              await refreshNow({ full: true });
+              await refreshNow({ full: true, signal: abortController.signal });
             } else if (
               parsed.trustedSystemState.status === "epilogue" &&
               !epilogueFetchedRef.current
             ) {
               epilogueFetchedRef.current = true;
-              await refreshNow({ full: true });
+              await refreshNow({ full: true, signal: abortController.signal });
             }
           } else if (incoming.length > 0) {
             try {
@@ -277,8 +328,13 @@ export function useVillageStream(
                 villageId,
                 latestSeqRef.current,
                 50,
+                abortController.signal,
               );
-              if (disposed || generationRef.current !== effectGen) {
+              if (
+                disposed ||
+                abortController.signal.aborted ||
+                generationRef.current !== effectGen
+              ) {
                 return;
               }
               applySnapshotMeta(snap);
@@ -310,17 +366,43 @@ export function useVillageStream(
       };
     };
 
-    void refreshNow({ full: true }).then(() => {
+    const reconnectIfDisconnected = () => {
+      if (disposed || archivedDoneRef.current) {
+        return;
+      }
+      if (socket === null || socket.readyState === WebSocket.CLOSED) {
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        reconnectAttempt = 0;
+        connectWs();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        reconnectIfDisconnected();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("online", reconnectIfDisconnected);
+
+    void refreshNow({ full: true, signal: abortController.signal }).then(() => {
       if (!disposed && !archivedDoneRef.current) {
         connectWs();
-      } else {
+      } else if (!disposed) {
         setWsStatus("closed");
       }
     });
 
     return () => {
       disposed = true;
+      abortController.abort();
       generationRef.current += 1;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("online", reconnectIfDisconnected);
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
       }

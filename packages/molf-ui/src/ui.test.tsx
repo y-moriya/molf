@@ -6,10 +6,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { AdminPage } from "./components/AdminPage";
+import * as AvatarModule from "./components/Avatar";
 import { Avatar } from "./components/Avatar";
 import { Header } from "./components/Header";
 import { MuseSetupPage } from "./components/MuseSetupPage";
@@ -1870,6 +1872,49 @@ describe("UI improvements from playtest feedback", () => {
     expect(onNavigate).toHaveBeenCalledWith({ kind: "muse" });
   });
 
+  it("Header renders OFUSE external link in main navigation regardless of auth state", () => {
+    const onNavigate = vi.fn();
+    const { rerender } = render(
+      <Header
+        user={null}
+        authChecked={true}
+        route={{ kind: "list" }}
+        authError={null}
+        onNavigate={onNavigate}
+        onLogout={async () => {}}
+        onDismissAuthError={() => {}}
+      />,
+    );
+
+    const assertOfuseLink = () => {
+      const nav = screen.getByRole("navigation", {
+        name: "メインナビゲーション",
+      });
+      const ofuseLink = within(nav).getByRole("link", { name: "OFUSE" });
+      expect(ofuseLink).toHaveAttribute("href", "https://ofuse.me/euro");
+      expect(ofuseLink).toHaveAttribute("target", "_blank");
+      expect(ofuseLink).toHaveAttribute("rel", "noopener noreferrer");
+      fireEvent.click(ofuseLink);
+      expect(onNavigate).not.toHaveBeenCalled();
+    };
+
+    assertOfuseLink();
+
+    rerender(
+      <Header
+        user={makeAuthUser()}
+        authChecked={true}
+        route={{ kind: "list" }}
+        authError={null}
+        onNavigate={onNavigate}
+        onLogout={async () => {}}
+        onDismissAuthError={() => {}}
+      />,
+    );
+
+    assertOfuseLink();
+  });
+
   it("collapses account actions behind the header avatar button", () => {
     const onNavigate = vi.fn();
     render(
@@ -2337,5 +2382,110 @@ describe("Wave 2 UI stream & AdminPage safety", () => {
     expect(() => {
       fireEvent.change(expiryInput, { target: { value: "not-a-date" } });
     }).not.toThrow();
+  });
+
+  it("allows clearing joinName input without forcing reset to user.displayName", async () => {
+    const recruitingState: TrustedSystemState = {
+      ...makePlayingState(),
+      status: "recruiting",
+      phase: "recruiting",
+      dayNumber: 0,
+      you: {
+        playerId: null,
+        alive: null,
+        role: null,
+        wolfMateIds: [],
+      },
+      players: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              latestSeq: 1,
+              hasMoreEvents: false,
+              trustedSystemState: recruitingState,
+              events: [],
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+      ),
+    );
+
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    const joinInput = await screen.findByLabelText(/村内での表示名/);
+    expect(joinInput).toHaveValue("アリス");
+
+    fireEvent.change(joinInput, { target: { value: "" } });
+    expect(joinInput).toHaveValue("");
+  });
+
+  it("does not re-render VillageTimeline items while typing in SpeechComposer", async () => {
+    const playingState = makePlayingState();
+    const events: VisibleEvent[] = [
+      {
+        seq: 1 as EventSeq,
+        villageId: V_ID,
+        dayNumber: 2,
+        phase: "day",
+        occurredAt: "2026-12-06T10:00:00.000Z",
+        payload: {
+          kind: "speech_public",
+          speakerId: P2,
+          content: "おはようございます。",
+        },
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              latestSeq: 1,
+              hasMoreEvents: false,
+              trustedSystemState: playingState,
+              events,
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+      ),
+    );
+
+    const avatarSpy = vi.spyOn(AvatarModule, "Avatar");
+    render(
+      <VillageRoomPage
+        villageId={V_ID}
+        user={makeAuthUser()}
+        onBackToList={() => {}}
+      />,
+    );
+
+    const speechBox = await screen.findByLabelText(/発言内容/);
+    await screen.findByText("おはようございます。");
+    const callsBeforeTyping = avatarSpy.mock.calls.length;
+
+    fireEvent.change(speechBox, { target: { value: "あ" } });
+    fireEvent.change(speechBox, { target: { value: "あい" } });
+    fireEvent.change(speechBox, { target: { value: "あいう" } });
+
+    expect(speechBox).toHaveValue("あいう");
+    expect(screen.getByText("3 / 300 文字")).toBeInTheDocument();
+    expect(avatarSpy).toHaveBeenCalledTimes(callsBeforeTyping);
   });
 });

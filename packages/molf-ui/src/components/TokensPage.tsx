@@ -7,7 +7,8 @@ import {
   revokeApiToken,
   revokeDeviceAuthCode,
 } from "../api";
-import { resolveDefaultMuseMcpUrl } from "../muse-prompt";
+import { resolveDefaultMuseMcpUrl } from "../config";
+import { useNativeDialog } from "../hooks/useNativeDialog";
 import type {
   ApiTokenMetadata,
   AuthUser,
@@ -60,17 +61,52 @@ export function TokensPage(props: TokensPageProps) {
   const [revoking, setRevoking] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const deviceCodeDialogRef = useRef<HTMLDialogElement>(null);
-  const createdDialogRef = useRef<HTMLDialogElement>(null);
-  const revokeDialogRef = useRef<HTMLDialogElement>(null);
   const deviceCodeCloseBtnRef = useRef<HTMLButtonElement>(null);
   const createdCloseBtnRef = useRef<HTMLButtonElement>(null);
   const revokeCancelBtnRef = useRef<HTMLButtonElement>(null);
+  const closeDeviceCodeDialog = useCallback(
+    () => setCreatedDeviceCode(null),
+    [],
+  );
+  const closeCreatedDialog = useCallback(() => setCreatedResult(null), []);
+  const closeRevokeDialog = useCallback(() => setRevokeTarget(null), []);
+  const deviceCodeDialog = useNativeDialog(
+    createdDeviceCode !== null,
+    closeDeviceCodeDialog,
+    deviceCodeCloseBtnRef,
+  );
+  const createdDialog = useNativeDialog(
+    createdResult !== null,
+    closeCreatedDialog,
+    createdCloseBtnRef,
+  );
+  const revokeDialog = useNativeDialog(
+    revokeTarget !== null,
+    closeRevokeDialog,
+    revokeCancelBtnRef,
+  );
   const deviceNameInputId = useId();
   const deviceCodeTitleId = useId();
   const nameInputId = useId();
   const createdTitleId = useId();
   const revokeTitleId = useId();
+
+  const copyToClipboard = useCallback(
+    async (text: string, onSuccess: () => void) => {
+      try {
+        if (navigator.clipboard === undefined) {
+          throw new Error("Clipboard API unavailable");
+        }
+        await navigator.clipboard.writeText(text);
+        onSuccess();
+      } catch {
+        setError(
+          "クリップボードへのコピーに失敗しました。手動でコピーしてください。",
+        );
+      }
+    },
+    [],
+  );
 
   const refreshTokens = useCallback(async () => {
     const list = await fetchTokens();
@@ -121,45 +157,6 @@ export function TokensPage(props: TokensPageProps) {
       setLoading(false);
     }
   }, [user, loadAll]);
-
-  useEffect(() => {
-    const dialog = deviceCodeDialogRef.current;
-    if (dialog === null) return;
-    if (createdDeviceCode !== null) {
-      if (!dialog.open) {
-        dialog.showModal();
-        deviceCodeCloseBtnRef.current?.focus();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [createdDeviceCode]);
-
-  useEffect(() => {
-    const dialog = createdDialogRef.current;
-    if (dialog === null) return;
-    if (createdResult !== null) {
-      if (!dialog.open) {
-        dialog.showModal();
-        createdCloseBtnRef.current?.focus();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [createdResult]);
-
-  useEffect(() => {
-    const dialog = revokeDialogRef.current;
-    if (dialog === null) return;
-    if (revokeTarget !== null) {
-      if (!dialog.open) {
-        dialog.showModal();
-        revokeCancelBtnRef.current?.focus();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [revokeTarget]);
 
   if (user === null) {
     return (
@@ -462,15 +459,10 @@ export function TokensPage(props: TokensPageProps) {
       </section>
 
       <dialog
-        ref={deviceCodeDialogRef}
+        ref={deviceCodeDialog.dialogRef}
         aria-labelledby={deviceCodeTitleId}
         className="modal-dialog"
-        onClose={() => {
-          if (deviceCodeDialogRef.current !== null) {
-            deviceCodeDialogRef.current.returnValue = "";
-          }
-          setCreatedDeviceCode(null);
-        }}
+        onClose={deviceCodeDialog.handleClose}
       >
         <div className="dialog-body">
           <h1 id={deviceCodeTitleId} className="dialog-title">
@@ -488,11 +480,9 @@ export function TokensPage(props: TokensPageProps) {
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    void navigator.clipboard
-                      ?.writeText(createdDeviceCode.code)
-                      .then(() => {
-                        setDeviceCodeCopied(true);
-                      });
+                    void copyToClipboard(createdDeviceCode.code, () => {
+                      setDeviceCodeCopied(true);
+                    });
                   }}
                 >
                   {deviceCodeCopied ? "コピー済み" : "コードをコピー"}
@@ -507,11 +497,9 @@ export function TokensPage(props: TokensPageProps) {
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    void navigator.clipboard
-                      ?.writeText(initCommand)
-                      .then(() => {
-                        setCommandCopied(true);
-                      });
+                    void copyToClipboard(initCommand, () => {
+                      setCommandCopied(true);
+                    });
                   }}
                 >
                   {commandCopied ? "コマンドをコピー済み" : "コマンドをコピー"}
@@ -533,15 +521,10 @@ export function TokensPage(props: TokensPageProps) {
       </dialog>
 
       <dialog
-        ref={createdDialogRef}
+        ref={createdDialog.dialogRef}
         aria-labelledby={createdTitleId}
         className="modal-dialog"
-        onClose={() => {
-          if (createdDialogRef.current !== null) {
-            createdDialogRef.current.returnValue = "";
-          }
-          setCreatedResult(null);
-        }}
+        onClose={createdDialog.handleClose}
       >
         <div className="dialog-body">
           <h1 id={createdTitleId} className="dialog-title">
@@ -557,11 +540,9 @@ export function TokensPage(props: TokensPageProps) {
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
-                  void navigator.clipboard
-                    ?.writeText(createdResult.token)
-                    .then(() => {
-                      setCopied(true);
-                    });
+                  void copyToClipboard(createdResult.token, () => {
+                    setCopied(true);
+                  });
                 }}
               >
                 {copied ? "コピー済み" : "コピー"}
@@ -582,15 +563,10 @@ export function TokensPage(props: TokensPageProps) {
       </dialog>
 
       <dialog
-        ref={revokeDialogRef}
+        ref={revokeDialog.dialogRef}
         aria-labelledby={revokeTitleId}
         className="modal-dialog"
-        onClose={() => {
-          if (revokeDialogRef.current !== null) {
-            revokeDialogRef.current.returnValue = "";
-          }
-          setRevokeTarget(null);
-        }}
+        onClose={revokeDialog.handleClose}
       >
         <div className="dialog-body">
           <h1 id={revokeTitleId} className="dialog-title">

@@ -1,9 +1,5 @@
 import { memo, type RefObject } from "react";
-import {
-  CHANNEL_LABELS,
-  formatEventTime,
-  type RenderedEventItem,
-} from "../format";
+import { CHANNEL_LABELS, type RenderedEventItem } from "../format";
 import type { ParticipantKind, PlayerId, SpeechChannel } from "../types";
 import { Avatar } from "./Avatar";
 
@@ -162,7 +158,7 @@ export const VillageTimeline = memo(function VillageTimeline(
           {displayedEvents.map((item) => {
             const visuals = resolvePlayerVisuals(item.speakerId);
             const voteCaptionId = `vote-cap-${item.seq}`;
-            const timeLabel = formatEventTime(item.occurredAt);
+            const timeLabel = item.formattedTime;
             return (
               <li
                 key={item.seq}

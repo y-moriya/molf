@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   buildDiscordLoginUrl,
   createDeviceAuthCode,
@@ -205,15 +212,39 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
     }
   };
 
-  const selectedVillage = villages.find((v) => v.id === selectedVillageId);
-  const promptText = buildMuseSideChatPrompt({
-    presetId,
-    mcpUrl,
-    deviceCode,
-    villageId: selectedVillageId,
-    villageName: selectedVillage?.title,
-    agentDisplayName,
-  });
+  const selectedVillage = useMemo(
+    () => villages.find((v) => v.id === selectedVillageId),
+    [villages, selectedVillageId],
+  );
+  const promptText = useMemo(
+    () =>
+      buildMuseSideChatPrompt({
+        presetId,
+        mcpUrl,
+        deviceCode,
+        villageId: selectedVillageId,
+        villageName: selectedVillage?.title,
+        agentDisplayName,
+      }),
+    [
+      presetId,
+      mcpUrl,
+      deviceCode,
+      selectedVillageId,
+      selectedVillage?.title,
+      agentDisplayName,
+    ],
+  );
+  const presetsByCategory = useMemo(
+    () =>
+      MUSE_PERSONA_CATEGORIES.map((category) => ({
+        category,
+        members: MUSE_PERSONA_PRESETS.filter(
+          (preset) => preset.category === category.id,
+        ),
+      })),
+    [],
+  );
 
   const commandAttributes = {
     command: "--copy",
@@ -252,10 +283,7 @@ export function MuseSetupPage(props: MuseSetupPageProps) {
 
         <fieldset className="choice-fieldset">
           <legend className="visually-hidden">AI ペルソナの種類</legend>
-          {MUSE_PERSONA_CATEGORIES.map((category) => {
-            const members = MUSE_PERSONA_PRESETS.filter(
-              (preset) => preset.category === category.id,
-            );
+          {presetsByCategory.map(({ category, members }) => {
             const open = openCategoryId === category.id;
             const selectedMember = members.find((p) => p.id === presetId);
             const panelId = `persona-category-${category.id}`;

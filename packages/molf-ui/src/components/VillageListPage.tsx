@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { ROLE_LABELS, STATUS_LABELS } from "../format";
+import { useNativeDialog } from "../hooks/useNativeDialog";
 import { useVillageList } from "../hooks/useVillageList";
 import type { AuthUser, RoleId, VillageId } from "../types";
 import {
@@ -38,23 +39,10 @@ export function VillageListPage(props: VillageListPageProps) {
   const [voteSeconds, setVoteSeconds] = useState(60);
   const [nightSeconds, setNightSeconds] = useState(60);
 
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeDialog = useCallback(() => setDialogOpen(false), []);
+  const { dialogRef, handleClose } = useNativeDialog(dialogOpen, closeDialog);
   const titleId = useId();
   const nameInputId = useId();
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog === null) {
-      return;
-    }
-    if (dialogOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [dialogOpen]);
 
   const totalPlayers = Object.values(composition).reduce((a, b) => a + b, 0);
 
@@ -194,13 +182,7 @@ export function VillageListPage(props: VillageListPageProps) {
         ref={dialogRef}
         aria-labelledby={titleId}
         className="modal-dialog"
-        onClose={() => {
-          const dialog = dialogRef.current;
-          if (dialog !== null) {
-            dialog.returnValue = "";
-          }
-          setDialogOpen(false);
-        }}
+        onClose={handleClose}
       >
         <div className="dialog-body">
           <h1 id={titleId} className="dialog-title">

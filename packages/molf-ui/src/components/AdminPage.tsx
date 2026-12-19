@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   ApiClientError,
   createSystemMessage,
@@ -83,15 +83,34 @@ export function AdminPage(props: AdminPageProps) {
   const [history, setHistory] = useState<readonly SystemBroadcastRecord[]>([]);
   const [villages, setVillages] = useState<readonly VillageIndexItem[]>([]);
 
-  const buildInput = (): SystemMessageInput => ({
-    scope,
-    ...(scope === "village" ? { villageId: targetVillageId.trim() } : {}),
-    title: title.trim(),
-    body: body.trim(),
-    expiresAt: parseSafeIsoOrNull(expiresLocal),
-  });
-  const inputKey = JSON.stringify(buildInput());
+  const currentInput = useMemo<SystemMessageInput>(
+    () => ({
+      scope,
+      ...(scope === "village" ? { villageId: targetVillageId.trim() } : {}),
+      title: title.trim(),
+      body: body.trim(),
+      expiresAt: parseSafeIsoOrNull(expiresLocal),
+    }),
+    [scope, targetVillageId, title, body, expiresLocal],
+  );
+  const inputKey = useMemo(() => JSON.stringify(currentInput), [currentInput]);
   const previewFresh = preview !== null && previewKey === inputKey;
+
+  const historyItems = useMemo(
+    () =>
+      history.map((record) => {
+        let delivered = 0;
+        let failed = 0;
+        let skipped = 0;
+        for (const d of record.deliveries) {
+          if (d.status === "delivered") delivered += 1;
+          else if (d.status === "failed") failed += 1;
+          else if (d.status === "skipped") skipped += 1;
+        }
+        return { record, delivered, failed, skipped };
+      }),
+    [history],
+  );
 
   useEffect(() => {
     if (!isAdmin) {
@@ -135,10 +154,9 @@ export function AdminPage(props: AdminPageProps) {
     setError(null);
     setResult(null);
     try {
-      const input = buildInput();
-      const res = await previewSystemMessage(input);
+      const res = await previewSystemMessage(currentInput);
       setPreview(res);
-      setPreviewKey(JSON.stringify(input));
+      setPreviewKey(inputKey);
       setConfirmArmed(false);
     } catch (err) {
       setError(errorMessage(err));
@@ -159,7 +177,7 @@ export function AdminPage(props: AdminPageProps) {
     setBusy(true);
     setError(null);
     try {
-      const res = await createSystemMessage(buildInput());
+      const res = await createSystemMessage(currentInput);
       setResult(res);
       setConfirmArmed(false);
       const records = await listSystemMessages().catch(() => null);
@@ -352,27 +370,16 @@ export function AdminPage(props: AdminPageProps) {
           <p className="muted-text">配信履歴はまだありません。</p>
         ) : (
           <ul>
-            {history.map((record) => {
-              const delivered = record.deliveries.filter(
-                (d) => d.status === "delivered",
-              ).length;
-              const failed = record.deliveries.filter(
-                (d) => d.status === "failed",
-              ).length;
-              const skipped = record.deliveries.filter(
-                (d) => d.status === "skipped",
-              ).length;
-              return (
-                <li key={record.id}>
-                  {new Date(record.createdAt).toLocaleString("ja-JP")} /{" "}
-                  {record.title}（
-                  {record.scope === "all"
-                    ? "全村"
-                    : `村指定: ${record.villageId ?? ""}`}
-                  ） 成功 {delivered} / 失敗 {failed} / 対象外 {skipped}
-                </li>
-              );
-            })}
+            {historyItems.map(({ record, delivered, failed, skipped }) => (
+              <li key={record.id}>
+                {new Date(record.createdAt).toLocaleString("ja-JP")} /{" "}
+                {record.title}（
+                {record.scope === "all"
+                  ? "全村"
+                  : `村指定: ${record.villageId ?? ""}`}
+                ） 成功 {delivered} / 失敗 {failed} / 対象外 {skipped}
+              </li>
+            ))}
           </ul>
         )}
       </section>

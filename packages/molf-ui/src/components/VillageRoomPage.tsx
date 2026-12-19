@@ -1,24 +1,26 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ROLE_IDS } from "@molf/engine";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { UpdateVillageSettingsPayload } from "../api";
 import {
-  CHANNEL_LABELS,
-  formatPersonaName,
   formatPhaseBannerTitle,
-  formatPlayerNameWithId,
-  formatRoleLabel,
-  formatSpeciesLabel,
   formatVillageSettings,
   formatVisibleEvent,
   NIGHT_ACTION_LABELS,
-  PARTICIPANT_KIND_LABELS,
   ROLE_LABELS,
 } from "../format";
 import { useVillageRoomController } from "../hooks/useVillageRoomController";
 import type { AuthUser, RoleId, SpeechChannel, VillageId } from "../types";
-import { Avatar } from "./Avatar";
 import { PhaseCountdown } from "./PhaseTimer";
+import { RoomSidebar } from "./RoomSidebar";
 import { RunnerNotice } from "./RunnerNotice";
-import { VillageSettingsEditor } from "./VillageSettingsEditor";
+import { SpeechComposer } from "./SpeechComposer";
 import { VillageTimeline } from "./VillageTimeline";
 
 interface VillageRoomPageProps {
@@ -68,8 +70,6 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     resolvePlayerVisuals,
     speechChannel,
     setSpeechChannel,
-    speechContent,
-    setSpeechContent,
     sendingSpeech,
     aliveVoteTargets,
     selectedVoteTarget,
@@ -104,16 +104,18 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
 
   const joinInputId = useId();
   const hopeRoleId = useId();
-  const speechInputId = useId();
-  const speechChannelId = useId();
   const voteSelectId = useId();
   const nightSelectId = useId();
 
+  const joinNameInitializedRef = useRef(user !== null);
   useEffect(() => {
-    if (user !== null && joinName.trim().length === 0) {
-      setJoinName(user.displayName);
+    if (user !== null && !joinNameInitializedRef.current) {
+      joinNameInitializedRef.current = true;
+      setJoinName((prev) =>
+        prev.trim().length === 0 ? user.displayName : prev,
+      );
     }
-  }, [user, joinName]);
+  }, [user]);
 
   const villageSettings = useMemo(
     () => (state !== null ? formatVillageSettings(state) : null),
@@ -174,7 +176,12 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     }
   }, [displayedEvents.length, replayMode]);
 
-  const handleTimelineScroll = () => {
+  const eventsLengthRef = useRef(events.length);
+  eventsLengthRef.current = events.length;
+  const replayModeRef = useRef(replayMode);
+  replayModeRef.current = replayMode;
+
+  const handleTimelineScroll = useCallback(() => {
     const el = timelineListRef.current;
     if (el === null) {
       return;
@@ -182,19 +189,51 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const atBottom = distanceFromBottom < 64;
     shouldAutoScrollRef.current = atBottom;
-    if (atBottom && showJumpToLatest) {
+    if (atBottom) {
       setShowJumpToLatest(false);
     }
-  };
+  }, []);
 
-  const jumpToLatest = () => {
+  const jumpToLatest = useCallback(() => {
     const el = timelineListRef.current;
     if (el !== null) {
       el.scrollTop = el.scrollHeight;
     }
     shouldAutoScrollRef.current = true;
     setShowJumpToLatest(false);
-  };
+  }, []);
+
+  const handleToggleReplayMode = useCallback(() => {
+    const total = eventsLengthRef.current;
+    if (!replayModeRef.current) {
+      setReplayMode(true);
+      setReplayIndex(Math.min(1, total));
+      setReplayPlaying(false);
+    } else {
+      setReplayPlaying(false);
+      setReplayMode(false);
+      setReplayIndex(total);
+    }
+  }, []);
+
+  const handleReplayFirst = useCallback(() => {
+    setReplayPlaying(false);
+    setReplayIndex(0);
+  }, []);
+
+  const handleReplayPrev = useCallback(() => {
+    setReplayPlaying(false);
+    setReplayIndex((i) => Math.max(0, i - 1));
+  }, []);
+
+  const handleReplayTogglePlay = useCallback(() => {
+    setReplayPlaying((p) => !p);
+  }, []);
+
+  const handleReplayNext = useCallback(() => {
+    setReplayPlaying(false);
+    setReplayIndex((i) => Math.min(eventsLengthRef.current, i + 1));
+  }, []);
 
   const handleJoin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -209,17 +248,15 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
     void start();
   };
 
-  const handleUpdateSettings = (payload: UpdateVillageSettingsPayload) => {
-    void updateSettings(payload);
-  };
+  const handleUpdateSettings = useCallback(
+    (payload: UpdateVillageSettingsPayload) => {
+      void updateSettings(payload);
+    },
+    [updateSettings],
+  );
 
   const handleArchive = () => {
     void archive();
-  };
-
-  const handleSpeechSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    await submitSpeech();
   };
 
   const handleVoteSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -337,30 +374,11 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
             timelineListRef={timelineListRef}
             onScroll={handleTimelineScroll}
             onJumpToLatest={jumpToLatest}
-            onToggleReplayMode={() => {
-              if (!replayMode) {
-                setReplayMode(true);
-                setReplayIndex(Math.min(1, events.length));
-                setReplayPlaying(false);
-              } else {
-                setReplayPlaying(false);
-                setReplayMode(false);
-                setReplayIndex(events.length);
-              }
-            }}
-            onReplayFirst={() => {
-              setReplayPlaying(false);
-              setReplayIndex(0);
-            }}
-            onReplayPrev={() => {
-              setReplayPlaying(false);
-              setReplayIndex((i) => Math.max(0, i - 1));
-            }}
-            onReplayTogglePlay={() => setReplayPlaying((p) => !p)}
-            onReplayNext={() => {
-              setReplayPlaying(false);
-              setReplayIndex((i) => Math.min(events.length, i + 1));
-            }}
+            onToggleReplayMode={handleToggleReplayMode}
+            onReplayFirst={handleReplayFirst}
+            onReplayPrev={handleReplayPrev}
+            onReplayTogglePlay={handleReplayTogglePlay}
+            onReplayNext={handleReplayNext}
             onChangeChannelFilter={setChannelFilter}
             resolvePlayerVisuals={resolvePlayerVisuals}
           />
@@ -397,7 +415,7 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
                         }
                       >
                         <option value="">指定なし</option>
-                        {(Object.keys(ROLE_LABELS) as RoleId[]).map((r) => (
+                        {ROLE_IDS.map((r) => (
                           <option key={r} value={r}>
                             {ROLE_LABELS[r]}
                           </option>
@@ -548,307 +566,30 @@ export function VillageRoomPage(props: VillageRoomPageProps) {
               ) : null}
 
               {guide.allowedChannels.length > 0 && (
-                <form
-                  onSubmit={handleSpeechSubmit}
-                  className="dock-speech-form"
-                  aria-label="発言入力"
-                >
-                  <div className="speech-head-row">
-                    <div className="field-inline">
-                      <label htmlFor={speechChannelId}>チャンネル</label>
-                      <select
-                        id={speechChannelId}
-                        name="channel"
-                        value={speechChannel}
-                        onChange={(e) =>
-                          setSpeechChannel(e.target.value as SpeechChannel)
-                        }
-                      >
-                        {guide.allowedChannels.map((ch) => (
-                          <option key={ch} value={ch}>
-                            {CHANNEL_LABELS[ch]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <span className="char-counter">
-                      {speechContent.length} / 300 文字
-                    </span>
-                  </div>
-
-                  <div className="speech-input-row">
-                    <div className="field speech-textarea-wrap">
-                      <label htmlFor={speechInputId}>
-                        発言内容（Enterで送信・Shift+Enterで改行）
-                      </label>
-                      <textarea
-                        id={speechInputId}
-                        name="speechContent"
-                        rows={2}
-                        maxLength={300}
-                        required
-                        value={speechContent}
-                        onChange={(e) => setSpeechContent(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey) {
-                            e.preventDefault();
-                            if (
-                              e.nativeEvent.isComposing ||
-                              e.keyCode === 229
-                            ) {
-                              return;
-                            }
-                            e.currentTarget.form?.requestSubmit();
-                          }
-                        }}
-                        placeholder="発言を入力してください..."
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="btn btn-primary speech-submit-btn"
-                      disabled={sendingSpeech}
-                    >
-                      {sendingSpeech ? "送信中..." : "発言する"}
-                    </button>
-                  </div>
-                </form>
+                <SpeechComposer
+                  allowedChannels={guide.allowedChannels}
+                  speechChannel={speechChannel}
+                  sendingSpeech={sendingSpeech}
+                  onChangeChannel={setSpeechChannel}
+                  onSubmitSpeech={submitSpeech}
+                />
               )}
             </section>
           )}
         </div>
 
         {/* Right Side Panel: Own role, secret info, players, dailyHistory */}
-        <aside className="room-side-col">
-          {state !== null && state.you.playerId !== null && (
-            <section
-              className="panel-card secret-card"
-              aria-label="あなたの情報"
-            >
-              <div className="secret-card-header">
-                <Avatar
-                  displayName={
-                    state.players.find((p) => p.playerId === state.you.playerId)
-                      ?.displayName ?? state.you.playerId
-                  }
-                  avatarUrl={user?.avatarUrl}
-                  seedKey={state.you.playerId}
-                  size="sm"
-                />
-                <h2>あなたの役職・秘匿情報</h2>
-              </div>
-              <dl className="kv-list">
-                <div>
-                  <dt>プレイヤーID</dt>
-                  <dd>
-                    {state.you.playerId}（
-                    {state.you.alive === true
-                      ? "生存"
-                      : state.you.alive === false
-                        ? "死亡"
-                        : "未開始"}
-                    ）
-                  </dd>
-                </div>
-                <div>
-                  <dt>役職</dt>
-                  <dd className="role-strong">
-                    {formatRoleLabel(state.you.role)}
-                  </dd>
-                </div>
-                {state.you.wolfMateIds.length > 0 && (
-                  <div>
-                    <dt>人狼の仲間</dt>
-                    <dd>
-                      {state.you.wolfMateIds
-                        .map((id) =>
-                          formatPlayerNameWithId(state, id, playerNameMap),
-                        )
-                        .join("、")}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-
-              {state.privateAbilityHistory.length > 0 && (
-                <div className="ability-box">
-                  <h3>能力履歴（本人限定）</h3>
-                  <ul className="compact-list">
-                    {state.privateAbilityHistory.map((ab) => (
-                      <li
-                        key={`${ab.dayNumber}-${ab.kind}-${ab.targetPlayerId}`}
-                      >
-                        Day {ab.dayNumber} {ab.kind}:{" "}
-                        {formatPlayerNameWithId(
-                          state,
-                          ab.targetPlayerId,
-                          playerNameMap,
-                        )}
-                        {ab.result !== undefined
-                          ? ` → ${formatSpeciesLabel(ab.result)}`
-                          : ""}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </section>
-          )}
-
-          {state !== null && (
-            <section className="panel-card" aria-label="村の設定">
-              <h2>村の設定</h2>
-              <dl className="village-settings">
-                <div>
-                  <dt>定員（ダミー枠含む）</dt>
-                  <dd>
-                    {villageSettings?.capacity ?? 0}名（参加中{" "}
-                    {state.players.length}名）
-                  </dd>
-                </div>
-                <div>
-                  <dt>昼（議論）の時間</dt>
-                  <dd>{villageSettings?.dayLabel ?? ""}</dd>
-                </div>
-                <div>
-                  <dt>夜の時間</dt>
-                  <dd>{villageSettings?.nightLabel ?? ""}</dd>
-                </div>
-                <div>
-                  <dt>投票の時間</dt>
-                  <dd>{villageSettings?.voteLabel ?? ""}</dd>
-                </div>
-                <div>
-                  <dt>投票の公開</dt>
-                  <dd>{villageSettings?.openVoteLabel ?? ""}</dd>
-                </div>
-              </dl>
-              <h3 className="village-settings__subhead">配役構成</h3>
-              <ul className="village-settings__roles">
-                {(villageSettings?.composition ?? []).map((row) => (
-                  <li key={row.role}>
-                    <span>{row.label}</span>
-                    <span>{row.count}名</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {state !== null && state.status === "recruiting" && isCreator && (
-            <section className="panel-card" aria-label="村の設定を変更">
-              <h2>村の設定を変更</h2>
-              <VillageSettingsEditor
-                key={JSON.stringify(state.config)}
-                initialConfig={state.config}
-                participantCount={state.players.length}
-                busy={busyAction}
-                onSave={(payload) => {
-                  void handleUpdateSettings(payload);
-                }}
-              />
-            </section>
-          )}
-
-          {state !== null && (
-            <section className="panel-card" aria-label="参加者一覧">
-              <h2>参加者（{state.players.length}名）</h2>
-              <ul className="player-list">
-                {state.players.map((p) => {
-                  const isYou = p.playerId === state.you.playerId;
-                  const visuals = resolvePlayerVisuals(p.playerId);
-                  const personaLabel = formatPersonaName(
-                    state.status,
-                    p,
-                    personaNames,
-                  );
-                  return (
-                    <li
-                      key={p.playerId}
-                      className={
-                        p.alive
-                          ? "player-row player-alive"
-                          : "player-row player-dead"
-                      }
-                    >
-                      <div className="player-row-identity">
-                        <Avatar
-                          displayName={p.displayName}
-                          avatarUrl={visuals.avatarUrl}
-                          participantKind={visuals.participantKind}
-                          seedKey={p.playerId}
-                          size="sm"
-                        />
-                        <div className="player-row-main">
-                          <span className="player-name">
-                            {p.displayName}
-                            {isYou ? "（あなた）" : ""}
-                          </span>
-                          <span className="player-id-sub">{p.playerId}</span>
-                        </div>
-                      </div>
-                      <div className="player-row-meta">
-                        <span
-                          className={
-                            p.alive ? "life-tag alive" : "life-tag dead"
-                          }
-                        >
-                          {p.alive ? "生存" : "死亡"}
-                        </span>
-                        {p.role !== null && (
-                          <span className="role-tag">
-                            {ROLE_LABELS[p.role]}
-                          </span>
-                        )}
-                        {p.participantKind !== null && (
-                          <span className="kind-tag">
-                            {PARTICIPANT_KIND_LABELS[p.participantKind]}
-                          </span>
-                        )}
-                        {personaLabel !== null && (
-                          <span className="persona-tag">
-                            人格: {personaLabel}
-                          </span>
-                        )}
-                        {p.voted === true && (
-                          <span className="done-tag">投票済</span>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-
-          {state !== null && state.dailyHistory.length > 0 && (
-            <section className="panel-card" aria-label="日次履歴">
-              <h2>日次結果</h2>
-              <ul className="compact-list">
-                {state.dailyHistory.map((d) => (
-                  <li key={d.dayNumber}>
-                    Day {d.dayNumber}: 処刑{" "}
-                    {d.executedPlayerId !== null
-                      ? formatPlayerNameWithId(
-                          state,
-                          d.executedPlayerId,
-                          playerNameMap,
-                        )
-                      : "なし"}{" "}
-                    / 犠牲{" "}
-                    {d.victimPlayerIds.length > 0
-                      ? d.victimPlayerIds
-                          .map((id) =>
-                            formatPlayerNameWithId(state, id, playerNameMap),
-                          )
-                          .join("、")
-                      : "なし"}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </aside>
+        <RoomSidebar
+          state={state}
+          user={user}
+          villageSettings={villageSettings}
+          isCreator={isCreator}
+          busyAction={busyAction}
+          personaNames={personaNames}
+          playerNameMap={playerNameMap}
+          resolvePlayerVisuals={resolvePlayerVisuals}
+          onUpdateSettings={handleUpdateSettings}
+        />
       </div>
     </main>
   );

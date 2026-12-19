@@ -20,6 +20,8 @@ interface HeaderProps {
   readonly onDismissAuthError: () => void;
 }
 
+const OFUSE_URL = "https://ofuse.me/euro";
+
 const AUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   oauth_state_invalid:
     "認証セッションの検証（state / PKCE）に失敗しました。もう一度ログインしてください。",
@@ -122,6 +124,14 @@ export function Header(props: HeaderProps) {
               }}
             >
               Museかんたん導入
+            </a>
+            <a
+              href={OFUSE_URL}
+              className="nav-link"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              OFUSE
             </a>
             {isArchiveAdminUser(user) && (
               <a

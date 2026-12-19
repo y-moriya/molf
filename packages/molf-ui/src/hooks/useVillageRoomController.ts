@@ -62,6 +62,17 @@ export function useVillageRoomController(
     onSpeechError,
   } = options;
 
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onVoteSuccessRef = useRef(onVoteSuccess);
+  onVoteSuccessRef.current = onVoteSuccess;
+  const onBeforeMutationRef = useRef(onBeforeMutation);
+  onBeforeMutationRef.current = onBeforeMutation;
+  const onSpeechErrorRef = useRef(onSpeechError);
+  onSpeechErrorRef.current = onSpeechError;
+  const channelLabelsRef = useRef(channelLabels);
+  channelLabelsRef.current = channelLabels;
+
   const stream = useVillageStream(villageId, user?.userId ?? "guest");
   const { state, events, userAvatars, refreshNow } = stream;
 
@@ -77,7 +88,28 @@ export function useVillageRoomController(
   const selfPlayerId = state?.you.playerId ?? null;
   const selfAvatarUrl = user?.avatarUrl ?? null;
 
-  const playerNameMap = useMemo(() => buildPlayerNameMap(players), [players]);
+  const playersRef = useRef(players);
+  playersRef.current = players;
+  const playerNameSignature =
+    players === null
+      ? ""
+      : players
+          .map(
+            (p) =>
+              `${p.playerId.length}:${p.playerId}:${p.displayName.length}:${p.displayName}`,
+          )
+          .join("|");
+  const playerNameMapRef = useRef<{
+    sig: string;
+    map: ReadonlyMap<PlayerId, string>;
+  }>({ sig: "", map: new Map() });
+  if (playerNameMapRef.current.sig !== playerNameSignature) {
+    playerNameMapRef.current = {
+      sig: playerNameSignature,
+      map: buildPlayerNameMap(players),
+    };
+  }
+  const playerNameMap = playerNameMapRef.current.map;
 
   const playerVisualsMap = useMemo(
     () =>
@@ -93,6 +125,8 @@ export function useVillageRoomController(
 
   const [speechChannel, setSpeechChannel] = useState<SpeechChannel>("public");
   const [speechContent, setSpeechContent] = useState("");
+  const speechContentRef = useRef(speechContent);
+  speechContentRef.current = speechContent;
   const [sendingSpeech, setSendingSpeech] = useState(false);
 
   const [selectedVoteTarget, setSelectedVoteTarget] =
@@ -148,23 +182,17 @@ export function useVillageRoomController(
     }
   }, [nightActionTargets, selectedNightTarget]);
 
-  const notifySuccess = useCallback(
-    (msg: string) => {
-      setActionError(null);
-      setActionSuccess(msg);
-      onNotify?.(msg, "success");
-    },
-    [onNotify],
-  );
+  const notifySuccess = useCallback((msg: string) => {
+    setActionError(null);
+    setActionSuccess(msg);
+    onNotifyRef.current?.(msg, "success");
+  }, []);
 
-  const notifyError = useCallback(
-    (msg: string) => {
-      setActionSuccess(null);
-      setActionError(msg);
-      onNotify?.(msg, "error");
-    },
-    [onNotify],
-  );
+  const notifyError = useCallback((msg: string) => {
+    setActionSuccess(null);
+    setActionError(msg);
+    onNotifyRef.current?.(msg, "error");
+  }, []);
 
   const runBusyMutation = useCallback(
     async (
@@ -270,46 +298,47 @@ export function useVillageRoomController(
     );
   }, [villageId, refreshNow, runBusyMutation]);
 
-  const submitSpeech = useCallback(async (): Promise<boolean> => {
-    const trimmed = speechContent.trim();
-    if (trimmed.length === 0) {
-      notifyError("発言内容を入力してください。");
-      return false;
-    }
-    if (trimmed.length > 300) {
-      notifyError("発言は300文字までです。");
-      return false;
-    }
-    setSendingSpeech(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      onBeforeMutation?.("speech");
-      await postSpeech(villageId, speechChannel, trimmed);
-      setSpeechContent("");
-      await refreshNow();
-      notifySuccess(`${channelLabels[speechChannel]}を送信しました。`);
-      return true;
-    } catch (err) {
-      onSpeechError?.();
-      notifyError(
-        err instanceof Error ? err.message : "発言の送信に失敗しました",
-      );
-      return false;
-    } finally {
-      setSendingSpeech(false);
-    }
-  }, [
-    speechContent,
-    villageId,
-    speechChannel,
-    refreshNow,
-    channelLabels,
-    notifySuccess,
-    notifyError,
-    onBeforeMutation,
-    onSpeechError,
-  ]);
+  const submitSpeech = useCallback(
+    async (overrideContent?: string): Promise<boolean> => {
+      const content =
+        overrideContent !== undefined
+          ? overrideContent
+          : speechContentRef.current;
+      const trimmed = content.trim();
+      if (trimmed.length === 0) {
+        notifyError("発言内容を入力してください。");
+        return false;
+      }
+      if (trimmed.length > 300) {
+        notifyError("発言は300文字までです。");
+        return false;
+      }
+      setSendingSpeech(true);
+      setActionError(null);
+      setActionSuccess(null);
+      try {
+        onBeforeMutationRef.current?.("speech");
+        await postSpeech(villageId, speechChannel, trimmed);
+        if (overrideContent === undefined) {
+          setSpeechContent("");
+        }
+        await refreshNow();
+        notifySuccess(
+          `${channelLabelsRef.current[speechChannel]}を送信しました。`,
+        );
+        return true;
+      } catch (err) {
+        onSpeechErrorRef.current?.();
+        notifyError(
+          err instanceof Error ? err.message : "発言の送信に失敗しました",
+        );
+        return false;
+      } finally {
+        setSendingSpeech(false);
+      }
+    },
+    [villageId, speechChannel, refreshNow, notifySuccess, notifyError],
+  );
 
   const submitVote = useCallback(async (): Promise<boolean> => {
     const targetPlayer = aliveVoteTargets.find(
@@ -324,9 +353,9 @@ export function useVillageRoomController(
     const targetName = targetPlayer?.displayName ?? "";
     return runBusyMutation(
       async () => {
-        onBeforeMutation?.("vote");
+        onBeforeMutationRef.current?.("vote");
         await castVote(villageId, targetId);
-        onVoteSuccess?.(targetId);
+        onVoteSuccessRef.current?.(targetId);
         await refreshNow();
       },
       `投票をセットしました：${targetName}`,
@@ -339,8 +368,6 @@ export function useVillageRoomController(
     refreshNow,
     runBusyMutation,
     notifyError,
-    onBeforeMutation,
-    onVoteSuccess,
   ]);
 
   const submitNight = useCallback(async (): Promise<boolean> => {
@@ -357,7 +384,7 @@ export function useVillageRoomController(
     const targetName = targetPlayer?.displayName ?? "";
     return runBusyMutation(
       async () => {
-        onBeforeMutation?.("night");
+        onBeforeMutationRef.current?.("night");
         await submitNightAction(villageId, actionKind, targetId);
         await refreshNow();
       },
@@ -372,7 +399,6 @@ export function useVillageRoomController(
     refreshNow,
     runBusyMutation,
     notifyError,
-    onBeforeMutation,
   ]);
 
   return {

@@ -57,7 +57,7 @@ export function createClientActionId(prefix = "ui"): string {
 
 async function requestJson<T>(
   path: string,
-  init: RequestInit = {},
+  init: RequestInit & { readonly signal?: AbortSignal | undefined } = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has("Content-Type")) {
@@ -67,6 +67,7 @@ async function requestJson<T>(
     ...init,
     headers,
     credentials: "include",
+    ...(init.signal !== undefined ? { signal: init.signal } : {}),
   });
 
   const text = await res.text();
@@ -203,9 +204,11 @@ export async function fetchVillageSnapshot(
   villageId: VillageId,
   afterSeq = 0,
   limit = 50,
+  signal?: AbortSignal,
 ): Promise<VillageSnapshotResponse> {
   return requestJson<VillageSnapshotResponse>(
     `/villages/${encodeURIComponent(villageId)}/snapshot?afterSeq=${afterSeq}&limit=${limit}`,
+    signal !== undefined ? { signal } : {},
   );
 }
 
@@ -213,21 +216,27 @@ export async function fetchVillageEvents(
   villageId: VillageId,
   afterSeq: number,
   limit = 50,
+  signal?: AbortSignal,
 ): Promise<VillageSnapshotResponse> {
   return requestJson<VillageSnapshotResponse>(
     `/villages/${encodeURIComponent(villageId)}/events?afterSeq=${afterSeq}&limit=${limit}`,
+    signal !== undefined ? { signal } : {},
   );
 }
 
 export async function fetchAllVillageEvents(
   villageId: VillageId,
   afterSeq = 0,
-  options?: { readonly stopIfArchived?: boolean | undefined },
+  options?: {
+    readonly stopIfArchived?: boolean | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
 ): Promise<VillageSnapshotResponse> {
+  const signal = options?.signal;
   const first =
     afterSeq > 0
-      ? await fetchVillageEvents(villageId, afterSeq, 500)
-      : await fetchVillageSnapshot(villageId, 0, 500);
+      ? await fetchVillageEvents(villageId, afterSeq, 500, signal)
+      : await fetchVillageSnapshot(villageId, 0, 500, signal);
   const allEvents: VisibleEvent[] = [...first.events];
   let latestSeq = first.latestSeq;
   let trustedSystemState = first.trustedSystemState;
@@ -255,7 +264,7 @@ export async function fetchAllVillageEvents(
       : (allEvents[allEvents.length - 1]?.seq ?? afterSeq);
 
   for (let page = 0; hasMore && page < 100; page += 1) {
-    const next = await fetchVillageEvents(villageId, cursorSeq, 500);
+    const next = await fetchVillageEvents(villageId, cursorSeq, 500, signal);
     latestSeq = next.latestSeq;
     trustedSystemState = next.trustedSystemState;
     if (next.userAvatars !== undefined) {

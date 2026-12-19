@@ -1117,4 +1117,52 @@ describe("MobileVillage (status modes)", () => {
     fireEvent.click(screen.getByLabelText("日付フィルターを解除"));
     expect(await screen.findByText("アリス（12:04）")).toBeInTheDocument();
   });
+
+  it("does not extract CO badges from wolf whisper or monologue speeches", async () => {
+    const extraEvents: VisibleEvent[] = [
+      {
+        seq: 7 as EventSeq,
+        villageId: V_ID,
+        dayNumber: 2,
+        phase: "day",
+        occurredAt: atTime(12, 11),
+        payload: {
+          kind: "speech_wolf",
+          speakerId: "p_05" as PlayerId,
+          content: "占い師COしようかな",
+        },
+      },
+      {
+        seq: 8 as EventSeq,
+        villageId: V_ID,
+        dayNumber: 2,
+        phase: "day",
+        occurredAt: atTime(12, 12),
+        payload: {
+          kind: "speech_monologue",
+          speakerId: "p_06" as PlayerId,
+          content: "霊能者COするべきか",
+        },
+      },
+      {
+        seq: 9 as EventSeq,
+        villageId: V_ID,
+        dayNumber: 2,
+        phase: "day",
+        occurredAt: atTime(12, 13),
+        payload: {
+          kind: "speech_public",
+          speakerId: "p_08" as PlayerId,
+          content: "狩人COします",
+        },
+      },
+    ];
+    stubFetch({ state: makeState(), extraEvents });
+    render(<MobileVillage villageId={V_ID} user={null} />);
+    expect(await screen.findByText("狩人COします")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText("参加者一覧を開く"));
+    expect(await screen.findByText("生存・狩人CO｜発言 1")).toBeInTheDocument();
+    expect(screen.getAllByText("生存・未CO｜発言 1")).toHaveLength(3);
+  });
 });

@@ -120,9 +120,6 @@
 .msr--sm {
   font-size: 18px;
 }
-.msr--lg {
-  font-size: 28px;
-}
 /* App bar */
 .mv-appbar {
   height: 64px;
@@ -333,6 +330,10 @@
 .mv-row--tone-system {
   background: var(--mv-surface-container-high);
   box-shadow: inset 4px 0 0 var(--mv-log-system-border);
+}
+.mv-list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
 }
 .mv-list > li:only-child > .mv-row {
   border-radius: 28px;
@@ -901,11 +902,6 @@
   text-align: center;
   font-size: 14px;
   line-height: 20px;
-}
-.mv-section-label {
-  padding: 16px 16px 0;
-  font-size: 16px;
-  font-weight: 500;
 }
 .mv-searchbar {
   display: flex;

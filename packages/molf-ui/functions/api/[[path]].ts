@@ -18,12 +18,8 @@ function buildForwardedRequest(
   incomingUrl: URL,
 ): Request {
   const headers = new Headers(request.headers);
-  if (!headers.has("X-Forwarded-Host")) {
-    headers.set("X-Forwarded-Host", incomingUrl.host);
-  }
-  if (!headers.has("X-Forwarded-Proto")) {
-    headers.set("X-Forwarded-Proto", incomingUrl.protocol.replace(":", ""));
-  }
+  headers.set("X-Forwarded-Host", incomingUrl.host);
+  headers.set("X-Forwarded-Proto", incomingUrl.protocol.replace(":", ""));
   const hasBody =
     request.method !== "GET" &&
     request.method !== "HEAD" &&
@@ -57,7 +53,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   if (baseUrl === undefined || baseUrl.length === 0) {
     return new Response(
       JSON.stringify({
-        code: "NOT_FOUND",
+        code: "SERVICE_UNAVAILABLE",
         message: "MOLF_API binding or API_BASE_URL is not configured",
         retryable: false,
       }),

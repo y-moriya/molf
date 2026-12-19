@@ -176,7 +176,6 @@ p {
 
   .header-brand {
     gap: 0.5rem 0.75rem;
-    flex-wrap: nowrap;
   }
 
   .brand-link {
@@ -185,7 +184,6 @@ p {
 
   .header-nav {
     gap: 0.5rem;
-    flex-wrap: nowrap;
   }
 
   .nav-link {
@@ -860,6 +858,8 @@ textarea:user-invalid {
   border-radius: 6px;
   border-left: 4px solid var(--border-strong);
   background: var(--surface-subtle);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
 }
 
 .log-speech.channel-public {
