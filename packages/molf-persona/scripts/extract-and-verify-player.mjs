@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { refineAnnPersona } from "./persona-refinements/ann.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PERSONA_PACKAGE_DIR = resolve(SCRIPT_DIR, "..");
@@ -251,6 +252,42 @@ const PLAYER_PROFILES = {
     evenRoleSampling: true,
     requireAllNinjinixSubpaths: false,
     minVillagesPerRole: 3,
+  },
+  ann: {
+    playerId: "ann",
+    recordUrl: "https://www.waoon.net/record/result.php?id_0=ann&perPage=500",
+    personaId: "log-ann-01",
+    personaName: "ann（実ログ抽出）",
+    targetCharacterName: "ann",
+    agentDisplayName: "annAI",
+    villageTitle: "ann人格検証村",
+    defaultCacheDir: join(tmpdir(), "molf-ann-log-cache"),
+    personaOutputPath: join(REPORT_DIR, "ann-persona.json"),
+    reportOutputPath: join(REPORT_DIR, "ann-persona-comparison.md"),
+    requiredSiteIds: [
+      "star-hunter-sow",
+      "real-sow",
+      "melon-cirrus",
+      "marchocias-sow",
+      "asbntby-junalog",
+      "giji-assets",
+      "asbntby-sow",
+      "ninjinix-bbs",
+    ],
+    minVillagesPerSite: {
+      "star-hunter-sow": 8,
+      "real-sow": 8,
+      "melon-cirrus": 8,
+      "marchocias-sow": 7,
+      "asbntby-junalog": 5,
+      "giji-assets": 2,
+      "asbntby-sow": 1,
+      "ninjinix-bbs": 1,
+    },
+    evenRoleSampling: true,
+    requireAllNinjinixSubpaths: false,
+    minVillagesPerRole: 4,
+    refinePersona: refineAnnPersona,
   },
 };
 
@@ -1049,7 +1086,11 @@ export async function runPlayerExtractionAndVerification(playerKey) {
     minSpeechCharsForStyle: profile.minSpeechCharsForStyle,
   });
 
-  const validated = parsePersonaDocument(built.persona);
+  const persona = profile.refinePersona
+    ? profile.refinePersona(built.persona, built.stats, built.roleProfiles)
+    : built.persona;
+
+  const validated = parsePersonaDocument(persona);
   assert.equal(
     validated.ok,
     true,
@@ -1059,7 +1100,7 @@ export async function runPlayerExtractionAndVerification(playerKey) {
   mkdirSync(REPORT_DIR, { recursive: true });
   writeFileSync(
     profile.personaOutputPath,
-    `${JSON.stringify(built.persona, null, 2)}\n`,
+    `${JSON.stringify(persona, null, 2)}\n`,
     "utf8",
   );
   console.log(
@@ -1127,12 +1168,12 @@ export async function runPlayerExtractionAndVerification(playerKey) {
       mcpUrl,
       playerToken,
       botTokens,
-      persona: built.persona,
+      persona,
       profile,
     });
 
     const reportMd = buildComparisonReportMarkdown({
-      persona: built.persona,
+      persona,
       stats: built.stats,
       logs: extractedLogs,
       complianceTable,
@@ -1144,7 +1185,7 @@ export async function runPlayerExtractionAndVerification(playerKey) {
       `[phase6:${profile.playerId}] Saved comparison report to ${profile.reportOutputPath}`,
     );
     console.log(
-      `[phase6:${profile.playerId}] PASS: extracted ${built.stats.totalSpeeches} speeches across ${extractedLogs.length} villages (${built.persona.provenance.sourceSites?.length ?? 0} sites), played match ${matchSummary.villageId} (${matchSummary.assignedRole} -> winner=${matchSummary.winner}).`,
+      `[phase6:${profile.playerId}] PASS: extracted ${built.stats.totalSpeeches} speeches across ${extractedLogs.length} villages (${persona.provenance.sourceSites?.length ?? 0} sites), played match ${matchSummary.villageId} (${matchSummary.assignedRole} -> winner=${matchSummary.winner}).`,
     );
   } finally {
     await Promise.all(processes.map((proc) => stopProcessGroup(proc)));

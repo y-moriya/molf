@@ -109,6 +109,7 @@ const PERSONA_NAME_FALLBACKS: Readonly<Record<string, string>> = {
   "log-huma-01": "huma",
   "log-mitsuhashi-01": "三橋",
   "log-yuu-01": "幽",
+  "log-ann-01": "ann",
 };
 
 export function formatPersonaName(

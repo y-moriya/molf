@@ -23,6 +23,7 @@ export type MusePersonaPresetId =
   | "huma"
   | "mitsuhashi"
   | "yuu"
+  | "ann"
   | "vanilla"
   | "chat";
 
@@ -180,6 +181,20 @@ export const MUSE_PERSONA_PRESETS: readonly MusePersonaPreset[] = [
       "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/yuu-persona.json",
     provenanceNote:
       "Web人狼戦績（id_0=幽）経由で取得・匿名化済みの人格データ（log-yuu-01）",
+  },
+  {
+    id: "ann",
+    category: "tempo",
+    label: "ann（実ログ人格・陽気な策士・陣営心理型）",
+    subtitle: "8サイト46村・9,852発言から抽出（一人称「私」）",
+    description:
+      "軽妙な掛け合いとカッコ内のセルフツッコミで場の空気を和ませつつ、考察に入ると『自分が狼ならどう動くか』の陣営心理と進行設計で急所を突くベテラン策士。公開は丁寧寄りで論理的、狼窓では短く陽気に相方の士気を上げるギャップも再現します。",
+    personaId: "log-ann-01",
+    repoPersonaPath: "docs/reports/ann-persona.json",
+    rawPersonaUrl:
+      "https://raw.githubusercontent.com/y-moriya/molf/main/docs/reports/ann-persona.json",
+    provenanceNote:
+      "Web人狼戦績（id_0=ann）経由で8サイト46村から取得・匿名化済みの人格データ（log-ann-01）",
   },
 ];
 

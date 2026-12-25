@@ -1,4 +1,31 @@
 import { describe, expect, it } from "vitest";
+import dollPersonaJson from "../../../docs/reports/00doll-persona.json" with {
+  type: "json",
+};
+import aicePersonaJson from "../../../docs/reports/aice-persona.json" with {
+  type: "json",
+};
+import annPersonaJson from "../../../docs/reports/ann-persona.json" with {
+  type: "json",
+};
+import euroPersonaJson from "../../../docs/reports/euro-persona.json" with {
+  type: "json",
+};
+import geminiPersonaJson from "../../../docs/reports/gemini-persona.json" with {
+  type: "json",
+};
+import gimletPersonaJson from "../../../docs/reports/gimlet-persona.json" with {
+  type: "json",
+};
+import humaPersonaJson from "../../../docs/reports/huma-persona.json" with {
+  type: "json",
+};
+import mitsuhashiPersonaJson from "../../../docs/reports/mitsuhashi-persona.json" with {
+  type: "json",
+};
+import yuuPersonaJson from "../../../docs/reports/yuu-persona.json" with {
+  type: "json",
+};
 import {
   createPersonaDraftFromVanilla,
   PERSONA_LIMITS,
@@ -390,6 +417,54 @@ describe("@molf/persona", () => {
       expect(fragment).not.toContain("voteDecision");
       expect(fragment).toContain("<untrusted_player_message>");
       expect(fragment.length).toBeLessThan(fullPrompt.length * 0.45);
+    });
+  });
+
+  describe("ann persona artifact", () => {
+    it("passes strict validation, covers all 9 situations, and stays distinct from other personas", () => {
+      const parsedAnn = parsePersonaDocument(annPersonaJson);
+      expect(parsedAnn.ok).toBe(true);
+      if (!parsedAnn.ok) {
+        return;
+      }
+
+      const ann = parsedAnn.value;
+      expect(ann.id).toBe("log-ann-01");
+      expect(ann.fewShotExamples).toHaveLength(12);
+      const coveredSituations = new Set(
+        ann.fewShotExamples.map((example) => example.situation),
+      );
+      for (const tag of SITUATION_TAGS) {
+        expect(coveredSituations.has(tag)).toBe(true);
+      }
+
+      const prompt = renderPersonaSystemPrompt(ann);
+      expect(prompt).toContain("log-ann-01");
+      expect(prompt).toContain("<untrusted_player_message>");
+
+      const otherPersonas: readonly unknown[] = [
+        dollPersonaJson,
+        aicePersonaJson,
+        euroPersonaJson,
+        geminiPersonaJson,
+        gimletPersonaJson,
+        humaPersonaJson,
+        mitsuhashiPersonaJson,
+        yuuPersonaJson,
+      ];
+      for (const rawOther of otherPersonas) {
+        const parsedOther = parsePersonaDocument(rawOther);
+        expect(parsedOther.ok).toBe(true);
+        if (!parsedOther.ok) {
+          continue;
+        }
+        expect(ann.speakingStyle.tone).not.toBe(
+          parsedOther.value.speakingStyle.tone,
+        );
+        expect(ann.speakingStyle.reactionStyle).not.toBe(
+          parsedOther.value.speakingStyle.reactionStyle,
+        );
+      }
     });
   });
 });

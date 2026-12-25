@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "extract:euro": "node scripts/extract-and-verify-euro.mjs",
-    "extract:gimlet": "node scripts/extract-and-verify-player.mjs --player gimlet"
+    "extract:gimlet": "node scripts/extract-and-verify-player.mjs --player gimlet",
+    "extract:ann": "node scripts/extract-and-verify-player.mjs --player ann"
   }
 }

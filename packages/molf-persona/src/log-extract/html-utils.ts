@@ -115,10 +115,10 @@ export function matchCharacterName(
 
 export function normalizeJapaneseRole(rawRole: string): RoleId | null {
   const trimmed = rawRole.trim();
-  if (trimmed === "村人" || trimmed === "villager") {
+  if (trimmed === "村人" || trimmed === "むらびと" || trimmed === "villager") {
     return "villager";
   }
-  if (trimmed === "人狼" || trimmed === "werewolf") {
+  if (trimmed === "人狼" || trimmed === "じんろー" || trimmed === "werewolf") {
     return "werewolf";
   }
   if (
@@ -129,7 +129,7 @@ export function normalizeJapaneseRole(rawRole: string): RoleId | null {
   ) {
     return "madman";
   }
-  if (trimmed === "占い師" || trimmed === "seer") {
+  if (trimmed === "占い師" || trimmed === "うらないし" || trimmed === "seer") {
     return "seer";
   }
   if (trimmed === "霊能者" || trimmed === "medium") {

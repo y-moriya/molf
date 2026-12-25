@@ -1610,10 +1610,23 @@ describe("UI improvements from playtest feedback", () => {
   });
 
   it("buildMuseSideChatPrompt embeds persona target, device code, village selection, and token safety guardrail", () => {
-    expect(MUSE_PERSONA_PRESETS).toHaveLength(10);
+    expect(MUSE_PERSONA_PRESETS).toHaveLength(11);
     expect(MUSE_PERSONA_PRESETS.map((p) => p.id)).toContain("huma");
     expect(MUSE_PERSONA_PRESETS.map((p) => p.id)).toContain("mitsuhashi");
     expect(MUSE_PERSONA_PRESETS.map((p) => p.id)).toContain("yuu");
+    expect(MUSE_PERSONA_PRESETS.map((p) => p.id)).toContain("ann");
+
+    const annPrompt = buildMuseSideChatPrompt({
+      presetId: "ann",
+      mcpUrl: "https://molf-mcp.euros21st.workers.dev/mcp",
+      deviceCode: "MOLF-ABCD-EFGH-JKLM",
+      villageId: "v_recruiting_99",
+      villageName: "テスト募集村",
+      agentDisplayName: "annAI",
+    });
+    expect(annPrompt).toContain("docs/reports/ann-persona.json");
+    expect(annPrompt).toContain("log-ann-01");
+    expect(annPrompt).toContain("annAI");
 
     const geminiPrompt = buildMuseSideChatPrompt({
       presetId: "gemini",

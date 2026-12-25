@@ -124,6 +124,35 @@ describe("@molf/persona log-extract", () => {
     expect(SITE_COMPLIANCE_TABLE.length).toBe(22);
   });
 
+  it("normalizes hiragana role labels used by melon-cirrus records", () => {
+    const html = `
+      <table>
+        <tr><th>日付</th><th>国番号</th><th>村名</th><th>編成</th><th>キャラクタ名</th><th>役職</th><th>結末</th><th>結果</th></tr>
+        <tr>
+          <td>2020/01/01</td><td>瓜科100</td>
+          <td><a href="http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=100">テスト村1</a></td>
+          <td>特殊</td><td>太郎</td><td>むらびと</td><td>生存</td><td>勝利</td>
+        </tr>
+        <tr>
+          <td>2020/01/02</td><td>瓜科101</td>
+          <td><a href="http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=101">テスト村2</a></td>
+          <td>特殊</td><td>次郎</td><td>じんろー</td><td>生存</td><td>勝利</td>
+        </tr>
+        <tr>
+          <td>2020/01/03</td><td>瓜科102</td>
+          <td><a href="http://melon-cirrus.sakura.ne.jp/sow/sow.cgi?v=102">テスト村3</a></td>
+          <td>特殊</td><td>三郎</td><td>うらないし</td><td>生存</td><td>勝利</td>
+        </tr>
+      </table>
+    `;
+    const rows = parseWaoonRecordHtml(html);
+    expect(rows.map((r) => r.normalizedRole)).toEqual([
+      "villager",
+      "werewolf",
+      "seer",
+    ]);
+  });
+
   it("parses gunjobiyori short-record HTML and classifies village links", () => {
     const html = `
       <table id="vils"><tbody>
