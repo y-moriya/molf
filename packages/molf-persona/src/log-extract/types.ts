@@ -59,10 +59,7 @@ export interface WaoonVillageRecord {
 }
 
 export type SiteComplianceStatus =
-  | "supported"
-  | "disallowed_by_robots"
-  | "spa_or_unsupported"
-  | "unreachable";
+  "supported" | "disallowed_by_robots" | "spa_or_unsupported" | "unreachable";
 
 export interface SiteComplianceInfo {
   readonly host: string;

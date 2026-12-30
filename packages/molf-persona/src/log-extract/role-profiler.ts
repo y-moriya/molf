@@ -10,10 +10,7 @@ import {
 } from "./corpus-metrics";
 
 export type CoTimingStyle =
-  | "immediate"
-  | "conditional"
-  | "stealth"
-  | "undetermined";
+  "immediate" | "conditional" | "stealth" | "undetermined";
 
 export interface RoleSpeechProfile {
   readonly role: RoleId;

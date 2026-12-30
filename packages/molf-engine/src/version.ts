@@ -9,9 +9,7 @@ export interface ParsedApiVersion {
 }
 
 export type ApiVersionIncompatibilityReason =
-  | "major_mismatch"
-  | "server_too_old"
-  | "invalid_version";
+  "major_mismatch" | "server_too_old" | "invalid_version";
 
 export type ApiVersionCheckResult =
   | {

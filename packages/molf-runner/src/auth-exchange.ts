@@ -52,11 +52,7 @@ export interface ExchangeDeviceCodeResult {
 export type DoctorCheckStatus = "ok" | "warn" | "error";
 
 export type DoctorCheckName =
-  | "url"
-  | "config_permissions"
-  | "mcp_health"
-  | "api_version"
-  | "auth";
+  "url" | "config_permissions" | "mcp_health" | "api_version" | "auth";
 
 export interface DoctorCheck {
   readonly name: DoctorCheckName;

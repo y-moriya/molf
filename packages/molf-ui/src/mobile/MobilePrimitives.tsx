@@ -10,12 +10,7 @@ import type { ParticipantKind } from "../types";
 import { ROLE_EDITOR_ORDER } from "../village-helpers";
 
 export type MobileScreen =
-  | "log"
-  | "participants"
-  | "vote"
-  | "memo"
-  | "menu"
-  | "lobby";
+  "log" | "participants" | "vote" | "memo" | "menu" | "lobby";
 
 export type RowTone = "public" | "monologue" | "wolf" | "grave" | "system";
 

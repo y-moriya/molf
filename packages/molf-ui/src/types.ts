@@ -87,10 +87,7 @@ export interface CreateApiTokenResponse {
 }
 
 export type DeviceAuthCodeStatus =
-  | "pending"
-  | "consumed"
-  | "expired"
-  | "revoked";
+  "pending" | "consumed" | "expired" | "revoked";
 
 export interface DeviceAuthCodeMetadata {
   readonly id: string;
